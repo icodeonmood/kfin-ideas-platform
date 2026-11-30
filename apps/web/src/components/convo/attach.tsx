@@ -84,7 +84,9 @@ export interface ConvoFiles {
   help: string | null;
   /** Reads the one limit, type list and help line (C-FILE.uploader/1), once. */
   loadConfig(): void;
-  addFiles(files: File[]): void;
+  /** Adds the person's files, leaving out the system's (BLD-F109), and says how many went in, so a pick that adds
+   * nothing can keep the picker open (BLD-F116). */
+  addFiles(files: File[]): number;
   /** True when nothing of the row is left on the server. */
   remove(key: string): Promise<boolean>;
   retry(key: string): Promise<void>;
@@ -180,9 +182,10 @@ export function useConvoFiles(ideaRef: string, onClosed: () => void): ConvoFiles
         name: file.name,
         localState: file.size > limitMb * 1024 * 1024 ? "too_big" : "uploading",
       }));
-    if (!fresh.length) return;
+    if (!fresh.length) return 0;
     commit((list) => [...list, ...fresh]);
     for (const f of fresh) if (f.localState === "uploading" && f.local) void upload(f.key, f.local);
+    return fresh.length;
   };
 
   const remove = async (key: string): Promise<boolean> => {
@@ -339,6 +342,8 @@ export function ConvoPicker({
   onFiles,
   onLink,
   onClose,
+  note,
+  onNote,
 }: {
   id: string;
   help: string | null;
@@ -349,6 +354,9 @@ export function ConvoPicker({
   /** A link as typed, to go into the words. */
   onLink(link: string): void;
   onClose(): void;
+  /** The picker's line, as the screen keeps it: why a pick added nothing (BLD-F116). */
+  note: string | null;
+  onNote(note: string | null): void;
 }) {
   return (
     <FilePicker
@@ -358,6 +366,8 @@ export function ConvoPicker({
       autoFocus={false}
       link={link}
       onLinkDraft={onLinkDraft}
+      note={note}
+      onNote={onNote}
       onFiles={onFiles}
       onLinks={(_, typed) => onLink(typed)}
       onClose={onClose}
