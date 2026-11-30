@@ -174,10 +174,10 @@ def queue_inbox(conn: Conn, now: dt.datetime | None = None) -> int:
     """Queue today's Inbox digest (DEC-138, BLD-A255), in working hours on a working day only: for each active person
     with an email address and email on, the items that waited since the `until` of their last digest that has not
     failed (no earlier than `LOOKBACK` before now) and up to `GRACE` before now. A digest that failed for good, or
-    ended `nothing_to_send`, does not end a window, so its still-unread items go in the next one. A weekend's or a
-    holiday's items roll into the next working day's window. A person whose last digest is still queued (email off, an outage) has that row's window carried on
-    to now and its key moved to today, so a backlog sends one digest; anyone else with something waiting gets a new
-    row, at most one a day (the key holds the IST date). Returns how many rows were queued or carried on."""
+    ended `nothing_to_send` or `render_failed`, does not end a window, so its still-unread items go in the next
+    one. A weekend's or a holiday's items roll into the next working day's window. A person whose last digest is
+    still queued (email off, an outage) has that row's window carried on to now and its key moved to today, so a
+    backlog sends one digest; anyone else with something waiting gets a new row, at most one a day (the key holds the IST date). Returns how many rows were queued or carried on."""
     now = now or dt.datetime.now(dt.UTC)
     if next_send_time(now, "routine") != now:
         return 0  # a weekend, a holiday or out of hours: the next working day's window carries the items
@@ -233,10 +233,12 @@ def compose_inbox(
     left out, as the Inbox leaves it out (`notify.inbox`), and logged by its ID and kind only. Each item is read under
     its own savepoint, so a database error in one rolls back that item's reads only: `send_due`'s claim transaction
     stays usable and the row is still marked (a failure here never escapes to the ticker). None when nothing is left
-    (the row ends `nothing_to_send`)."""
+    (the row ends `nothing_to_send`); `email_html.NothingRendered` when items were left but none could be rendered
+    (the row ends `render_failed`, BLD-A258)."""
     now = now or dt.datetime.now(dt.UTC)
     sections = []
-    for item in waiting_items(conn, user_id, refs.get("since"), refs.get("until")):
+    items = waiting_items(conn, user_id, refs.get("since"), refs.get("until"))
+    for item in items:
         try:
             with conn.transaction():  # a savepoint inside send_due's transaction
                 sections.append(
@@ -251,5 +253,7 @@ def compose_inbox(
                 error_type=type(exc).__name__,
             )
     if not sections:
+        if items:  # every item failed to render, each logged above: a fault, not an empty digest
+            raise email_html.NothingRendered
         return None
     return email_html.inbox_digest(sections, get_settings().app_base_url)

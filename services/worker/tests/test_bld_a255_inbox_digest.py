@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 import notify
+from comms import email_html
 from notify import digest
 from tests import test_inbox_desk_name as desk
 
@@ -289,7 +290,7 @@ def test_bld_a255_an_item_that_cannot_be_rendered_is_left_out_and_the_others_sti
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """As the Inbox leaves out an item it cannot show (`notify.inbox._render`): logged by its ID and kind only, never
-    its words or the error's text. With nothing left, there is nothing to send."""
+    its words or the error's text. When every item fails, the digest is a fault, not an empty one (BLD-A258)."""
     items = [
         _waiting("comment", CREW, 61, ENTRY),
         _waiting("mention", CREW, 62, ENTRY),
@@ -320,7 +321,63 @@ def test_bld_a255_an_item_that_cannot_be_rendered_is_left_out_and_the_others_sti
         )
     ]
     monkeypatch.setattr(digest, "waiting_items", lambda *_: [items[1]])
-    assert digest.compose_inbox(_Conn(), SHARER, until, NOW) is None  # type: ignore[arg-type]
+    # BLD-A258: every item failed, so the row ends render_failed, not nothing_to_send
+    with pytest.raises(email_html.NothingRendered):
+        digest.compose_inbox(_Conn(), SHARER, until, NOW)  # type: ignore[arg-type]
+    monkeypatch.setattr(digest, "waiting_items", lambda *_: [])
+    assert digest.compose_inbox(_Conn(), SHARER, until, NOW) is None  # type: ignore[arg-type]  # nothing left
+
+
+@pytest.mark.parametrize(
+    ("composed", "code"),
+    [("nothing", "nothing_to_send"), ("unrendered", "render_failed")],
+)
+def test_bld_a258_a_digest_that_could_not_be_rendered_ends_render_failed_apart_from_one_with_nothing_left(
+    monkeypatch: pytest.MonkeyPatch, composed: str, code: str
+) -> None:
+    """A255 round 3, note (1): an Inbox digest whose items all failed to render ended `nothing_to_send`, the same as
+    one whose items were all read by then. Now it ends `render_failed`: failed at once and never mailed, as before,
+    so its items stay in the next window; its log line carries the row's ID only."""
+    from comms import send
+
+    def compose(*_a: Any, **_k: Any) -> None:
+        if composed == "unrendered":
+            raise email_html.NothingRendered
+        return None
+
+    monkeypatch.setattr(send, "next_send_time", lambda now, urgency: now)  # in working hours
+    monkeypatch.setattr(send, "compose", compose)
+    monkeypatch.setattr(send, "deliver", lambda *_a, **_k: pytest.fail("mailed"))
+    logged: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(send.log, "warning", lambda event, **fields: logged.append((event, fields)))
+
+    class _Log:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, tuple[Any, ...]]] = []
+
+        def execute(self, sql: str, params: tuple[Any, ...] = ()) -> None:
+            self.calls.append((sql, params))
+
+    conn = _Log()
+    row = {
+        "id": 9,
+        "event": send.INBOX_DIGEST,
+        "urgency": "immediate",
+        "user_id": SHARER,
+        "kind": None,
+        "template": digest.INBOX_TEMPLATE,
+        "payload": {"since": None, "until": "2026-11-18T05:00:00+00:00"},
+        "email": "kavya.menon@example.test",
+        "attempts": 0,
+    }
+    ends = {
+        "nothing_to_send": "UPDATE notifications SET state = 'failed', error_code = 'nothing_to_send' WHERE id = %s",
+        "render_failed": "UPDATE notifications SET state = 'failed', error_code = 'render_failed' WHERE id = %s",
+    }
+    assert send._send_one(conn, row, NOW) == "next"  # type: ignore[arg-type]
+    assert conn.calls == [(ends[code], (9,))]
+    said = [("comms.digest_render_failed", {"notification_id": 9})]
+    assert logged == (said if code == "render_failed" else [])
 
 
 def test_bld_a255_the_greeting_and_the_sign_off_are_said_once_in_the_templates_own_words(
