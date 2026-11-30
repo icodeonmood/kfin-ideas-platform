@@ -177,7 +177,8 @@ def queue_inbox(conn: Conn, now: dt.datetime | None = None) -> int:
     ended `nothing_to_send` or `render_failed`, does not end a window, so its still-unread items go in the next
     one. A weekend's or a holiday's items roll into the next working day's window. A person whose last digest is
     still queued (email off, an outage) has that row's window carried on to now and its key moved to today, so a
-    backlog sends one digest; anyone else with something waiting gets a new row, at most one a day (the key holds the IST date). Returns how many rows were queued or carried on."""
+    backlog sends one digest; anyone else with something waiting gets a new row, at most one a day (the key holds the
+    IST date). Returns how many rows were queued or carried on."""
     now = now or dt.datetime.now(dt.UTC)
     if next_send_time(now, "routine") != now:
         return 0  # a weekend, a holiday or out of hours: the next working day's window carries the items

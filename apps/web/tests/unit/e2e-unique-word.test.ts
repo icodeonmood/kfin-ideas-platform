@@ -18,13 +18,14 @@ const titles = (w: string) => [
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe("BLD-A258 uniqueWord, the e2e title word", () => {
-  it("is one word of 11 letters a to z: no digit, no capital, no space", () => {
+  it("is one word of 12 letters a to z: no digit, no capital, no space", () => {
     for (let i = 0; i < 5000; i += 1) {
       const w = uniqueWord();
-      expect(w).toMatch(/^[a-z]{11}$/);
+      expect(w).toMatch(/^[a-z]{12}$/);
       // DEC-142 (BLD-C251) reads a lowercase name only as a given name then a surname with a space between: one word
       // can never be read so.
       expect(w.split(/\s+/)).toHaveLength(1);
@@ -53,5 +54,18 @@ describe("BLD-A258 uniqueWord, the e2e title word", () => {
     now.mockReturnValue(1_764_543_600_001);
     const later = uniqueWord();
     expect(same.every((w) => w < later)).toBe(true);
+  });
+
+  it("differs between two workers in the same millisecond, each with its own fresh count", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(1_764_543_600_000);
+    const firstWord = async (index: string): Promise<string> => {
+      vi.resetModules(); // a new worker process: its counter starts again at 0
+      vi.stubEnv("TEST_PARALLEL_INDEX", index);
+      const fresh = await import("../../e2e/unique-word");
+      return fresh.uniqueWord();
+    };
+    const [first, second] = [await firstWord("0"), await firstWord("1")];
+    expect(first).not.toBe(second);
+    expect(first.slice(0, 9)).toBe(second.slice(0, 9)); // the same time; only the worker's letter differs
   });
 });
