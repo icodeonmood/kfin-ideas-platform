@@ -697,7 +697,7 @@ describe("C-FILE.uploader in S-08's box: \"Choose a folder\" leaves out the syst
     ]);
   });
 
-  it("BLD-F109: a folder that is itself hidden adds nothing; a dot-file chosen on its own stays out, and the rest go, as before", async () => {
+  it("BLD-F109, BLD-F116: a folder that is itself hidden adds nothing and the picker stays open saying why; a dot-file chosen on its own stays out, and the rest go", async () => {
     wide();
     await show(sharerView());
     await openPicker();
@@ -708,10 +708,48 @@ describe("C-FILE.uploader in S-08's box: \"Choose a folder\" leaves out the syst
     });
     await flush();
     expect(posts("/api/files")).toEqual([]);
-    await openPicker(); // the picker closes once a choice is made, even one that adds nothing (as before)
+    // BLD-F116: it no longer closes without a word
+    expect(host.querySelector(".cv-pick")?.textContent).toContain(
+      "Nothing was added. Files and folders whose names start with a dot are left out.",
+    );
     await choose([md(".DS_Store"), md("R07-calls.md")]); // no path: the name decides
     await frame();
     expect(posts("/api/files").map((c) => (c.form!.get("file") as File).name)).toEqual(["R07-calls.md"]);
+  });
+});
+
+describe("C-FILE.uploader in S-08's box: a pick that adds nothing says why (BLD-F116)", () => {
+  const LINE = "Nothing was added. Files and folders whose names start with a dot are left out.";
+
+  it("BLD-F116: a loose .env on its own adds nothing; the picker stays open with the share box's line, and the + closes it and its line", async () => {
+    wide();
+    await show(sharerView());
+    await openPicker();
+    await choose([md(".env")]);
+    expect(posts("/api/files")).toEqual([]);
+    expect(rows()).toBeNull();
+    expect(plus()!.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelector(".cv-pick")?.textContent).toContain(LINE);
+    await act(async () => plus()!.click()); // the "+" closes it
+    await flush();
+    expect(host.querySelector(".cv-pick")).toBeNull();
+    await openPicker(); // opened again, it starts without the line
+    expect(host.querySelector(".cv-pick")?.textContent).not.toContain(LINE);
+  });
+
+  it("BLD-F116: after the line, a pick with the person's file adds it and closes the picker; an empty choice says nothing", async () => {
+    wide();
+    await show(sharerView());
+    await openPicker();
+    await choose([]);
+    expect(host.querySelector(".cv-pick")?.textContent).not.toContain(LINE);
+    await choose([md(".DS_Store")]);
+    expect(host.querySelector(".cv-pick")?.textContent).toContain(LINE);
+    await choose([md("R07-calls.md")]);
+    await frame();
+    expect(posts("/api/files").map((c) => (c.form!.get("file") as File).name)).toEqual(["R07-calls.md"]);
+    expect(host.querySelector(".cv-pick")).toBeNull();
+    expect(host.textContent).not.toContain(LINE);
   });
 });
 

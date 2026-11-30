@@ -265,7 +265,7 @@ describe("C-FILE.uploader/2, BLD-C224, BLD-D031: a dropped folder", () => {
     await drop([{ kind: "file", getAsFile: () => new File([], ".vscode"), webkitGetAsEntry: () => hidden }]);
     expect(p.onFiles).not.toHaveBeenCalled();
     expect(PICKER_COPY.onlyDotFiles).toBe(
-      "Nothing was added. Files whose names start with a dot are left out.",
+      "Nothing was added. Files and folders whose names start with a dot are left out.",
     );
     expect(onNote.mock.calls.map((c) => c[0])).toEqual([
       null,
