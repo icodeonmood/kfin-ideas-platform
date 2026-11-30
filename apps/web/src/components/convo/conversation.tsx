@@ -52,6 +52,7 @@ import { Button, ButtonLink, buttonClass } from "@/components/ui/button";
 import { Empty } from "@/components/ui/empty";
 import { FieldMsg } from "@/components/ui/field";
 import { FileList, FileRow, fileKind } from "@/components/ui/file";
+import { PICKER_COPY } from "@/components/ui/file-picker";
 import { IDEA_STATUS, Pill } from "@/components/ui/pill";
 import type { ConversationEntryView, ConversationView, FileItem, PersonRef } from "@/lib/contracts";
 import { ONES_COMMITTEE, ONES_COMMITTEE_START, REVIEW_DESK, REVIEW_DESK_START } from "@/lib/review-desk";
@@ -230,6 +231,7 @@ export function Conversation({ initial, ideaId, now = Date.now, paused = false }
   const [removeError, setRemoveError] = useState<{ id: string; text: string } | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [pickNote, setPickNote] = useState<string | null>(null); // why a pick added nothing (BLD-F116)
   // The picker's link field, kept here so a picker drawn again across 640px holds it; cleared when it closes (BLD-F102).
   const [linkDraft, setLinkDraft] = useState<LinkDraft>(NO_LINK);
   // The phone's layout (640px and narrower, as conversation.css): where who-sees-it is drawn (BLD-F078)
@@ -359,6 +361,7 @@ export function Conversation({ initial, ideaId, now = Date.now, paused = false }
   /** The picker closes; with `focus`, focus goes back to the "+" (Escape, or files chosen). */
   function closePicker(focus: boolean) {
     setPicking(false);
+    setPickNote(null);
     setLinkDraft(NO_LINK);
     if (focus) requestAnimationFrame(() => plus.current?.focus());
   }
@@ -670,6 +673,7 @@ export function Conversation({ initial, ideaId, now = Date.now, paused = false }
             onClick={() => {
               if (!picking) files.loadConfig();
               else setLinkDraft(NO_LINK); // the "+" closes it: what was typed goes, as on Escape
+              setPickNote(null);
               setPicking(!picking);
             }}
           />
@@ -680,9 +684,16 @@ export function Conversation({ initial, ideaId, now = Date.now, paused = false }
             help={files.help}
             link={linkDraft}
             onLinkDraft={setLinkDraft}
+            note={pickNote}
+            onNote={setPickNote}
             onFiles={(chosen) => {
+              // A pick of only the system's files and folders (names starting with ".") adds nothing: the picker
+              // stays open and says why, as the share box does (BLD-F116); it closed without a word before
+              if (!files.addFiles(chosen)) {
+                setPickNote(chosen.length ? PICKER_COPY.onlyDotFiles : null);
+                return;
+              }
               keyRef.current = null; // other files, another message: a new key (A-API.conventions/3)
-              files.addFiles(chosen);
               closePicker(true);
             }}
             onLink={addLink}

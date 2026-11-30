@@ -42,8 +42,9 @@ export const BOX_FILES_COPY = {
   added: (name: string) => `${name} added`,
   addedMany: (n: number) => `${n} files added`,
   rowNow: (name: string, line: string) => `${name}: ${line}`,
-  /** To confirm later (HR, DEC-123; BLD-C224): nothing left to add once names starting with "." are left out. */
-  onlyDotFiles: "Nothing was added. Files whose names start with a dot are left out.",
+  /** To confirm later (HR, DEC-123; BLD-C224, BLD-F116): nothing left to add once names starting with "." are left
+   * out. The shared picker's line, so S-08 and the share box say the same. */
+  onlyDotFiles: PICKER_COPY.onlyDotFiles,
   /** To confirm later (HR, DEC-123; BLD-C224): a folder dropped where the browser gives no way to read it. */
   useFolder: PICKER_COPY.useFolder,
 } as const;
