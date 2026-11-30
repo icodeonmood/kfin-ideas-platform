@@ -17,12 +17,17 @@
  * whether R1 is picked. Row 1 ends with the sheet open from a card, which is where row 2 starts. Rows 6b and 6c
  * (DEC-124, walk item WF-01): Rekha sends a file and a link with the "+" in R1's conversation, the crew reads it, and
  * the review desk finds the file there but not among S-R2's attachments (BLD-B274); files are made here (lib pdfWith).
+ * Row 6d (DEC-144 (2), BLD-F114): Rekha's message goes while its file is still being checked; Bhavesh sees nothing of
+ * the file until both checks pass, then opens it.
  */
 import { expect, type Page } from "@playwright/test";
 
 import {
   addFile,
+  BEING_CHECKED,
   carriedFor,
+  CHECK_WAITS,
+  CHECKS_RUN_WITHIN,
   expectNoSeriousAxeIssues,
   ideaUrl,
   openPicker,
@@ -32,6 +37,7 @@ import {
   signInAs,
   snap,
   step,
+  whileChecksWait,
 } from "./lib";
 
 const DAY = String.raw`[A-Z][a-z]+day \d{1,2} [A-Z][a-z]+`;
@@ -547,5 +553,66 @@ step(
     await expect(page.getByRole("heading", { name: "Attachments and artefacts" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Attached", exact: true })).toBeVisible();
     await expect(page.getByText(name ?? "")).toHaveCount(0);
+  },
+);
+
+// --- A file still being checked goes with the message (DEC-144 (2), BLD-F114; BLD-G013) -------------------------------
+
+/** Rekha's message in R1's conversation with a file still being checked (6d). */
+const HELD_NOTE = "Last month's returned SIP letters, by branch, as promised.";
+
+step(
+  "J-TEAMUP/6d",
+  "S-08",
+  "Rekha's message goes while its file is still being checked: Bhavesh reads her words with no sign of the file, and opens it once both checks pass",
+  { needs: ["S-08", "C-FILE", "L-CONVO", "BLD-F114"], changes: ["R1"], after: ["J-TEAMUP/4"] },
+  async ({ page, browser }, info) => {
+    // Two admin visits, an upload, two sign-ins and up to CHECKS_RUN_WITHIN for the checks once switched back on.
+    info.setTimeout(CHECKS_RUN_WITHIN + 90_000);
+    const r1 = await seeded("R1");
+    const name = `returned-sip-letters-${runSeconds().toString(36)}.pdf`;
+    const context = await browser.newContext();
+    const crew = await context.newPage();
+    try {
+      await signInAs(crew, "bhavesh");
+      await whileChecksWait(browser, async () => {
+        await signInAs(page, "rekha");
+        await page.goto(ideaUrl(r1, "/conversation"));
+        const box = page.getByRole("textbox", { name: "Message the crew" });
+        await box.fill(HELD_NOTE);
+        await addFile(page, name, "Returned SIP letters in November, by branch: 31 in all.");
+        await expect(convoRow(page, name)).toContainText(CHECK_WAITS, { timeout: 30_000 });
+        await page.getByRole("button", { name: "Send", exact: true }).click();
+        // L-CONVO/7 as DEC-144 (2) amends it: the message goes at once, its file a row she can't open yet.
+        await expect(page.getByText(HELD_NOTE).last()).toBeVisible();
+        await expect(box).toHaveValue("");
+        const mine = page.getByRole("list", { name: "Files in your message" }).last();
+        await expect(mine.getByRole("listitem").filter({ hasText: name })).toContainText(BEING_CHECKED);
+        await expect(mine.getByRole("link")).toHaveCount(0);
+
+        // The crew: her words at once, and nothing of the file while it is checked, on the page or in what the
+        // page reads: no row, no name, no link (non-negotiables 4 and 8; DEC-129 starts after both checks).
+        await crew.goto(ideaUrl(r1, "/conversation"));
+        await expect(crew.getByText(HELD_NOTE).last()).toBeVisible();
+        expect(await crew.content(), "the crew's page names no file still being checked").not.toContain(name);
+        const read = await crew.request.get(`/api${ideaUrl(r1, "/conversation")}`);
+        expect(read.status(), "the crew reads the conversation").toBe(200);
+        expect(await read.text(), "the crew's read names no file still being checked").not.toContain(name);
+        await expectNoSeriousAxeIssues(crew);
+      });
+
+      // Switched back on: the watch runs the checks (BLD-C226), and the crew's next read shows the file and opens it.
+      const view = crew.getByRole("link", { name: `View ${name}` });
+      await expect(async () => {
+        await crew.goto(ideaUrl(r1, "/conversation"));
+        await expect(view).toBeVisible({ timeout: 2_000 });
+      }).toPass({ timeout: CHECKS_RUN_WITHIN, intervals: [5_000] });
+      const href = (await view.getAttribute("href")) ?? "";
+      expect(href, "the crew's View names the file").toMatch(/^\/api\/files\/ATT-\d{4}-\d{6}\/view$/);
+      expect((await crew.request.get(href)).status(), "the crew opens it once checked").toBe(200);
+    } finally {
+      await snap(crew, info, "J-TEAMUP/6d", "S-08", "bhavesh");
+      await context.close();
+    }
   },
 );

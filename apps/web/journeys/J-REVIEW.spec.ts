@@ -11,7 +11,8 @@
  * A1 is K1's first open, and "Ask about this" on How often queues that part's suggestion. A question set can't be
  * queued before the first open (L-REVIEW.open/1, L-QUESTIONS.ask/4), so the seed has none.
  * Z1 (Zoya's, with Harish, questions overdue) is the clock (A4); B1 (Bhavesh's, with Lavanya, both answered)
- * has its answers read (A5), then Lavanya picks it with email switched off (6s). The merge previews Z1 from
+ * has its answers read (A5); Bhavesh writes to the desk with two files still being checked, one of which fails
+ * (F1, F2; DEC-144 (2)); then Lavanya picks it with email switched off (6s). The merge previews Z1 from
  * T6's page (T6 is J-TRACK's and lists Z1 as similar; read only here). The desk merge (M3) joins F2
  * (Faisal's) and J2 (Jatin's), both opened by Lavanya and listing each other as similar; F2 was shared first,
  * so it leads by default (L-MERGE.desk/2).
@@ -22,7 +23,15 @@ import { expect, type Browser, type Locator, type Page, type TestInfo } from "@p
 import { restoreSwitches, setSwitch, type SwitchState } from "../e2e/helpers";
 import { withSwitchLock } from "../e2e/switch-lock";
 import {
+  addFailingFile,
+  addFile,
+  BEING_CHECKED,
+  carriedFor,
+  CHECK_WAITS,
+  CHECKED_FOR_DETAILS,
+  CHECKS_RUN_WITHIN,
   CLUB_EMAIL,
+  DIDNT_PASS,
   expectClubMail,
   expectDeskCard,
   expectNoMail,
@@ -30,10 +39,12 @@ import {
   ideaUrl,
   mailLink,
   mailTo,
+  runSeconds,
   seeded,
   signInAs,
   snap,
   step,
+  whileChecksWait,
   type Person,
   type StepRef,
 } from "./lib";
@@ -718,6 +729,131 @@ step(
     await expect(page.getByRole("heading", { name: "Decide on this idea" })).toBeVisible();
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(answered).toBeVisible();
+  },
+);
+
+// --- Files still being checked (DEC-144 (2); B1's conversation, before 6s decides it; BLD-G013) --------------
+
+/** Bhavesh's message to the review desk with his two files (F1); F2 reads what became of them. */
+const HELD_NOTE = "The courier returns register for October, and the scan sheet the counter would use.";
+
+type HeldFiles = { register: string; failing: string };
+
+/** A file's row on a message in the conversation (S-08), as whoever is signed in reads it. */
+function messageFile(page: Page, name: string): Locator {
+  return page
+    .getByRole("list", { name: /^Files in / })
+    .getByRole("listitem")
+    .filter({ hasText: name });
+}
+
+/** Each file's row on the message reads `words`, with nothing to open: no View, no link (non-negotiable 8). */
+async function expectHeld(page: Page, names: readonly string[], words: string): Promise<void> {
+  for (const name of names) {
+    await expect(messageFile(page, name).getByText(words, { exact: true })).toBeVisible();
+    await expect(messageFile(page, name).getByRole("link")).toHaveCount(0);
+  }
+}
+
+step(
+  "J-REVIEW/F1",
+  "S-08",
+  "Bhavesh's message goes while both its files are still being checked; Lavanya reads each file as Being checked, with nothing to open",
+  { needs: ["S-08", "C-FILE", "L-CONVO", "BLD-F114", "BLD-B286"], changes: ["B1"] },
+  async ({ page, browser }, info) => {
+    // Two admin visits, two uploads and two sign-ins: past the default 60 s, and the switch must go back on.
+    info.setTimeout(150_000);
+    const b1 = await seeded("B1");
+    const carried = carriedFor<HeldFiles>("J-REVIEW");
+    // File names are masked like any words (L-HIDE), so the run's tag is short letters and digits.
+    const tag = runSeconds().toString(36);
+    const register = `courier-returns-october-${tag}.pdf`;
+    const failing = `counter-scan-sheet-${tag}.md`;
+    carried.register = register;
+    carried.failing = failing;
+
+    await whileChecksWait(browser, async () => {
+      await signInAs(page, "bhavesh");
+      await page.goto(ideaUrl(b1, "/conversation"));
+      const box = page.getByRole("textbox", { name: "Message the review desk" });
+      await box.fill(HELD_NOTE);
+      await addFile(page, register, "Courier returns logged in October: 212, and 9 of them never found.");
+      await addFailingFile(page, failing);
+      // Both stored, each check waiting: the box says so on each row (BLD-C237), and Send does not wait for them.
+      for (const name of [register, failing]) {
+        await expect(
+          page.getByRole("list", { name: "Your files" }).getByRole("listitem").filter({ hasText: name }),
+        ).toContainText(CHECK_WAITS, { timeout: 30_000 });
+      }
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(page.getByText(HELD_NOTE).last()).toBeVisible();
+      await expect(box).toHaveValue("");
+      await expectHeld(page, [register, failing], BEING_CHECKED); // the sender's own rows (BLD-F114)
+
+      // DEC-144 (2): the review desk reads the message at once, and each file as a grey row it can't open.
+      const context = await browser.newContext();
+      const desk = await context.newPage();
+      try {
+        await signInAs(desk, "lavanya");
+        await desk.goto(ideaUrl(b1, "/conversation"));
+        await expect(desk.getByText(HELD_NOTE).last()).toBeVisible();
+        await expectHeld(desk, [register, failing], BEING_CHECKED);
+        await expectNoSeriousAxeIssues(desk);
+      } finally {
+        await snap(desk, info, "J-REVIEW/F1", "S-08", "lavanya");
+        await context.close();
+      }
+    });
+  },
+);
+
+step(
+  "J-REVIEW/F2",
+  "S-08",
+  "Both checks run once switched back on: Lavanya opens the register, now Checked for personal details; the scan sheet didn't pass and opens for nobody",
+  {
+    needs: ["S-08", "C-FILE", "L-CONVO", "BLD-F114", "BLD-B286"],
+    changes: ["B1"], // reading the conversation may mark it read by the desk
+    after: ["J-REVIEW/F1"],
+  },
+  async ({ page, browser }, info) => {
+    info.setTimeout(CHECKS_RUN_WITHIN + 60_000);
+    const b1 = await seeded("B1");
+    const { register = "", failing = "" } = carriedFor<HeldFiles>("J-REVIEW");
+    expect(register && failing, "row F1 names its two files").toBeTruthy();
+
+    // The switch went back on at the end of F1: the ticker's watch makes both checks due (BLD-C226).
+    await signInAs(page, "lavanya");
+    await expect(async () => {
+      await page.goto(ideaUrl(b1, "/conversation"));
+      await expect(messageFile(page, register).getByText(CHECKED_FOR_DETAILS, { exact: true })).toBeVisible({
+        timeout: 2_000,
+      });
+      await expect(messageFile(page, failing).getByText(DIDNT_PASS, { exact: true })).toBeVisible({
+        timeout: 2_000,
+      });
+    }).toPass({ timeout: CHECKS_RUN_WITHIN, intervals: [5_000] });
+    const view = messageFile(page, register).getByRole("link", { name: `View ${register}` });
+    const href = (await view.getAttribute("href")) ?? "";
+    expect(href, "View names the file").toMatch(/^\/api\/files\/ATT-\d{4}-\d{6}\/view$/);
+    expect((await page.request.get(href)).status(), "the desk opens a checked file").toBe(200);
+    await expectHeld(page, [failing], DIDNT_PASS);
+    await expectNoSeriousAxeIssues(page);
+
+    // Bhavesh reads the same on his own message (BLD-F114).
+    const context = await browser.newContext();
+    const sharer = await context.newPage();
+    try {
+      await signInAs(sharer, "bhavesh");
+      await sharer.goto(ideaUrl(b1, "/conversation"));
+      await expect(
+        messageFile(sharer, register).getByText(CHECKED_FOR_DETAILS, { exact: true }),
+      ).toBeVisible();
+      await expectHeld(sharer, [failing], DIDNT_PASS);
+    } finally {
+      await snap(sharer, info, "J-REVIEW/F2", "S-08", "bhavesh");
+      await context.close();
+    }
   },
 );
 
