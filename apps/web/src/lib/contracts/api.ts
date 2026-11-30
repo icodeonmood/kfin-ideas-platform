@@ -1081,7 +1081,7 @@ export interface ReviewerQuestion {
       hidden: string | null;
       customer_detail: boolean; // DEC-107
       checked?: boolean; // DEC-144 (1), BLD-B284: both checks passed, so the desk shows its green badge
-      check?: FileCheck; // DEC-144 (2), BLD-B286: "Being checked" and "Didn’t pass the checks" rows never open
+      check?: FileCheck | null; // DEC-144 (2), BLD-B286: "Being checked" and "Didn’t pass the checks" never open
     }[];
     /** BLD-B280: an answer sent with no words whose file its sharer removed after sending (DEC-107) reads "The file
      * sent with this answer was removed." in place of the words, so the desk never sees an empty answer; else null */
@@ -1120,7 +1120,7 @@ export interface ReviewerArtefact {
   action: string; // "Open", "Read", "Compare", "See changes"
   customer_detail?: boolean; // a file: the scan found a customer detail (DEC-107); the desk opens it, marked
   checked?: boolean; // a file: both checks passed (DEC-144 (1), BLD-B284), so it carries the green badge
-  check?: FileCheck; // a file: DEC-144 (2), BLD-B286; "checking" and "failed" have no "Open" (action "")
+  check?: FileCheck | null; // a file: DEC-144 (2), BLD-B286; "checking" and "failed" have no "Open" (action "")
 }
 export interface ReviewerSimilar {
   idea_id: string;

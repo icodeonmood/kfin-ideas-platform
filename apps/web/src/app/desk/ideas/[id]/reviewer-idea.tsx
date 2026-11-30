@@ -959,7 +959,7 @@ function matchLine(s: ReviewerSimilar): string {
 /** Where a listed file's checks stand (DEC-144, BLD-B284, BLD-B286): the green badge once both passed, a grey
  * "Being checked" while they run, "Didn’t pass the checks" when one failed; nothing for an old file whose
  * personal-data check never ran (DEC-127). Words in the pill, never colour alone. */
-export function CheckPill({ checked, check }: { checked?: boolean; check?: FileCheck }) {
+export function CheckPill({ checked, check }: { checked?: boolean; check?: FileCheck | null }) {
   if (check === "checking") {
     return (
       <span>

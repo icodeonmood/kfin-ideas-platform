@@ -30,7 +30,7 @@ export type DeskFile = {
   id?: string | null;
   customer_detail?: boolean;
   /** The worker's `file_check` (BLD-B286): "checking" and "failed" never open, whatever else the row says. */
-  check?: "checking" | "checked" | "failed";
+  check?: "checking" | "checked" | "failed" | null;
   file_state?: string | null;
   state?: string | null;
 };
