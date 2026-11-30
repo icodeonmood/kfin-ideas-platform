@@ -645,11 +645,8 @@ step(
       await expect(page.getByText(Z1_QUESTION, { exact: true }).first()).toBeVisible();
       const chooser = page.waitForEvent("filechooser");
       await page.getByRole("button", { name: ATTACH_ANSWER }).click();
-      await (await chooser).setFiles({
-        name,
-        mimeType: "application/pdf",
-        buffer: pdfWith("Distributors would pay about 500 rupees a report, from a survey of 14 of them."),
-      });
+      const survey = pdfWith("Distributors would pay about 500 rupees a report (a survey of 14).");
+      await (await chooser).setFiles({ name, mimeType: "application/pdf", buffer: survey });
       // Stored, its check waiting (BLD-C237): the question counts as answered all the same (BLD-B287).
       const yours = page.getByRole("list", { name: "Your files" });
       const row = yours.getByRole("listitem").filter({ hasText: name });
