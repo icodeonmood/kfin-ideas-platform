@@ -1,7 +1,8 @@
 """Review desk actions (B6): AT-B6-03 (a decision writes the idea, one correction per changed field, the outbox
 event; the idea file gets `verified: human:REV-…`, `status: stable` and a history line), AT-B6-04 (changing the
 person's category or play needs a note, and the note reaches them), AT-B6-05 (a spam or abuse hold needs a
-second reviewer), the question-and-answer loop with its timers, and "Disagree with this?" (AT-B6-09)."""
+second reviewer), and the question-and-answer loop with its timers. "Disagree with this?" (AT-B6-09) went with its
+route (BLD-E078)."""
 
 from __future__ import annotations
 

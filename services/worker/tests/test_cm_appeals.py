@@ -11,8 +11,8 @@ from typing import Any
 import pytest
 
 from committee import appeals, reports, rounds
-from tests.test_cm_committee import _grant, _held, _owner_of, _qualify, _score_all, qualified  # noqa: F401
-from tests.test_rd_clustering import _user, pool  # noqa: F401 - fixtures
+from tests.test_cm_committee import _owner_of, _qualify, _score_all, qualified  # noqa: F401 - qualified is a fixture
+from tests.test_rd_clustering import pool  # noqa: F401 - fixture
 
 pytestmark = pytest.mark.stack
 
