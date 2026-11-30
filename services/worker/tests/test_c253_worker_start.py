@@ -42,7 +42,7 @@ def _start(monkeypatch: pytest.MonkeyPatch, roles: set[str]) -> list[str]:
     monkeypatch.setattr(svc, "_guard", lambda name, _target: steps.append(f"role:{name}"))
     monkeypatch.setattr(svc, "_serve_api", lambda _settings: steps.append("api"))
     detect = types.ModuleType("pii.detect")  # the name model is never loaded here
-    detect.warm_up = lambda: steps.append("name_model")  # type: ignore[attr-defined]
+    detect.warm_up = lambda: steps.append("name_model")
     monkeypatch.setitem(sys.modules, "pii.detect", detect)
     svc.main()
     return steps
