@@ -551,10 +551,12 @@ for (const size of [
 }
 
 // BLD-F113, S-H2.phone, C-PHONE-TABS.nav: on a phone the compact bar runs edge to edge on Find your crew, as on every
-// child screen (crew.css's `.crew-page > .pnav` cancels the page's own 8px and 16px). Measured against the page's
-// inner width (the window less a classic scrollbar): at rest the bar's left is 0 and its right the inner width; after
-// the page scrolls it is still at the top, edge to edge; "Find your crew" is whole and centred in it within 1px (at
-// 320 the title had been 14px off, inside the 16px insets).
+// child screen (crew.css's `.crew-page > .pnav` cancels the page's own 8px and 16px). Measured against main's box,
+// the edge every child screen's bar meets (the shell's margin cancels main's padding): at rest the bar's left is 0
+// and its right is main's right; after the page scrolls it is still at the top, edge to edge; nothing scrolls
+// sideways; "Find your crew" is whole and centred in it within 1px (at 320 the title had been 14px off, inside the
+// 16px insets). Not against `clientWidth`: html's `scrollbar-gutter: stable` keeps 15px for a classic scrollbar,
+// and on CI `clientWidth` reads the whole window, so the page lays out 15px narrower than it says (lane D's QA).
 for (const size of [
   { width: 360, height: 740 },
   { width: 320, height: 640 },
@@ -577,7 +579,10 @@ for (const size of [
           left: b.left,
           right: b.right,
           top: b.top,
-          inner: document.documentElement.clientWidth,
+          mainLeft: document.querySelector("main#main")!.getBoundingClientRect().left,
+          mainRight: document.querySelector("main#main")!.getBoundingClientRect().right,
+          client: document.documentElement.clientWidth,
+          sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
           barCentre: b.left + b.width / 2,
           titleCentre: t.left + t.width / 2,
           cut: title.scrollWidth > title.clientWidth,
@@ -586,10 +591,21 @@ for (const size of [
       });
     const rest = await measure();
     const at = `at ${size.width}`;
-    expect(Math.abs(rest.left), `${at}, the bar starts at the left edge`).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(rest.right - rest.inner), `${at}, the bar ends at the inner width`).toBeLessThanOrEqual(
-      0.5,
-    );
+    const edges = (m: typeof rest) =>
+      `bar ${m.left}–${m.right}, main ${m.mainLeft}–${m.mainRight}, clientWidth ${m.client}`;
+    expect(
+      Math.abs(rest.left),
+      `${at}, the bar starts at the left edge (${edges(rest)})`,
+    ).toBeLessThanOrEqual(0.5);
+    expect(
+      Math.abs(rest.left - rest.mainLeft),
+      `${at}, from main's left (${edges(rest)})`,
+    ).toBeLessThanOrEqual(0.5);
+    expect(
+      Math.abs(rest.right - rest.mainRight),
+      `${at}, to main's right (${edges(rest)})`,
+    ).toBeLessThanOrEqual(0.5);
+    expect(rest.sideways, `${at}, nothing scrolls sideways (${edges(rest)})`).toBeLessThanOrEqual(0);
     expect(rest.cut, `${at}, the title is whole`).toBe(false);
     expect(Math.abs(rest.titleCentre - rest.barCentre), `${at}, the title is centred`).toBeLessThanOrEqual(1);
 
@@ -599,10 +615,14 @@ for (const size of [
       .toBeGreaterThan(100);
     const scrolled = await measure();
     expect(Math.abs(scrolled.top), `${at}, the bar stays at the top`).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(scrolled.left), `${at}, still from the left edge`).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(scrolled.right - scrolled.inner), `${at}, still to the inner width`).toBeLessThanOrEqual(
-      0.5,
-    );
+    expect(
+      Math.abs(scrolled.left),
+      `${at}, still from the left edge (${edges(scrolled)})`,
+    ).toBeLessThanOrEqual(0.5);
+    expect(
+      Math.abs(scrolled.right - scrolled.mainRight),
+      `${at}, still to main's right (${edges(scrolled)})`,
+    ).toBeLessThanOrEqual(0.5);
     await expectNoSeriousAxeIssues(page);
   });
 }
