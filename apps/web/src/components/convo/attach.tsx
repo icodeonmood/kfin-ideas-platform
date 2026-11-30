@@ -11,8 +11,10 @@
  *   DEC-107's checks run unchanged: the virus scan, then the personal-details check. Its row is asked again until it
  *   settles, as on Check it. "Remove {name}" deletes it (`DELETE /api/files/:id`).
  * - The message carries the ids of the rows on the server that have not failed; the worker takes the checked ones and
- *   refuses, in its own words, one still being checked (`file_not_checked`) or holding a customer detail
- *   (`file_has_detail`), so the box has one rule, the worker's (L-CONVO/7).
+ *   one still being checked, which goes without waiting and shows its sender "Being checked" until it passes
+ *   (DEC-144 (2), BLD-F114). It refuses, in its own words, one still uploading (`file_not_checked`), one that failed
+ *   (`file_unavailable`) or one holding a customer detail (`file_has_detail`), so the box has one rule, the worker's
+ *   (L-CONVO/7).
  * - A row with a customer detail says it can't be sent in the conversation and offers Remove (`fileHasDetail`), never
  *   Check it's line about who opens it.
  * - A link typed in the picker goes into the words as typed (`putLink`), never into a row and never fetched

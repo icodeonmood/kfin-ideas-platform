@@ -60,7 +60,8 @@ def on_entry(db: Any, att: str) -> Any:
 def test_l_convo_7_dec_107_bld_f095_a_message_takes_only_the_senders_checked_conversation_files(
     db: Any, told: list[dict[str, Any]]
 ) -> None:
-    """L-CONVO/7, DEC-107, BLD-F095: `_check_files` keeps every condition it had and adds the file's purpose."""
+    """L-CONVO/7, DEC-107, BLD-F095: `_check_files` keeps every condition it had and adds the file's purpose. A file
+    still being checked goes since BLD-F114 (DEC-144 (2)); one still uploading, or one that failed, never does."""
     kavya = fx.person(db, "Kavya Menon")
     meera = fx.person(db, "Meera Iyer", roles=(("reviewer", None),))
     tara = fx.person(db, "Tara Joshi")
@@ -71,7 +72,8 @@ def test_l_convo_7_dec_107_bld_f095_a_message_takes_only_the_senders_checked_con
         db, idea, kavya, purpose="idea", name="proof-screenshot.png"
     )  # the idea's own, checked
     detail = fx.attachment(db, idea, kavya, file_state="personal_data_found", name="calls-with-a-name.xlsx")
-    checking = fx.attachment(db, idea, kavya, file_state="checking", name="still-checking.pdf")
+    uploading = fx.attachment(db, idea, kavya, file_state="uploading", name="still-uploading.pdf")
+    infected = fx.attachment(db, idea, kavya, file_state="infected", name="calls-week-48.zip")
     deskfile = fx.attachment(db, idea, meera, name="desk-notes.xlsx")  # this idea's, but not the sender's
     elsewhere = fx.attachment(db, other, tara, name="kyc-form.pdf")  # another idea's
     link = fx.attachment(db, idea, kavya, name="intranet.kfintech.com/ops/R07")
@@ -82,7 +84,8 @@ def test_l_convo_7_dec_107_bld_f095_a_message_takes_only_the_senders_checked_con
     for fid, code, words in (
         (own, "file_unavailable", FILE_UNAVAILABLE),
         (detail, "file_has_detail", FILE_HAS_DETAIL),
-        (checking, "file_not_checked", FILE_NOT_CHECKED),
+        (uploading, "file_not_checked", FILE_NOT_CHECKED),
+        (infected, "file_unavailable", FILE_UNAVAILABLE),
         (deskfile, "file_unavailable", FILE_UNAVAILABLE),
         (elsewhere, "file_unavailable", FILE_UNAVAILABLE),
         (link, "file_unavailable", FILE_UNAVAILABLE),

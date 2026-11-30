@@ -21,6 +21,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from attachments.files import CHECKING, FINAL_FAILED
 from convo import LOCK, adapters
 from convo.access import may_read_full, reader, sees_desk_names
 from convo.reads import CLEAN_FILE_STATES, REMOVE_WITHIN, _mine, closed_message, entry_for, speaks_as
@@ -197,9 +198,12 @@ def _idempotent(
 
 def _check_files(conn: Conn, idea: dict[str, Any], code: str | None, file_ids: list[str]) -> None:
     """Each file: this idea's, added for its conversation (`purpose` "conversation", S-08's "+", BLD-C216), uploaded
-    by the sender, not on another message, and checked clean (L-CONVO/7; BLD-F095). The idea's own files (Proof, the
-    edit page, an answer) are never taken into a message. DEC-107 keeps a file with a customer detail off the crew's
-    screens, so it is not sent here."""
+    by the sender, not on another message, and checked clean or still being checked (L-CONVO/7; BLD-F095). A file
+    still being checked goes without waiting (DEC-144 (2), BLD-F114, which amends L-CONVO/7): it reaches the crew only
+    once both checks pass, and opens for nobody before (non-negotiables 4 and 8; `reads._listed`). The idea's own files
+    (Proof, the edit page, an answer) are never taken into a message. DEC-107 keeps a file with a customer detail off
+    the crew's screens, so it is not sent here; one that failed its checks is not either, and one still uploading
+    waits (the box waits for its upload before Send)."""
     if not file_ids:
         return
     rows = {
@@ -222,10 +226,13 @@ def _check_files(conn: Conn, idea: dict[str, Any], code: str | None, file_ids: l
         ):
             raise Refused(422, "file_unavailable", FILE_UNAVAILABLE, "file_ids")
         clean = f["file_state"] in CLEAN_FILE_STATES or (f["file_state"] is None and f["state"] == "clean")
-        if not clean:
-            if f["file_state"] == "personal_data_found":
-                raise Refused(422, "file_has_detail", FILE_HAS_DETAIL, "file_ids")
-            raise Refused(422, "file_not_checked", FILE_NOT_CHECKED, "file_ids")
+        if clean or f["file_state"] == CHECKING:
+            continue
+        if f["file_state"] == "personal_data_found":
+            raise Refused(422, "file_has_detail", FILE_HAS_DETAIL, "file_ids")
+        if f["file_state"] in FINAL_FAILED:
+            raise Refused(422, "file_unavailable", FILE_UNAVAILABLE, "file_ids")
+        raise Refused(422, "file_not_checked", FILE_NOT_CHECKED, "file_ids")  # still uploading
 
 
 def _people(conn: Conn, ids: list[str]) -> list[str]:
