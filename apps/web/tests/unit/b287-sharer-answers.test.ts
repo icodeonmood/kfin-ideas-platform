@@ -81,4 +81,21 @@ describe("BLD-B287: the sharer's answers on S-06 carry their files", () => {
     expect(rows).toEqual(["call-log-w47.pdf · Checked", `call-log-w47-scan.pdf · ${DIDNT_PASS}`]);
     expect(host.querySelector("a")).toBeNull();
   });
+
+  it("BLD-B288 (the lead's L1): an answer emptied by Remove reads S-R2's line, never blank", () => {
+    const answers: Answer[] = [
+      {
+        id: "q3",
+        text: "",
+        line: "From your answer to the review desk, Monday 16 November",
+        files: [],
+        files_removed: "The file sent with this answer was removed.",
+      },
+    ];
+    const host = html(createElement(Answers, { answers }));
+    expect([...host.querySelectorAll(".ip-ans-text")].map((p) => p.textContent)).toEqual([
+      "The file sent with this answer was removed.",
+    ]);
+    expect(host.querySelector('ul[aria-label="Files with this answer"]')).toBeNull();
+  });
 });

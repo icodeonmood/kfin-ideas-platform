@@ -488,10 +488,11 @@ def _answers_under(
     DEC-111: lane B's `asked_by` (a first name) is read only for a sharer on the review desk or the Ones Committee;
     anyone else reads "From your answer to the review desk, …" (changed by DEC-111, HR sign-off; BLD-E053). Only
     the line is sent, never `asked_by` itself. A sent answer with no words is kept when it has files (BLD-B287):
-    the sharer's own file still being checked or that failed shows as its row (`check`), never a blank answer."""
+    the sharer's own file still being checked or that failed shows as its row (`check`), never a blank answer. One
+    whose sharer removed its only file after sending reads S-R2's line, `files_removed` (BLD-B288)."""
     out = []
     for a in raw.get(part, []):
-        if not a.get("answer") and not a.get("files"):
+        if not a.get("answer") and not a.get("files") and not a.get("files_removed"):
             continue
         at = dt.datetime.fromisoformat(str(a["answered_at"])) if a.get("answered_at") else None
         who = (a.get("asked_by") if names_desk else None) or REVIEW_DESK
@@ -502,6 +503,7 @@ def _answers_under(
                 **({"at": at.isoformat()} if at else {}),
                 "line": f"From your answer to {who}, {day(at, now)}" if at else f"From your answer to {who}",
                 "files": list(a.get("files") or []),
+                **({"files_removed": str(a["files_removed"])} if a.get("files_removed") else {}),
             }
         )
     return out

@@ -545,6 +545,9 @@ export interface SharerAnswer {
   at?: IsoDate;
   line: string; // "From your answer to Meera, Monday 16 November"
   files: FileItem[];
+  /** BLD-B288 (the lead's L1): S-R2's line for a sent answer whose only file its sharer removed after sending, "The
+   * file sent with this answer was removed.", in place of the words */
+  files_removed?: string;
 }
 export interface SharedRow {
   part: IdeaPart | "area";

@@ -967,7 +967,9 @@ def answers_by_part(
     review desk, never the reviewer's name (DEC-111): "From your answer to the review desk, Monday 16 November".
     Files are those the desk sees (`DESK_SEES`), and, for `viewer_code` only, the files that viewer added that are
     still being checked or failed, each with its `check` (DEC-144 (2), BLD-B287): an answer sent with its only file
-    held is never blank to the person who sent it. Nobody else gets those files."""
+    held is never blank to the person who sent it. Nobody else gets those files. A sent answer with no words and no
+    file left (its sharer removed it after sending, DEC-107) carries `files_removed`, S-R2's own line (BLD-B280), so
+    the sharer's page never shows it blank (BLD-B288, the lead's L1 of 1 Dec)."""
     rows = [
         dict(r)
         for r in conn.execute(
@@ -981,13 +983,14 @@ def answers_by_part(
     ]
     answer_ids = [str(r["answer_id"]) for r in rows if r["answer_id"]]
     mine = _own_unchecked(conn, answer_ids, viewer_code)
+    every = _files(conn, answer_ids)  # in every state: an answer with none left had its files removed
     files = {
         k: [
             {**x, "check": "checking" if x["state"] == CHECKING else "failed"} if x["id"] in mine else x
             for x in v
             if x["state"] in DESK_SEES or x["id"] in mine
         ]
-        for k, v in _files(conn, answer_ids).items()
+        for k, v in every.items()
     }
     sharers: dict[str, str] = {}
     out: dict[str, list[dict[str, Any]]] = {}
@@ -1003,6 +1006,8 @@ def answers_by_part(
             {"question_id": str(r["id"]), "question": _question_text(r), "asked_at": _iso(r["asked_at"]),
              "asked_by": REVIEW_DESK, "answer": _answer_text(r) if r["answer_id"] else None,
              "answered_at": _iso(r["sent_at"]), "by": by,
-             "files": files.get(str(r["answer_id"]), []) if r["answer_id"] else []}
+             "files": files.get(str(r["answer_id"]), []) if r["answer_id"] else [],
+             "files_removed": questions.ANSWER_FILES_REMOVED
+             if r["answer_id"] and not _answer_text(r).strip() and not every.get(str(r["answer_id"])) else None}
         )  # fmt: skip
     return {p: out[p] for p in PARTS if p in out}

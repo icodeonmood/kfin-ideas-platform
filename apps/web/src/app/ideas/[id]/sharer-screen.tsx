@@ -109,6 +109,8 @@ export function Answers({ answers }: { answers?: SharerAnswer[] }) {
         <li key={a.id}>
           <p className="ip-ans-line">{a.line}</p>
           {a.text ? <p className="ip-ans-text">{a.text}</p> : null}
+          {/* BLD-B288: S-R2's line for an answer whose only file was removed after sending, never a blank answer */}
+          {a.files_removed ? <p className="ip-ans-text ip-ans-check">{a.files_removed}</p> : null}
           {a.files?.length ? (
             <ul className="ip-ans-files" aria-label="Files with this answer">
               {a.files.map((f) => {
