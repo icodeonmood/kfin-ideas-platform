@@ -26,6 +26,7 @@ import datetime as dt
 from collections import defaultdict
 from typing import Any
 
+from attachments.files import CHECKING, FINAL_FAILED, file_check
 from convo import render
 from convo.access import COMMITTEE_ROLES, DESK_ROLES, Reader, reader
 from convo.render import COMMITTEE, DESK, Ctx, plural, when
@@ -387,11 +388,13 @@ def render_answer(a: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------------------------------------------
 # Files: only checked ones, by ID, never opened here (non-negotiable 8), and only to readers the attachment route
 # lets open them (BLD-F062): the crew since DEC-129, and only files the files route serves them; other readers get
-# the entry without its files
+# the entry without its files. The review desk and the Ones Committee also get a file still being checked, or that
+# failed, as a row with no way to open it (DEC-144 (2), BLD-B286: `sees_unchecked`)
 # ---------------------------------------------------------------------------------------------------------------
+UNCHECKED_FILE_STATES = (CHECKING, *FINAL_FAILED)
 _FILE_SQL = (
-    "SELECT id, kind, name, mime, bytes, pages, item_count, file_state, hidden_note, uploaded_by_code, created_at, "
-    "{key} AS owner FROM attachments WHERE {key} = ANY(%s::uuid[]) AND kind = 'file' "
+    "SELECT id, kind, name, mime, bytes, pages, item_count, file_state, state, checks, hidden_note, uploaded_by_code, "
+    "created_at, {key} AS owner FROM attachments WHERE {key} = ANY(%s::uuid[]) AND kind = 'file' "
     "AND (file_state = ANY(%s) OR (file_state IS NULL AND state = 'clean')) ORDER BY created_at, id"
 )
 
@@ -406,14 +409,31 @@ def _view_url(f: dict[str, Any]) -> str:
     return f"/api/attachments/{f['id']}"
 
 
+def sees_unchecked(ctx: Ctx) -> bool:
+    """Who gets a file that is not checked yet (DEC-144 (2), BLD-B286): the review desk and the Ones Committee, as a
+    grey "Being checked" row or "Didn’t pass the checks", never with a way to open it (non-negotiables 4 and 8).
+    Everyone else gets checked files only."""
+    return ctx.reader.desk or ctx.reader.committee
+
+
+def _file_states(ctx: Ctx) -> list[str]:
+    return [*CLEAN_FILE_STATES, *(UNCHECKED_FILE_STATES if sees_unchecked(ctx) else ())]
+
+
 def _file_item(ctx: Ctx, f: dict[str, Any]) -> dict[str, Any]:
     name = str(f["name"])
     ext = name.rsplit(".", 1)[-1].upper() if "." in name else (str(f["mime"] or "").split("/")[-1].upper())
+    check = file_check(f)
+    opens = check not in ("checking", "failed")  # never before both checks pass (BLD-B286)
     item: dict[str, Any] = {
         "id": f["id"], "kind": f["kind"], "name": name, "type": ext, "size": int(f["bytes"]),
         "state": f["file_state"] or "checked", "added_by": ctx.people.by_code(f["uploaded_by_code"]).ref(),
-        "added_at": f["created_at"], "view_url": _view_url(f),
+        "added_at": f["created_at"],
     }  # fmt: skip
+    if opens:
+        item["view_url"] = _view_url(f)
+    if sees_unchecked(ctx):  # the desk's and the committee's rows read where the checks stand (BLD-B286)
+        item["check"] = check
     if f["pages"] is not None:
         item["pages"] = int(f["pages"])
     if f["hidden_note"]:
@@ -433,7 +453,7 @@ def _files(conn: Conn, ctx: Ctx, entry_ids: list[str]) -> dict[str, list[dict[st
     if not entry_ids or not ctx.reader.checked_files:
         return out
     sql = _FILE_SQL.format(key="conversation_entry_id")
-    for f in conn.execute(sql, (entry_ids, list(CLEAN_FILE_STATES))).fetchall():
+    for f in conn.execute(sql, (entry_ids, _file_states(ctx))).fetchall():
         if _listed(ctx, dict(f)):
             out[str(f["owner"])].append(_file_item(ctx, dict(f)))
     return out
@@ -444,7 +464,7 @@ def _answer_files(ctx: Ctx, answer_ids: list[str]) -> dict[str, list[dict[str, A
     if not answer_ids or not ctx.reader.checked_files:
         return out
     sql = _FILE_SQL.format(key="answer_id")
-    for f in ctx.conn.execute(sql, (answer_ids, list(CLEAN_FILE_STATES))).fetchall():
+    for f in ctx.conn.execute(sql, (answer_ids, _file_states(ctx))).fetchall():
         if _listed(ctx, dict(f)):
             out[str(f["owner"])].append(_file_item(ctx, dict(f)))
     return out

@@ -11,7 +11,7 @@ import dataclasses
 import datetime as dt
 from typing import Any
 
-from attachments.files import gatekeeper_ran
+from attachments.files import CHECKING, FINAL_FAILED, file_check
 from core.db import Conn
 from desk import clock, promises, queue, when
 from desk.questions import SetFacts
@@ -166,6 +166,12 @@ DETECT_LABELS = {"folio": "Folio", "pan": "PAN", "phone": "Phone", "email": "Ema
 _BRINGS = {"saves_time": "saves time", "saves_cost": "saves cost", "earns_revenue": "earns revenue",
            "less_outside_tools": "cuts reliance on outside tools", "not_sure": "not sure yet"}  # fmt: skip
 CHECKED = FILES_CHECKED
+# DEC-144 (2), BLD-B286: the desk's file lists (the Attachments card, an answer's files) also show a file still being
+# checked, as a grey "Being checked" row, and one that failed, as "Didn’t pass the checks"; neither opens until both
+# checks pass (non-negotiables 4 and 8), and the Attached part's words, the Listen script and the committee's
+# spoken read stay on the checked ones.
+DESK_LISTS: tuple[str, ...] = (*DESK_SEES, CHECKING, *FINAL_FAILED)
+UNCHECKED = ("checking", "failed")  # `file_check` values that never open and never reach the words
 
 
 def _size(n: int) -> str:
@@ -304,27 +310,38 @@ def _said_at(t: dt.datetime, at: dt.datetime) -> str:
 
 
 def _checked(f: dict[str, Any]) -> bool:
-    """The desk's green "Checked for personal details" badge (DEC-144 (1), BLD-B284): every file the desk lists has
-    passed the virus scan and the personal-data check, except an old-pipeline row marked clean on the patterns alone
-    (`attachments.files.gatekeeper_ran`, DEC-127), which gets no badge and no other words. The listing itself
-    (`SHOWN_FILE`, `DESK_SEES`) is unchanged."""
-    return gatekeeper_ran(f)
+    """The desk's green "Checked for personal details" badge (DEC-144 (1), BLD-B284): a file that passed the virus scan
+    and the personal-data check, never an old-pipeline row marked clean on the patterns alone (DEC-127), which gets no
+    badge and no other words, nor one still being checked or that failed (DEC-144 (2), BLD-B286: `file_check`)."""
+    return file_check(f) == "checked"
+
+
+def _seen(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The listed files that are past their checks: a file still being checked or that failed is a row on the desk
+    (BLD-B286) and nothing more, never in the Attached part's words (`_evidence_text`)."""
+    return [f for f in files if f["check"] not in UNCHECKED]
 
 
 def _checked_files(
     conn: Conn, idea_uuid: Any, states: tuple[str, ...] = FILES_CHECKED
 ) -> list[dict[str, Any]]:
     """Files in `states` (the checked ones; the desk's view adds those holding a customer detail, DEC-107, each with
-    its `customer_detail` marker). Never one still checking, infected or locked; a draft answer's files stay the
-    sharer's until the answer is sent. Only the idea's own files (`IDEA_OWN`, BLD-B274): a file added for the
+    its `customer_detail` marker, and its lists add those still being checked or that failed, `DESK_LISTS`,
+    BLD-B286). Each carries `check` (`attachments.files.file_check`). A draft answer's files stay the sharer's until
+    the answer is sent. Only the idea's own files (`IDEA_OWN`, BLD-B274): a file added for the
     conversation (DEC-124), sent or not, is never among them. This one read feeds the Attachments card
     (S-R2.left/2), the Attached part (`_evidence_text`, S-R2.left/3), every merged contribution (L-MERGE.effects/3),
     the Listen script (L-LISTEN/2, which lane C's hosted voice reads too) and the committee's read of the page. Each
     is `checked` once both checks have passed (`_checked`)."""
     return [
-        {**f, "customer_detail": f["file_state"] == CUSTOMER_DETAIL, "checked": _checked(f)}
+        {
+            **f,
+            "customer_detail": f["file_state"] == CUSTOMER_DETAIL,
+            "checked": _checked(f),
+            "check": file_check(f),
+        }
         for f in conn.execute(
-            "SELECT id, name, bytes, pages, hidden_note, uploaded_by_code, answer_id, created_at, file_state, checks, "  # noqa: S608 (SHOWN_FILE, IDEA_OWN are fixed text)
+            "SELECT id, name, bytes, pages, hidden_note, uploaded_by_code, answer_id, created_at, file_state, state, checks, "  # noqa: S608 (SHOWN_FILE, IDEA_OWN are fixed text)
             "(SELECT a.sent_at FROM answers a WHERE a.id = attachments.answer_id) AS answer_sent_at, "
             "(SELECT a.by_code FROM answers a WHERE a.id = attachments.answer_id) AS answer_by "
             f"FROM attachments WHERE idea_uuid = %s AND kind = 'file' AND {SHOWN_FILE} AND {IDEA_OWN} "
@@ -366,9 +383,9 @@ def _questions(
         if r["answer_id"]:
             by = person_by_code(conn, r["by_code"])
             files = conn.execute(
-                "SELECT id, name, hidden_note, file_state, checks FROM attachments WHERE answer_id = %s AND "  # noqa: S608 (fixed text)
+                "SELECT id, name, hidden_note, file_state, state, checks FROM attachments WHERE answer_id = %s AND "  # noqa: S608 (fixed text)
                 f"{SHOWN_FILE} AND {IDEA_OWN} ORDER BY created_at, id",  # never a conversation file (BLD-B274)
-                (r["answer_id"], list(DESK_SEES)),
+                (r["answer_id"], list(DESK_LISTS)),
             ).fetchall()
             text = unseal(r["answer_encrypted"], "answers", "text_encrypted", str(r["answer_id"]))
             item["answer"] = {
@@ -377,7 +394,8 @@ def _questions(
                 "at": r["answered_at"].isoformat(), "by": by.first_name,
                 "line": f"{by.first_name} answered, {_said_at(r['answered_at'], at)}",
                 "files": [{"id": f["id"], "name": f["name"], "hidden": f["hidden_note"],
-                           "customer_detail": f["file_state"] == CUSTOMER_DETAIL, "checked": _checked(f)}
+                           "customer_detail": f["file_state"] == CUSTOMER_DETAIL, "checked": _checked(f),
+                           "check": file_check(f)}
                           for f in files],
                 "files_removed": ANSWER_FILES_REMOVED if not files and not (text or "").strip() else None,
             }  # fmt: skip
@@ -401,8 +419,10 @@ def _file_artefacts(conn: Conn, files: list[dict[str, Any]], at: dt.datetime) ->
             by = person_by_code(conn, f["uploaded_by_code"]).first_name
             pages = f", {f['pages']} page{'s' * (f['pages'] != 1)}" if f["pages"] else ""
             line = f"Attached by {by}. {_size(int(f['bytes']))}{pages}.{hidden}"
-        out.append({"kind": "file", "id": f["id"], "title": f["name"], "line": line, "action": "Open",
-                    "customer_detail": f["customer_detail"], "checked": f["checked"]})  # fmt: skip
+        opens = f["check"] not in UNCHECKED  # DEC-144 (2), BLD-B286: no "Open" before both checks pass
+        out.append({"kind": "file", "id": f["id"], "title": f["name"], "line": line,
+                    "action": "Open" if opens else "", "customer_detail": f["customer_detail"],
+                    "checked": f["checked"], "check": f["check"]})  # fmt: skip
     return out
 
 
@@ -471,8 +491,8 @@ def _contributions(conn: Conn, idea: dict[str, Any], at: dt.datetime, viewer_id:
     out: list[dict[str, Any]] = []
     for c in conn.execute(_MERGED_IN, (idea["id"],)).fetchall():
         sharer = person_by_code(conn, c["contributor_code"])
-        files = _checked_files(conn, c["id"], DESK_SEES)
-        texts = _part_texts(conn, c, files, _hidden(conn, c["id"]))
+        files = _checked_files(conn, c["id"], DESK_LISTS)
+        texts = _part_texts(conn, c, _seen(files), _hidden(conn, c["id"]))
         out.append({
             "idea_id": c["idea_id"], "title": c["title"] or "", "into": c["into_idea_id"],
             "merged_at": c["merged_at"].isoformat() if c["merged_at"] else None,
@@ -586,8 +606,9 @@ def reviewer_idea(conn: Conn, ref: str, user_id: str, at: dt.datetime | None = N
         heading += f" Sorting confirmed by {sharer.first_name}: {sorting_line[0].lower() + sorting_line[1:]}."
     messages = _own_words(conn, idea["id"])
     hidden = _hidden(conn, idea["id"])
-    # the desk opens a file holding a customer detail, marked (DEC-107)
-    files = _checked_files(conn, idea["id"], DESK_SEES)
+    # the desk opens a file holding a customer detail, marked (DEC-107), and sees one still being checked or that
+    # failed as a row it cannot open (DEC-144 (2), BLD-B286)
+    files = _checked_files(conn, idea["id"], DESK_LISTS)
     similar_n = conn.execute(
         "SELECT count(*) AS n FROM similar_links WHERE idea_uuid = %s AND found_while = 'drafting'",
         (idea["id"],),
@@ -622,7 +643,7 @@ def reviewer_idea(conn: Conn, ref: str, user_id: str, at: dt.datetime | None = N
             )
         artefacts.append({"kind": "versions", "title": "Draft history", "line": " ".join(bits), "action": "See changes"})  # fmt: skip
     sharer_worth, reviewer_worth, revision = revise.current(conn, str(idea["id"]))
-    parts = _parts(_part_texts(conn, idea, files, hidden), _questions(conn, idea["id"], t, user_id))
+    parts = _parts(_part_texts(conn, idea, _seen(files), hidden), _questions(conn, idea["id"], t, user_id))
     # C-SHEET-MERGE.after (BLD-B266): a row is Merged both ways, when the other idea joined this one and when this
     # idea joined it (the reviewer chose the other to lead, J-REVIEW/M3); one merged into some third idea is not
     this_uuid, joined_to = str(idea["id"]), str(idea["merged_into"] or "")

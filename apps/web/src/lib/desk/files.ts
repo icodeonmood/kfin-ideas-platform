@@ -11,6 +11,14 @@ export const CUSTOMER_DETAIL = "Has a customer detail";
  * run gets no badge and no other words. Listed under BUILD_LOG "To confirm later" (DEC-137). */
 export const CHECKED_FOR_DETAILS = "Checked for personal details";
 
+/** DEC-144 (2), BLD-B286: the desk's grey row for a file still being checked, whatever it waits on. It never opens
+ * (non-negotiables 4 and 8). Listed under BUILD_LOG "To confirm later" (DEC-137). */
+export const BEING_CHECKED = "Being checked";
+
+/** DEC-144 (2), BLD-B286: the desk's row for a file that failed its checks (infected, locked, too big or not
+ * uploaded). It never opens. Listed under BUILD_LOG "To confirm later" (DEC-137). */
+export const DIDNT_PASS = "Didn’t pass the checks";
+
 /** The accessible name of a file's "Open": "Open branch-call-log.pdf", or with ", which has a customer detail". */
 export function openFileName(name: string, customerDetail: boolean): string {
   return customerDetail ? `Open ${name}, which has a customer detail` : `Open ${name}`;
@@ -21,6 +29,8 @@ export function openFileName(name: string, customerDetail: boolean): string {
 export type DeskFile = {
   id?: string | null;
   customer_detail?: boolean;
+  /** The worker's `file_check` (BLD-B286): "checking" and "failed" never open, whatever else the row says. */
+  check?: "checking" | "checked" | "failed";
   file_state?: string | null;
   state?: string | null;
 };
@@ -37,6 +47,7 @@ const VIEWABLE: ReadonlySet<string> = new Set(["checked", "hidden_checked", "per
  * offered and the row shows with its label only (BLD-B243).
  */
 function passedChecks(file: DeskFile): boolean {
+  if (file.check === "checking" || file.check === "failed") return false;
   if (file.file_state != null) return VIEWABLE.has(file.file_state);
   return file.state == null || file.state === "clean";
 }

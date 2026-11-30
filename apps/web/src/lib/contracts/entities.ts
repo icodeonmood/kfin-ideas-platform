@@ -117,7 +117,13 @@ export interface FileItem {
   added_by: PersonRef;
   added_at: IsoDate;
   view_url?: string;
+  /** DEC-144 (2), BLD-B286: where the file's checks stand, for the review desk and the Ones Committee only. A file
+   * still being checked or that failed has no `view_url` (non-negotiables 4 and 8). */
+  check?: FileCheck;
 }
+
+/** DEC-144 (2), BLD-B286: the worker's `attachments.files.file_check` for a listed file. */
+export type FileCheck = "checking" | "checked" | "failed";
 
 // ---------------------------------------------------------------------------------------------------------------
 // E-ENTITIES.draft
