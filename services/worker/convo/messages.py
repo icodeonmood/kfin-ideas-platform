@@ -50,7 +50,9 @@ _INSERT = (
 EMPTY = "Write a message or attach a file first."  # L-CONVO/5 (Messages.md)
 TOO_LONG = "Keep a message under 4,000 characters."
 FILE_UNAVAILABLE = "This file can’t be added here. Add it again from this conversation."
-FILE_NOT_CHECKED = "This file is still being checked. Send it once it shows as checked."
+# Only a file still uploading is refused as not checked since BLD-F114 (a checking one goes), so it reads the
+# share flow's own line for an upload on its way (submit/ready.py STILL_UPLOADING, BLD-B283; lane E's W-12)
+FILE_NOT_CHECKED = "This file is still uploading. Wait a moment, or remove it."
 # S-08 offers no way to hide a file's detail (DEC-107: "Hide it for me" is not built), so the line says only what
 # can be done there (BLD-F095).
 FILE_HAS_DETAIL = (

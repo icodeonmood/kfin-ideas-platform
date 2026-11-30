@@ -44,7 +44,7 @@ const CHECK_IT_FOUND = "Only you, the review desk and the Ones Committee can ope
 /** The worker's words (services/worker/convo/messages.py), as the route passes them on. */
 const FILE_HAS_DETAIL =
   "This file has a customer detail in it, so it can’t be sent in the conversation. Remove it first.";
-const FILE_NOT_CHECKED = "This file is still being checked. Send it once it shows as checked.";
+const FILE_NOT_CHECKED = "This file is still uploading. Wait a moment, or remove it.";
 
 function fileItem(id: string, name: string, over: Partial<FileItem> = {}): FileItem {
   return {

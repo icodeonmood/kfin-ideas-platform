@@ -157,7 +157,7 @@ The conversation board draws no "he" or "she". The one line lane F wrote about a
 | `L-CONVO/7`, a file sent by someone who cannot add files (BLD-F063; S-08 shows them no attach control) | Not drawn | You can’t add files here. The person who shared this idea or the review desk can add them. |
 | `L-CONVO/7`, the check for customers’ details could not run (BLD-F054) | Not drawn | We couldn’t check this message for customers’ details just now. Try again in a minute. |
 | `L-CONVO/7`, a file that is not this person's, not on this idea, or already sent | Not drawn | This file can’t be added here. Add it again from this conversation. |
-| `L-CONVO/7`, a file still uploading (a file still being checked goes since BLD-F114) | Not drawn | This file is still being checked. Send it once it shows as checked. |
+| `L-CONVO/7`, a file still uploading (a file still being checked goes since BLD-F114) | Not drawn | This file is still uploading. Wait a moment, or remove it. (the share flow's own words, `submit/ready.py` STILL_UPLOADING, BLD-B283) |
 | `L-CONVO/7`, a file with a customer detail found (DEC-107; changed 21 Nov by BLD-F095, see section 9) | Not drawn | This file has a customer detail in it, so it can’t be sent in the conversation. Remove it first. |
 | `L-CONVO/10`, removing someone else's message | Not drawn | You can remove only your own messages. |
 | `L-CONVO/10`, removing after 5 minutes | Not drawn | A message can be removed only in the first 5 minutes after sending. |
