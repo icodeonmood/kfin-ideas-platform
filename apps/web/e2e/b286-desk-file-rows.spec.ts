@@ -47,8 +47,13 @@ async function sharerCode(browser: Browser): Promise<string> {
   }
 }
 
-/** A shared idea on the desk from the seeded sharer, with one of its own files in each state. */
-async function ideaWithFiles(code: string, title: string, files: [string, string][]): Promise<string> {
+/** A shared idea on the desk from the seeded sharer, with one of its own files in each state: its id and each file's
+ * id by name. */
+async function ideaWithFiles(
+  code: string,
+  title: string,
+  files: [string, string][],
+): Promise<{ ideaId: string; ids: Record<string, string> }> {
   return db(async (c) => {
     const r = await c.query<{ idea_id: string; id: string }>(
       "INSERT INTO ideas (idea_id, contributor_code, status, title, summary, often, affects, area, city, kind, " +
@@ -59,17 +64,19 @@ async function ideaWithFiles(code: string, title: string, files: [string, string
       [code, title],
     );
     const idea = r.rows[0]!;
+    const ids: Record<string, string> = {};
     for (const [name, state] of files) {
-      await c.query(
+      const a = await c.query<{ id: string }>(
         "INSERT INTO attachments (id, idea_uuid, uploaded_by_code, name, mime, bytes, store_key, kind, file_state, " +
           "checks) SELECT x.id, $1, $2, $3, 'application/pdf', 225280, 'quarantine/' || x.id, 'file', $4, " +
           "CASE WHEN $4 = 'checking' THEN '{\"waiting_for\": \"gatekeeper\"}'::jsonb ELSE '{}'::jsonb END " +
           "FROM (SELECT 'ATT-' || y || '-' || lpad(next_number('ATT', y)::text, 6, '0') AS id " +
-          "FROM (SELECT to_char(now() AT TIME ZONE 'Asia/Kolkata', 'YYYY') AS y) t) x",
+          "FROM (SELECT to_char(now() AT TIME ZONE 'Asia/Kolkata', 'YYYY') AS y) t) x RETURNING id",
         [idea.id, code, name, state],
       );
+      ids[name] = a.rows[0]!.id;
     }
-    return idea.idea_id;
+    return { ideaId: idea.idea_id, ids };
   });
 }
 
@@ -83,7 +90,7 @@ test("DEC-144 (2) BLD-B286 S-R2.left/2: Being checked and Didn’t pass the chec
   );
   const word = Date.now().toString(36);
   const code = await sharerCode(browser);
-  const ideaId = await ideaWithFiles(
+  const { ideaId, ids } = await ideaWithFiles(
     code,
     `Call logs keyed twice at the branch (${testInfo.project.name} ${word})`,
     [
@@ -107,6 +114,12 @@ test("DEC-144 (2) BLD-B286 S-R2.left/2: Being checked and Didn’t pass the chec
 
   await expect(row("slip-scan.pdf")).toContainText("Didn’t pass the checks");
   await expect(row("slip-scan.pdf").getByRole("link")).toHaveCount(0);
+
+  // Non-negotiable 8 at the route too (lane C's files route, unchanged): neither opens for the desk
+  for (const name of ["call-log-week-47.pdf", "slip-scan.pdf"]) {
+    const res = await page.request.get(`/api/files/${ids[name]}/view`);
+    expect([403, 404], name).toContain(res.status());
+  }
 
   await expectNoSeriousAxeIssues(page);
 });
