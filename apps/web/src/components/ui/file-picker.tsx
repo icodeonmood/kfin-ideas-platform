@@ -36,9 +36,10 @@ export const PICKER_COPY = {
   linkLine: "SharePoint, Teams and 1% Club links are marked internal. Anything else is marked external.",
   /** To confirm later (HR, DEC-123; BLD-C224): a folder dropped where the browser gives no way to read it. */
   useFolder: "Use Choose a folder to add a folder.",
-  /** A dropped folder with only the system's files: the share box's line for the same pick, word for word
-   * (BOX_FILES_COPY.onlyDotFiles, BLD-C224, BLD-C248; BLD-D040). */
-  onlyDotFiles: "Nothing was added. Files whose names start with a dot are left out.",
+  /** To confirm later (HR, DEC-123; BLD-F116): a pick or a dropped folder with only the system's files and folders
+   * (names starting with "."), so nothing is added. The one source for the share box (BOX_FILES_COPY.onlyDotFiles)
+   * and S-08's box (BLD-C224, BLD-C248, BLD-D040, BLD-F116). */
+  onlyDotFiles: "Nothing was added. Files and folders whose names start with a dot are left out.",
 } as const;
 
 /** The link field's words, and whether "Add link" found they are not a link. */
