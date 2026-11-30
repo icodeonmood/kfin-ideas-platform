@@ -536,6 +536,13 @@
     padding: 8px 16px 32px;
   }
 
+  /* The compact bar (C-PHONE-TABS.nav) runs edge to edge as on every other child screen: shell.css's phone .pnav
+     margin cancels main's padding, and this adds the page's own 8px top and 16px sides above, so the bar is not inset
+     16px a side and its title has the full width to centre in (S-H2.phone; BLD-F113, lane D's rule of 27 Nov) */
+  .crew-page > .pnav {
+    margin: calc(-1 * var(--space-6) - 8px) calc(-1 * var(--gutter) - 16px) var(--sp-16);
+  }
+
   .crew-back-row {
     display: none;
   }

@@ -549,3 +549,60 @@ for (const size of [
     );
   });
 }
+
+// BLD-F113, S-H2.phone, C-PHONE-TABS.nav: on a phone the compact bar runs edge to edge on Find your crew, as on every
+// child screen (crew.css's `.crew-page > .pnav` cancels the page's own 8px and 16px). Measured against the page's
+// inner width (the window less a classic scrollbar): at rest the bar's left is 0 and its right the inner width; after
+// the page scrolls it is still at the top, edge to edge; "Find your crew" is whole and centred in it within 1px (at
+// 320 the title had been 14px off, inside the 16px insets).
+for (const size of [
+  { width: 360, height: 740 },
+  { width: 320, height: 640 },
+]) {
+  test(`BLD-F113 at ${size.width}px: the phone bar runs edge to edge, stays at the top when the page scrolls, and centres Find your crew`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await answerCrew(page, deck([C1, C2]));
+    await open(page);
+    const bar = page.locator(".pnav");
+    await expect(bar.locator(".pnav-t")).toHaveText("Find your crew");
+    await settleMotion(page);
+    const measure = () =>
+      bar.evaluate((el) => {
+        const b = el.getBoundingClientRect();
+        const title = el.querySelector<HTMLElement>(".pnav-t")!;
+        const t = title.getBoundingClientRect();
+        return {
+          left: b.left,
+          right: b.right,
+          top: b.top,
+          inner: document.documentElement.clientWidth,
+          barCentre: b.left + b.width / 2,
+          titleCentre: t.left + t.width / 2,
+          cut: title.scrollWidth > title.clientWidth,
+          scrollY: window.scrollY,
+        };
+      });
+    const rest = await measure();
+    const at = `at ${size.width}`;
+    expect(Math.abs(rest.left), `${at}, the bar starts at the left edge`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(rest.right - rest.inner), `${at}, the bar ends at the inner width`).toBeLessThanOrEqual(
+      0.5,
+    );
+    expect(rest.cut, `${at}, the title is whole`).toBe(false);
+    expect(Math.abs(rest.titleCentre - rest.barCentre), `${at}, the title is centred`).toBeLessThanOrEqual(1);
+
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expect
+      .poll(() => page.evaluate(() => window.scrollY), { message: `${at}, the page scrolls` })
+      .toBeGreaterThan(100);
+    const scrolled = await measure();
+    expect(Math.abs(scrolled.top), `${at}, the bar stays at the top`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(scrolled.left), `${at}, still from the left edge`).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(scrolled.right - scrolled.inner), `${at}, still to the inner width`).toBeLessThanOrEqual(
+      0.5,
+    );
+    await expectNoSeriousAxeIssues(page);
+  });
+}
