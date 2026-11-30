@@ -90,7 +90,7 @@ describe("DEC-143 (f), BLD-B282: the saves the lead names", () => {
   it("delivery's and the Ember compose page's shared words say it saves once the assistant is back", () => {
     expect(ERRORS[ASSISTANT_OFF]).toBe(SAVES_ONCE_BACK);
     expect(ERRORS.checks_unavailable).toBe(
-      "We can't check text just now. Please try again in a few minutes.",
+      "We can’t check text just now. Please try again in a few minutes.",
     );
   });
 });
