@@ -377,7 +377,7 @@ describe("C-PROMPT.attach on Home (S-03; DEC-124, BLD-C213, C214)", () => {
     // No file, and no draft made for it.
     expect(calls.some((c) => c.method === "POST" && /^\/api\/(files|drafts)$/.test(c.url))).toBe(false);
     expect(host.querySelector(".cpick")?.textContent).toContain(
-      "Nothing was added. Files whose names start with a dot are left out.",
+      "Nothing was added. Files and folders whose names start with a dot are left out.",
     );
   });
 
