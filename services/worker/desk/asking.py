@@ -22,6 +22,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
+from attachments.files import CHECKING
 from core.db import Conn
 from core.logging import get_logger
 from desk import adapters, clock, promises, questions, review, when
@@ -210,14 +211,19 @@ def _set_facts(s: dict[str, Any], rows: Sequence[dict[str, Any]]) -> SetFacts:
     )  # fmt: skip
 
 
+# DEC-144 (2), BLD-B287 (amends DEC-132): an answer whose only file is still being checked goes without waiting; the
+# desk sees that file as a grey "Being checked" row until both checks pass (BLD-B286), and nobody opens it before.
+ANSWERING = (*DESK_SEES, CHECKING)
+
+
 def _counts(files: Sequence[dict[str, Any]]) -> bool:
-    """An answer's files count towards answering only when the review desk will see one (DEC-132): checked, hidden,
-    or holding a customer detail (`DESK_SEES`, DEC-107). A file still checking counts once its check ends; one that
-    is infected, locked or failed never does, so an answer whose only file is one of those is not sent and the desk
-    never receives an empty answer. The same states as `_only(..., DESK_SEES)` (`_set_json`, `answers_by_part`): a
-    file from before the cut-over, with no `file_state`, does not count, stricter than S-R2's `reads._questions`,
-    which still shows one the old pipeline marked clean."""
-    return bool(_only(list(files), DESK_SEES))
+    """An answer's files count towards answering when the review desk will see one (DEC-132): checked, hidden, holding
+    a customer detail (`DESK_SEES`, DEC-107), or still being checked (DEC-144 (2), BLD-B287: the desk sees its grey
+    row, and it opens for nobody until both checks pass). One that is infected, locked or failed never does, so an
+    answer whose only file is one of those is not sent and the desk never receives an empty answer. A file from
+    before the cut-over, with no `file_state`, does not count, stricter than S-R2's `reads._questions`, which still
+    shows one the old pipeline marked clean."""
+    return bool(_only(list(files), ANSWERING))
 
 
 def _has_content(answer: dict[str, Any]) -> bool:
