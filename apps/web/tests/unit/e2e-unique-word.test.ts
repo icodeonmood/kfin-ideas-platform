@@ -66,6 +66,8 @@ describe("BLD-A258 uniqueWord, the e2e title word", () => {
     };
     const [first, second] = [await firstWord("0"), await firstWord("1")];
     expect(first).not.toBe(second);
-    expect(first.slice(0, 9)).toBe(second.slice(0, 9)); // the same time; only the worker's letter differs
+    expect(first.slice(0, 9)).toBe(second.slice(0, 9)); // the same time
+    // Each starts its own count at 0 ("aa"), so only the worker's letter tells them apart: a, then b
+    expect([first.slice(9), second.slice(9)]).toEqual(["aaa", "baa"]);
   });
 });
