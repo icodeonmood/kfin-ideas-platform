@@ -22,7 +22,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
-from attachments.files import CHECKING
+from attachments.files import CHECKING, FINAL_FAILED
 from core.db import Conn
 from core.logging import get_logger
 from desk import adapters, clock, promises, questions, review, when
@@ -214,6 +214,21 @@ def _set_facts(s: dict[str, Any], rows: Sequence[dict[str, Any]]) -> SetFacts:
 # DEC-144 (2), BLD-B287 (amends DEC-132): an answer whose only file is still being checked goes without waiting; the
 # desk sees that file as a grey "Being checked" row until both checks pass (BLD-B286), and nobody opens it before.
 ANSWERING = (*DESK_SEES, CHECKING)
+
+
+def _own_unchecked(conn: Conn, answer_ids: Sequence[str], viewer_code: str | None) -> set[str]:
+    """The ids of the files on these answers that `viewer_code` added and that are still being checked or failed
+    (BLD-B287): theirs to see as a row, nobody else's."""
+    if not viewer_code or not answer_ids:
+        return set()
+    return {
+        str(r["id"])
+        for r in conn.execute(
+            "SELECT id FROM attachments WHERE answer_id = ANY(%s::uuid[]) AND uploaded_by_code = %s "
+            "AND file_state = ANY(%s)",
+            (list(answer_ids), viewer_code, [CHECKING, *FINAL_FAILED]),
+        ).fetchall()
+    }
 
 
 def _counts(files: Sequence[dict[str, Any]]) -> bool:
@@ -943,11 +958,16 @@ def facts(conn: Conn, idea_uuid: Any) -> SetFacts | None:
     )  # fmt: skip
 
 
-def answers_by_part(conn: Conn, idea_uuid: Any) -> dict[str, list[dict[str, Any]]]:
+def answers_by_part(
+    conn: Conn, idea_uuid: Any, viewer_code: str | None = None
+) -> dict[str, list[dict[str, Any]]]:
     """Every question sent on the idea under its part, with its answer once sent (drafts stay the sharer's), who
     asked and answered and when, and the answer's files (L-QUESTIONS.answer/5; V-ACC.review/8). Read for the sharer's
     idea page (lane E's `ideapage.sharer`; the desk's S-R2 has its own read in `desk.reads`), so `asked_by` is the
-    review desk, never the reviewer's name (DEC-111): "From your answer to the review desk, Monday 16 November"."""
+    review desk, never the reviewer's name (DEC-111): "From your answer to the review desk, Monday 16 November".
+    Files are those the desk sees (`DESK_SEES`), and, for `viewer_code` only, the files that viewer added that are
+    still being checked or failed, each with its `check` (DEC-144 (2), BLD-B287): an answer sent with its only file
+    held is never blank to the person who sent it. Nobody else gets those files."""
     rows = [
         dict(r)
         for r in conn.execute(
@@ -959,9 +979,15 @@ def answers_by_part(conn: Conn, idea_uuid: Any) -> dict[str, list[dict[str, Any]
             (idea_uuid,),
         ).fetchall()
     ]
+    answer_ids = [str(r["answer_id"]) for r in rows if r["answer_id"]]
+    mine = _own_unchecked(conn, answer_ids, viewer_code)
     files = {
-        k: _only(v, DESK_SEES)
-        for k, v in _files(conn, [str(r["answer_id"]) for r in rows if r["answer_id"]]).items()
+        k: [
+            {**x, "check": "checking" if x["state"] == CHECKING else "failed"} if x["id"] in mine else x
+            for x in v
+            if x["state"] in DESK_SEES or x["id"] in mine
+        ]
+        for k, v in _files(conn, answer_ids).items()
     }
     sharers: dict[str, str] = {}
     out: dict[str, list[dict[str, Any]]] = {}

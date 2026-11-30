@@ -487,17 +487,18 @@ def _answers_under(
     "From your answer to Meera, Monday 16 November". Questions not answered are the questions card's, not here.
     DEC-111: lane B's `asked_by` (a first name) is read only for a sharer on the review desk or the Ones Committee;
     anyone else reads "From your answer to the review desk, …" (changed by DEC-111, HR sign-off; BLD-E053). Only
-    the line is sent, never `asked_by` itself."""
+    the line is sent, never `asked_by` itself. A sent answer with no words is kept when it has files (BLD-B287):
+    the sharer's own file still being checked or that failed shows as its row (`check`), never a blank answer."""
     out = []
     for a in raw.get(part, []):
-        if not a.get("answer"):
+        if not a.get("answer") and not a.get("files"):
             continue
         at = dt.datetime.fromisoformat(str(a["answered_at"])) if a.get("answered_at") else None
         who = (a.get("asked_by") if names_desk else None) or REVIEW_DESK
         out.append(
             {
                 "id": str(a.get("question_id") or ""),
-                "text": str(a["answer"]),
+                "text": str(a.get("answer") or ""),
                 **({"at": at.isoformat()} if at else {}),
                 "line": f"From your answer to {who}, {day(at, now)}" if at else f"From your answer to {who}",
                 "files": list(a.get("files") or []),
@@ -536,12 +537,18 @@ NOT_GIVEN = S_R2_EMPTY["often"]
 
 
 def _shared_rows(
-    conn: Conn, idea: dict[str, Any], w: dict[str, Any] | None, now: dt.datetime, *, names_desk: bool
+    conn: Conn,
+    idea: dict[str, Any],
+    w: dict[str, Any] | None,
+    now: dt.datetime,
+    *,
+    names_desk: bool,
+    viewer_code: str | None = None,
 ) -> dict[str, Any]:
     """'What you shared' (S-06.layout/5–7): the short summary and sorting as everyone sees them, the hidden chips,
     the answers under their parts, files, and the fix. `names_desk` as for `_card` (DEC-111)."""
     uid = str(idea["id"])
-    answers = adapters.answers_by_part(conn, uid)
+    answers = adapters.answers_by_part(conn, uid, viewer_code)  # the viewer's own held files too (BLD-B287)
 
     def under(part: str) -> list[dict[str, Any]]:
         return _answers_under(answers, part, now, names_desk=names_desk)
@@ -904,7 +911,7 @@ def sharer_view(
                 "question_set": f"/api/ideas/{key}/question-set",
                 "decision": f"/api/ideas/{key}/decision",
             },
-            "shared": _shared_rows(conn, idea, w, now, names_desk=names_desk),
+            "shared": _shared_rows(conn, idea, w, now, names_desk=names_desk, viewer_code=me.code),
             "conversation": conversation,
             "similar": {
                 "heading": "Colleagues on something similar",
