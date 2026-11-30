@@ -282,18 +282,26 @@ describe("BLD-D038 flip (lib/motion/flip)", () => {
 });
 
 /** A stand-in for an animation with an end (`endTime`) or a loop (Infinity), whose finish() throws as the real one
- * does: "InvalidStateError" on a loop. Not in `made`, so the shared clean-up never finishes it. */
-function timed(endTime: number) {
+ * does: "InvalidStateError" at a playback rate of 0 (BLD-D042) or on a loop. Not in `made`, so the shared clean-up
+ * never finishes it. */
+function timed(endTime: number | CSSNumericValue | undefined, playbackRate = 1) {
   const a = {
     playState: "running" as AnimationPlayState,
+    playbackRate,
     effect: { getComputedTiming: () => ({ endTime }) },
     finish: vi.fn(() => {
-      if (!Number.isFinite(endTime)) throw new DOMException("The animation never ends.", "InvalidStateError");
+      if (playbackRate === 0) throw new DOMException("The animation is stopped.", "InvalidStateError");
+      if (typeof endTime === "number" && !Number.isFinite(endTime)) {
+        throw new DOMException("The animation never ends.", "InvalidStateError");
+      }
       a.playState = "finished";
     }),
   };
   return a;
 }
+
+/** jsdom has no CSSNumericValue. A scroll-driven timeline gives one (a percentage) as an effect's end. */
+const percentEnd = { value: 100, unit: "percent" } as unknown as CSSNumericValue;
 
 describe("BLD-D039 finishGlide (lib/motion/flip)", () => {
   it("BLD-D039, F-MOTION.rules/5: an animation with an end is finished", () => {
@@ -347,5 +355,35 @@ describe("BLD-D039 finishGlide (lib/motion/flip)", () => {
       list.remove();
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("BLD-D042 finishGlide (lib/motion/flip)", () => {
+  it("BLD-D042, F-MOTION.rules/5: an animation at a playback rate of 0 is left as it is and nothing throws", () => {
+    const a = timed(560, 0);
+    expect(() => finishGlide(a as unknown as Animation)).not.toThrow();
+    expect(a.finish).not.toHaveBeenCalled();
+    expect(a.playState).toBe("running");
+  });
+
+  it("BLD-D042, F-MOTION.rules/5: a reversed glide (rate below 0) with an end is still finished", () => {
+    const a = timed(560, -1);
+    finishGlide(a as unknown as Animation);
+    expect(a.finish).toHaveBeenCalledTimes(1);
+    expect(a.playState).toBe("finished");
+  });
+
+  it("BLD-D042, F-MOTION.rules/5: an effect that gives no end (undefined endTime) is finished, as one with no effect is", () => {
+    const a = timed(undefined);
+    finishGlide(a as unknown as Animation);
+    expect(a.finish).toHaveBeenCalledTimes(1);
+    expect(a.playState).toBe("finished");
+  });
+
+  it("BLD-D042, F-MOTION.rules/5: an end that is a CSSNumericValue (a scroll-driven timeline) is left running and nothing throws", () => {
+    const a = timed(percentEnd);
+    expect(() => finishGlide(a as unknown as Animation)).not.toThrow();
+    expect(a.finish).not.toHaveBeenCalled();
+    expect(a.playState).toBe("running");
   });
 });
