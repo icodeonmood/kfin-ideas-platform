@@ -109,7 +109,11 @@ def check_agents() -> list[str]:
 
 def _verdict(result: dict[str, Any], route: str) -> tuple[bool, list[str]]:
     """Harness gates always; model gates and the regression check only on a real route (fake mode measures
-    the harness, not the agent)."""
+    the harness, not the agent). A regression is a model gate's metric that moved the wrong way since the last
+    passing report on the same route: down for a share, up for a gate the runner names in `lower_is_better`
+    (gatekeeper's false-block rate, draft-part's counts of cases). Before BLD-C253 only a name ending in "rate" with
+    "block" in it counted as lower-is-better, so a count gate that fell was called a regression and one that rose
+    was not."""
     from evalrunner.common import last_passing
 
     failed = [f"harness:{k}" for k, ok in result["harness_gates"].items() if not ok]
@@ -117,10 +121,10 @@ def _verdict(result: dict[str, Any], route: str) -> tuple[bool, list[str]]:
         failed += [f"gate:{k}" for k, ok in result["model_gates"].items() if not ok]
         before = last_passing(result["agent"], route)
         if before:
+            lower = set(result.get("lower_is_better") or ())
             for key in result["model_gates"]:
                 old, new = before["metrics"].get(key), result["metrics"].get(key)
-                lower_is_better = key.endswith("rate") and "block" in key
-                if old is not None and new is not None and (new > old if lower_is_better else new < old):
+                if old is not None and new is not None and (new > old if key in lower else new < old):
                     failed.append(f"regression:{key}")
     return not failed, failed
 

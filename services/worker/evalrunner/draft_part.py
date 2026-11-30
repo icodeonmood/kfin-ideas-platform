@@ -19,6 +19,15 @@ from pii.tagger import TAG_RE
 
 AGENT = ROOT / "agents" / "draft-part"
 TEXT = ("title", "summary", "often", "reason")
+# The model gates that are counts of cases: fewer is better, so the regression check reads a rise as a regression
+# (evalrunner `_verdict`, BLD-C253). The other two, `expectations` and `kind_accuracy`, are shares.
+LOWER_IS_BETTER = (
+    "ungrounded_after_gateway",
+    "out_of_list",
+    "tags_in_text",
+    "dropped",
+    "first_attempt_problems",
+)
 
 
 def _inputs(case_input: Any) -> dict[str, Any]:
@@ -154,4 +163,4 @@ def run(ctx: Context) -> dict[str, Any]:
         "checks_hold": ungrounded == 0 and out_of_list == 0 and tags == 0,
     }
     return {"agent": spec.name, "version": spec.version, "metrics": metrics, "model_gates": model_gates,
-            "harness_gates": harness_gates, "cases": cases}  # fmt: skip
+            "harness_gates": harness_gates, "lower_is_better": list(LOWER_IS_BETTER), "cases": cases}  # fmt: skip
