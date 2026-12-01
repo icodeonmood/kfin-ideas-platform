@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /**
  * S-06, C-FILE.row, BLD-B289 (lane E's ruling): on the sharer's idea page a file with a customer detail found reads
- * C-FILE.row's found line under it, on the idea's file tiles and on an answer's files: the worker's line for the
- * person who added it, else Check it's second sentence, as Check it falls back (lane C's words, DEC-107). A checked
- * file has none, and the tile still offers View only when the worker gives one. Synthetic data only.
+ * C-FILE.row's found line under it, on the idea's file tiles and on an answer's files: the worker's line, which it
+ * sends only to the person who added the file (lane C's words, DEC-107); with none, nothing. A checked file has none,
+ * and the tile still offers View only when the worker gives one. Synthetic data only.
  */
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -20,7 +20,6 @@ vi.mock("next/navigation", () => ({
 }));
 
 const { Answers, FileTile, foundLine } = await import("@/app/ideas/[id]/sharer-screen");
-const { CHECK_COPY } = await import("@/app/share/[id]/check/copy");
 type FileItem = import("@/lib/contracts").FileItem;
 
 const FOUND = "Found a phone number on page 2. Only you, the review desk and the Ones Committee can open it.";
@@ -43,15 +42,16 @@ function html(el: ReturnType<typeof createElement>): HTMLElement {
 }
 
 describe("S-06 BLD-B289: the found line", () => {
-  it("reads the worker's line, else Check it's second sentence, and only for a file with a detail found", () => {
+  it("reads the worker's line, else none, and only for a file with a detail found", () => {
     expect(foundLine(file({ problem: FOUND }))).toBe(FOUND);
-    expect(foundLine(file({}))).toBe(CHECK_COPY.proof.found);
-    expect(CHECK_COPY.proof.found).toBe("Only you, the review desk and the Ones Committee can open it.");
+    // only the worker knows who added the file: with no line from it (someone else's file), the page says nothing
+    expect(foundLine(file({}))).toBeNull();
     expect(foundLine(file({ state: "checked" }))).toBeNull();
     expect(foundLine(file({ state: "checking", problem: "Still checking" }))).toBeNull();
   });
 
   it("sits under the file tile as C-FILE.row's warning, with no View the worker did not give", () => {
+    expect(html(createElement(FileTile, { f: file({}) })).querySelector(".fmsg")).toBeNull();
     const host = html(createElement(FileTile, { f: file({ problem: FOUND }) }));
     const warn = host.querySelector(".ip-file-t .fmsg.warn");
     expect(warn?.textContent).toBe(FOUND);

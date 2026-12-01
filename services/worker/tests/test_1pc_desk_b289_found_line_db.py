@@ -68,16 +68,26 @@ def test_BLD_B289_S_06_an_answers_found_file_reads_the_line_for_its_sharer_only(
         fx.attachment(db, idea, kavya, file_state="personal_data_found", name="log-R07.pdf", purpose="idea")
     )
     clean = str(fx.attachment(db, idea, kavya, file_state="checked", name="log-R08.pdf", purpose="idea"))
+    other = str(
+        fx.attachment(db, idea, kavya, file_state="personal_data_found", name="log-R09.pdf", purpose="idea")
+    )
     _found(db, found)
+    _found(db, other)
     asking.save_answer(
-        db, sent["questions"][0]["id"], kavya["id"], "Two branches.", [found, clean], f.at(16, 10)
+        db, sent["questions"][0]["id"], kavya["id"], "Two branches.", [found, clean, other], f.at(16, 10)
     )
     assert asking.send_answers(db, sent["id"], kavya["id"], f.at(16, 13))["sent"] == 1
+    # A file someone else added (a co-sharer credited through a merge): its found line is theirs, never Kavya's
+    db.execute("UPDATE attachments SET uploaded_by_code = %s WHERE id = %s", ("C-7B3E05", other))
 
     mine = asking.answers_by_part(db, idea["id"], kavya["code"])["evidence"][0]["files"]
-    assert [(x["name"], x.get("problem")) for x in mine] == [("log-R07.pdf", FOUND), ("log-R08.pdf", None)]
+    assert [(x["name"], x.get("problem")) for x in mine] == [
+        ("log-R07.pdf", FOUND),
+        ("log-R08.pdf", None),
+        ("log-R09.pdf", None),
+    ]
     others = asking.answers_by_part(db, idea["id"], None)["evidence"][0]["files"]
-    assert [x.get("problem") for x in others] == [None, None]
+    assert [x.get("problem") for x in others] == [None, None, None]
 
 
 def test_BLD_B289_S_06_the_ideas_own_found_file_reads_the_line(db: Conn, cast: dict[str, Any]) -> None:

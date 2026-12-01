@@ -50,6 +50,7 @@ from desk.store import (
     user_of,
 )
 from hide import HideError
+from hide.files import FOUND_WHO
 from onepc.words import REVIEW_DESK, REVIEW_DESK_START
 
 log = get_logger("desk.asking")
@@ -181,8 +182,8 @@ def _files(
     """E-ENTITIES FileItem, short form, for the files attached to each answer, in every state: the sharer sees all
     of their own. A link's `type` is "link" (it has no MIME type); a file's is its MIME type. `customer_detail` marks
     a file in which the scan found a customer detail (DEC-107); for `viewer_code`'s own such file it carries C-FILE.row's
-    found line as `problem` (lane C's `problem_line`, BLD-B289). Only the idea's own files (`IDEA_OWN`, BLD-B274):
-    never one added for the conversation."""
+    found line as `problem` (lane C's `problem_line`, else `FOUND_WHO`; BLD-B289), and nobody else's does. Only the
+    idea's own files (`IDEA_OWN`, BLD-B274): never one added for the conversation."""
     out: dict[str, list[dict[str, Any]]] = {}
     if not answer_ids:
         return out
@@ -193,8 +194,8 @@ def _files(
     ).fetchall():
         mine = viewer_code is not None and r["uploaded_by_code"] == viewer_code
         found = (
-            problem_line(dict(r), CUSTOMER_DETAIL, uploader=mine)
-            if r["file_state"] == CUSTOMER_DETAIL
+            (problem_line(dict(r), CUSTOMER_DETAIL, uploader=True) or FOUND_WHO)
+            if mine and r["file_state"] == CUSTOMER_DETAIL
             else None
         )
         out.setdefault(str(r["answer_id"]), []).append(

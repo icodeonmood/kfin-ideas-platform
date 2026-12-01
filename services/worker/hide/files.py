@@ -220,6 +220,12 @@ def _listed(words: list[str]) -> str:
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
 
 
+# The found line's second sentence (BLD-C199, the product lead's of 20 Nov 2026 for DEC-107), alone when the check kept
+# no kinds: S-06's fallback for the person who added the file (BLD-B289, lane C's OK). Check it's `CHECK_COPY.proof.found`
+# is the same words; a test pins them equal.
+FOUND_WHO = "Only you, the review desk and the Ones Committee can open it."
+
+
 def found_line(finds: FileFinds) -> str | None:
     """C-FILE.row, personal data found: "Found a phone number on page 2. Only you, the review desk and the Ones
     Committee can open it." The first sentence is the board's; the second is the product lead's, approved on
@@ -229,7 +235,7 @@ def found_line(finds: FileFinds) -> str | None:
         return None
     what = _listed([detect.noun(k, article=True) for k in finds.kinds])
     where = f" on page {finds.page}" if finds.page is not None else ""
-    return f"Found {what}{where}. Only you, the review desk and the Ones Committee can open it."
+    return f"Found {what}{where}. {FOUND_WHO}"
 
 
 def hidden_note(finds: FileFinds) -> str | None:

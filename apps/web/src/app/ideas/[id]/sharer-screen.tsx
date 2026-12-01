@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
-import { CHECK_COPY } from "@/app/share/[id]/check/copy";
 import { IdeaPreviewDialog } from "@/components/preview/idea-preview";
 import { QuestionsCard } from "@/components/review/qcard";
 import { Status } from "@/components/status";
@@ -101,12 +100,11 @@ export function answerFileWords(f: FileItem): string {
 }
 
 /** C-FILE.row's found line on S-06 (BLD-B289, lane E's ruling): a file with a customer detail found reads the
- * worker's line for the person who added it, "Found a phone number on page 2. Only you, the review desk and the Ones
- * Committee can open it.", or, when it sends none, Check it's second sentence, as Check it falls back (lane C's words,
- * DEC-107). Any other file has none. */
+ * worker's line, which it sends only to the person who added it, "Found a phone number on page 2. Only you, the review
+ * desk and the Ones Committee can open it." (lane C's words, DEC-107). No fallback here: only the worker knows who
+ * added the file, so anyone else's found file has no line (lane C's review). */
 export function foundLine(f: FileItem): string | null {
-  if (f.state !== "personal_data_found") return null;
-  return f.problem || CHECK_COPY.proof.found;
+  return f.state === "personal_data_found" ? (f.problem ?? null) : null;
 }
 
 /** The found line as C-FILE.row draws its warning under the row (lane D's `.fmsg warn`), a `span` because the tile's

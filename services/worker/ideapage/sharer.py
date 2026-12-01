@@ -27,6 +27,7 @@ from core import killswitch
 from core.db import Conn
 from desk.listen import _EMPTY as S_R2_EMPTY
 from desk.store import CUSTOMER_DETAIL
+from hide.files import FOUND_WHO
 from ideapage import adapters, read
 from ideapage.shape import at_desk, my_ideas_label, public_idea, safe_back, similar_tiles
 from ideapage.track import STATUS_OF_CHOICE, Decided, decided
@@ -126,11 +127,16 @@ VIEWABLE = ("checked", "hidden_checked", "ok")
 def _file(f: dict[str, Any], viewer_code: str | None = None) -> dict[str, Any]:
     """C-FILE: a tile with its type badge, name, meta line and checked state. `view_url` only once checked
     (non-negotiable 8); it is the masked copy (A-API.files `GET /files/:id/view`, lane C). A file with a customer
-    detail found gives the person who added it C-FILE.row's found line as `problem` (lane C's `problem_line`;
-    BLD-B289), "Found a phone number on page 2. Only you, the review desk and the Ones Committee can open it."."""
+    detail found gives the person who added it C-FILE.row's found line as `problem` (lane C's `problem_line`, else its
+    second sentence alone, `FOUND_WHO`; BLD-B289), "Found a phone number on page 2. Only you, the review desk and the
+    Ones Committee can open it.". Nobody else gets a line: only the worker knows who added the file."""
     state = f["file_state"] or ("checked" if f["state"] == "clean" else "checking")
     uploader = viewer_code is not None and f.get("uploaded_by_code") == viewer_code
-    found = problem_line(f, state, uploader=uploader) if state == CUSTOMER_DETAIL else None
+    found = (
+        (problem_line(f, state, uploader=True) or FOUND_WHO)
+        if uploader and state == CUSTOMER_DETAIL
+        else None
+    )
     name = str(f["name"])
     ext = name.rsplit(".", 1)[-1].upper() if "." in name else (f["kind"] or "").upper()
     mime = str(f["mime"] or "")
