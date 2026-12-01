@@ -14,9 +14,17 @@
  */
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { restoreSwitches, setSwitch, signIn, type SwitchState } from "../e2e/helpers";
-import { withSwitchLock } from "../e2e/switch-lock";
-import { carriedFor, expectNoSeriousAxeIssues, expectWithDesk, ideaKind, runSeconds, step } from "./lib";
+import { signIn } from "../e2e/helpers";
+import {
+  carriedFor,
+  expectNoSeriousAxeIssues,
+  expectWithDesk,
+  ideaKind,
+  runSeconds,
+  step,
+  SWITCH_CACHE_WAIT,
+  withSwitchOff,
+} from "./lib";
 
 const REF = String.raw`IDEA-\d{4}-\d{6}`;
 
@@ -241,11 +249,10 @@ step(
     info.setTimeout(180_000);
     // DEC-125 (1): Capture first is `ai.all` off. Switched on the admin page, as an admin would, and
     // always put back.
-    await withSwitchLock("ai.all", async () => {
-      // DEC-088: every switch starts on, so "on" is the state to put back if setSwitch fails half-way.
-      let before: SwitchState = "on";
-      try {
-        before = await setSwitch(browser, "ai.all", "off");
+    await withSwitchOff(
+      browser,
+      "ai.all",
+      async () => {
         // The worker and the web read switches through 10 s caches (core/killswitch.py,
         // server/killswitch.ts): past them, no draft run sees the assistant on.
         await new Promise((resolve) => setTimeout(resolve, 11_000));
@@ -323,12 +330,9 @@ step(
         await expect(page.getByText("Check it, part 3 of 6")).toBeVisible();
         await sendFromSimilar(page, CAPTURE_TITLE);
         await expectSentAsBusiness(page, CAPTURE_TITLE);
-      } finally {
-        await restoreSwitches(browser, [["ai.all", before]]);
-        // The worker's own 10 s cache: wait it out, pass or fail, so the journeys after this one meet
-        // the assistant on.
-        await new Promise((resolve) => setTimeout(resolve, 11_000));
-      }
-    });
+      },
+      // The worker's own 10-second switch cache, waited out pass or fail, so the steps after this meet it on.
+      SWITCH_CACHE_WAIT,
+    );
   },
 );
