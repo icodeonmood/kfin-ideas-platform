@@ -1302,11 +1302,29 @@
   margin-top: 8px;
 }
 
+/* BLD-C254: on a narrow phone (320) the two buttons no longer fit on one line. Skip this one moves to its own line;
+   neither button is squeezed until its label breaks (offer.css lets a phone button's label wrap at 480 and under). */
 .cz .ivb {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 8px 16px;
   margin-top: 14px;
+}
+
+/* BLD-C254: below 390 the example in the answer box gets smaller with the box, so all of it shows. The pack draws it
+   at 390, where it just fits at 16px (PhoneCompose, simulators 1). At 360 it is about 14px; at 320 it stops at 12px,
+   F-TYPE's floor (an optional hint, not text a person must read to act). 30px is the field's side padding and
+   borders; 17.9 is the widest example's width at 16px (about 277px) over 16, plus a small margin. The typed answer
+   stays at 16px. */
+@media (max-width: 389px) {
+  .cz .iv {
+    container: iv / inline-size;
+  }
+
+  .cz .iv .fld::placeholder {
+    font-size: clamp(12px, calc((100cqi - 30px) / 17.9), 16px);
+  }
 }
 
 /* the phone's sheet while the questions wait: its status and Done, then what was found so far */
