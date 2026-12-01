@@ -533,6 +533,47 @@ describe("S-08 states", () => {
     );
   });
 
+  it("BLD-F114, W-14: an answer whose file was removed reads S-R2's line, with no file name", async () => {
+    const v = afterTeamingUp();
+    v.entries = [
+      {
+        type: "answers",
+        id: "e-emptied",
+        set_id: "set-1",
+        from: KAVYA,
+        title: "Kavya’s answers to the review desk’s 2 questions",
+        answers: [
+          {
+            id: "a1",
+            question_id: "q1",
+            text: "",
+            added_to: "evidence",
+            added_to_label: "Attached",
+            at: "2026-11-16T16:32:00+05:30",
+            files: [],
+            files_removed: "The file sent with this answer was removed.",
+          },
+          {
+            id: "a2",
+            question_id: "q2",
+            text: "About half the calls.",
+            added_to: "summary",
+            added_to_label: "The problem",
+            at: "2026-11-16T16:32:00+05:30",
+            files: [],
+          },
+        ],
+        at: "2026-11-16T16:32:00+05:30",
+        at_label: "Monday 16 November, 4:32 pm",
+      } as Entry,
+    ];
+    await show(v);
+    const [emptied, worded] = Array.from(document.querySelectorAll("#entry-e-emptied .cv-qa"));
+    expect(emptied?.textContent).toBe("The file sent with this answer was removed.");
+    expect(worded?.textContent).toBe("About half the calls.");
+    expect($("#entry-e-emptied .cv-afiles")).toBeNull(); // no row and no file name
+  });
+
   it("S-08 a reader who did not ask: the questions' plain title and a link to the idea (BLD-F065)", async () => {
     const v = afterTeamingUp();
     v.entries = [

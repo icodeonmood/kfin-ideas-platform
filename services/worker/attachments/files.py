@@ -324,6 +324,20 @@ def gatekeeper_ran(row: dict[str, Any]) -> bool:
     return (row.get("checks") or {}).get("gatekeeper") is True
 
 
+def file_check(row: dict[str, Any]) -> str | None:
+    """Where a listed file's checks stand for the desk's row (DEC-144 (2), BLD-B286): "checking" while it is checked,
+    whatever it waits on; "checked" once both checks passed (`DESK_SEES`, or an old-pipeline row marked clean, and
+    `gatekeeper_ran`); "failed" for a final failure (`FINAL_FAILED`); None otherwise (an old row clean on the patterns
+    alone, or a state no list shows)."""
+    state = row.get("file_state")
+    if state == CHECKING:
+        return "checking"
+    if state in FINAL_FAILED:
+        return "failed"
+    shown = state in DESK_SEES or (not state and row.get("state") == "clean")
+    return "checked" if shown and gatekeeper_ran(row) else None
+
+
 def _rights(conn: Conn, row: dict[str, Any], user_id: str) -> tuple[Viewer, bool, bool]:
     """`rights` for a loaded row (`_ROW`, every column): every route here decides through this. A conversation file
     on no entry yet (`conversation_entry_id` NULL) is unsent: a non-uploader gets not found for its row and its

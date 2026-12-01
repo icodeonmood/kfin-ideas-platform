@@ -200,18 +200,21 @@ def test_l_convo_6_mentioning_someone_already_in_the_conversation_adds_no_access
     assert granted == 0  # Meera reads it already: the mention adds no access
 
 
-def test_l_convo_7_files_only_by_id_and_only_once_checked(
+def test_l_convo_7_bld_f114_files_only_by_id_and_once_uploaded(
     db: Any, cast: dict[str, Any], told: list[dict[str, Any]]
 ) -> None:
     kavya, colleague = cast["kavya"], cast["colleague"]
     idea = fx.idea(db, kavya)
     ok = fx.attachment(db, idea, kavya)
-    checking = fx.attachment(db, idea, kavya, file_state="checking")
+    # A file still being checked goes since BLD-F114 (DEC-144 (2)); one still uploading, or one that failed, never
+    uploading = fx.attachment(db, idea, kavya, file_state="uploading")
+    failed = fx.attachment(db, idea, kavya, file_state="upload_failed")
     detail = fx.attachment(db, idea, kavya, file_state="personal_data_found")
     other_idea = fx.idea(db, colleague)
     theirs = fx.attachment(db, other_idea, colleague)
     for fid, code in (
-        (checking, "file_not_checked"),
+        (uploading, "file_not_checked"),
+        (failed, "file_unavailable"),
         (detail, "file_has_detail"),
         (theirs, "file_unavailable"),
     ):

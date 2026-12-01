@@ -14,19 +14,24 @@
  * being built, Gopal asks her to check something) for the build team; V1 (Varun's, shipped, measured) for the end.
  * T7, T8, T9, A1 and V1 are read only.
  */
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import {
+  BEING_CHECKED,
   carriedFor,
+  CHECK_WAITS,
   expectNoSeriousAxeIssues,
   expectWithDesk,
   ideaCard,
   ideaUrl,
   pdfWith,
+  questionsOpen,
   runSeconds,
   seeded,
   signInAs,
+  snap,
   step,
+  whileChecksWait,
   type Person,
 } from "./lib";
 
@@ -608,5 +613,91 @@ step(
     await expect(page.getByRole("button", { name: "Restore it" })).toHaveCount(0);
     await expect(page.getByText(t5.ref ?? "", { exact: true }).first()).toBeVisible();
     await expectWithDesk(page);
+  },
+);
+
+// --- Variation: an answer whose only file is still being checked (DEC-144 (2); BLD-G013) ------------------------------
+
+/**
+ * Z1 is Zoya's, with Harish's two questions overdue (J-REVIEW's record, which J-REVIEW/A4 gives 2 more days). One
+ * worker runs the files in order, so A4 is done by now; a set past its deadline can still be answered anyway (only a
+ * closed one can't, desk/asking.py). Z1 is J-TRACK's too for this row: it adds an answer and undoes nothing, and no
+ * journey reads Z1 after J-TRACK (lane E, 1 Dec 2026).
+ */
+const Z1_QUESTION = "What would a distributor pay per report?"; // club_seed `_review`, Harish's first
+
+/** A file's row under an answer, as whoever is signed in reads it (S-06, S-08 and S-R2 name the list the same). */
+function answerFile(scope: Page | Locator, name: string): Locator {
+  return scope
+    .getByRole("list", { name: "Files with this answer" })
+    .getByRole("listitem")
+    .filter({ hasText: name });
+}
+
+step(
+  "J-TRACK/v2",
+  "S-R3",
+  "Zoya answers with only a file, still being checked: Send doesn't wait for it; she and Harish read her answer at once, its file Being checked, never a blank answer",
+  {
+    needs: ["S-R3", "S-R2", "S-06", "S-08", "C-FILE", "L-QUESTIONS", "BLD-B287", "BLD-B286", "BLD-F114"],
+    changes: ["Z1"],
+  },
+  async ({ page, browser }, info) => {
+    // Two admin visits, an upload and two sign-ins: past the default 60 s, and the switch must go back on.
+    info.setTimeout(150_000);
+    const z1 = await seeded("Z1");
+    test.skip(!(await questionsOpen(z1)), "Z1's questions are not open to answer (closed or all answered)");
+    const name = `report-price-survey-${runSeconds().toString(36)}.pdf`;
+
+    await whileChecksWait(browser, async () => {
+      await signInAs(page, "zoya");
+      await page.goto(ideaUrl(z1, "/answer"));
+      await expect(page.getByRole("heading", { level: 1, name: "Answer the review desk" })).toBeVisible();
+      await expect(page.getByText(Z1_QUESTION, { exact: true }).first()).toBeVisible();
+      const chooser = page.waitForEvent("filechooser");
+      await page.getByRole("button", { name: ATTACH_ANSWER }).click();
+      const survey = pdfWith("Distributors would pay about 500 rupees a report (a survey of 14).");
+      await (await chooser).setFiles({ name, mimeType: "application/pdf", buffer: survey });
+      // Stored, its check waiting (BLD-C237): the question counts as answered all the same (BLD-B287).
+      const yours = page.getByRole("list", { name: "Your files" });
+      const row = yours.getByRole("listitem").filter({ hasText: name });
+      await expect(row).toContainText(CHECK_WAITS, { timeout: 30_000 });
+      await expect(page.getByRole("button", { name: "Question 1, answered" })).toBeVisible();
+
+      await page.getByRole("button", { name: "Check your answers and send" }).click();
+      await page.getByRole("button", { name: "Send 1 answer to the review desk" }).click();
+      await expect(page.getByText(new RegExp(`^Sent to the review desk, ${TIME}$`)).first()).toBeVisible();
+      await expect(page.getByText("Your answers are with the review desk", { exact: true })).toBeVisible();
+
+      // Zoya reads her own answer at once, never as a blank one: its file's row says Being checked, with nothing to
+      // open, in the conversation (BLD-F114) and under What you shared on her idea (BLD-B287).
+      await page.goto(ideaUrl(z1, "/conversation"));
+      await expect(answerFile(page, name)).toContainText(BEING_CHECKED);
+      await expect(answerFile(page, name).getByRole("link")).toHaveCount(0);
+      await page.goto(ideaUrl(z1));
+      const shared = page.getByRole("region", { name: "What you shared" });
+      await expect(answerFile(shared, name)).toContainText(BEING_CHECKED);
+      await expect(answerFile(shared, name).getByRole("link")).toHaveCount(0);
+      // The answer itself, innermost of the items holding that row, says where it came from (S-06.layout/5). `has`
+      // is read inside each item, so its locator starts from the page.
+      const answer = shared.getByRole("listitem").filter({ has: answerFile(page, name) });
+      await expect(answer.last()).toContainText(/From your answer to the review desk, /);
+      await expectNoSeriousAxeIssues(page);
+      await snap(page, info, "J-TRACK/v2", "S-06", "zoya");
+
+      // The desk has the answer while its file is still being checked: a grey row, nothing to open (BLD-B286).
+      const context = await browser.newContext();
+      const desk = await context.newPage();
+      try {
+        await signInAs(desk, "harish");
+        await desk.goto(`/desk/ideas/${z1.ref ?? z1.uuid}`);
+        await expect(answerFile(desk, name).getByText(BEING_CHECKED, { exact: true })).toBeVisible();
+        await expect(answerFile(desk, name).getByRole("link")).toHaveCount(0);
+        await expectNoSeriousAxeIssues(desk);
+      } finally {
+        await snap(desk, info, "J-TRACK/v2", "S-R2", "harish");
+        await context.close();
+      }
+    });
   },
 );
