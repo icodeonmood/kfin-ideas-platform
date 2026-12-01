@@ -39,6 +39,19 @@ CONTEXT_CHARS = 40
 # The danda and double danda end a Hindi sentence (BLD-C247): without them a Hindi text is one sentence, and every
 # name in it would hide beside a detail in any other.
 _SENTENCE_END = re.compile(r"[.!?\u0964\u0965]+(?=\s|$)|\n")
+# BLD-C256: the full stop after a title or an initial just before a name ("Dr. ", "डॉ. ", "A. K. ", "के. ") does not
+# end the name's sentence. A one-letter word ("है.") counts too: that can only hide more, never less.
+_TITLES = "dr|mr|mrs|ms|mx|prof|shri|sri|smt|kum|capt|col|maj|lt"
+_DEVA_TITLES = "डॉ|श्रीमती|सुश्री|श्री|कु|प्रो"
+# One letter with its signs: a consonant or a vowel, the nukta, a vowel sign, then the nasal signs.
+_DEVA_LETTER = "[\u0904-\u0939\u0958-\u0961\u0972-\u097f]\u093c?[\u093e-\u094c\u0955-\u0957\u0962\u0963]?[\u0900-\u0903]?"
+# English letters said in Hindi in two letters (एम, आर); one-letter ones (ए, के) are _DEVA_LETTER.
+_DEVA_LETTER_NAMES = "एफ|एच|एल|एम|एन|एस|आर|आई|वाई|क्यू|एक्स|डब्ल्यू|जेड|ज़ेड"
+_INITIAL = f"(?:[A-Za-z]|{_DEVA_LETTER_NAMES}|{_DEVA_LETTER})"
+_LEAD = re.compile(
+    f"(?:(?<![^\\s(\"'\u201c\u2018])(?:(?i:{_TITLES})|{_DEVA_TITLES}|{_INITIAL}(?:\\.{_INITIAL})*)\\.[ \u00a0]+)+$"
+)
+_LEAD_REACH = 80  # characters looked back from a name for its titles and initials
 
 
 @dataclass(frozen=True)
@@ -279,12 +292,17 @@ def sentences(text: str) -> list[tuple[int, int]]:
 
 
 def names_near(text: str, people: Iterable[tuple[int, int]], others: list[Found]) -> list[Found]:
-    """A name hides only when it shares a sentence with another hidden detail (L-HIDE.detect default)."""
+    """A name hides only when it shares a sentence with another hidden detail (L-HIDE.detect default). BLD-C256: the
+    name's sentence is every sentence its span touches ("A. K. Sharma" starts in "A."), and reaches back over the
+    titles and initials just before it ("Folio … belongs to Dr. Ramesh Verma"). Both only ever hide more."""
     spans = sentences(text)
     out: list[Found] = []
     for s, e in people:
-        sentence = next(((a, b) for a, b in spans if a <= s < b), (0, len(text)))
-        if any(sentence[0] <= o.start < sentence[1] for o in others):
+        lead = _LEAD.search(text, max(0, s - _LEAD_REACH), s)
+        first = lead.start() if lead else s
+        touched = [(a, b) for a, b in spans if a < e and first < b]
+        lo, hi = (touched[0][0], touched[-1][1]) if touched else (0, len(text))
+        if any(lo <= o.start < hi for o in others):
             out.append(Found(s, e, "name", text[s:e], "patterns"))
     return out
 
