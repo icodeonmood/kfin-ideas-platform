@@ -22,7 +22,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
-from attachments.files import CHECKING, FINAL_FAILED
+from attachments.files import CHECKING, FINAL_FAILED, problem_line
 from core.db import Conn
 from core.logging import get_logger
 from desk import adapters, clock, promises, questions, review, when
@@ -51,6 +51,7 @@ from desk.store import (
     user_of,
 )
 from hide import HideError
+from hide.files import FOUND_WHO
 from onepc.words import REVIEW_DESK, REVIEW_DESK_START
 
 log = get_logger("desk.asking")
@@ -176,24 +177,33 @@ def _answer_text(r: dict[str, Any]) -> str:
     return unseal(r["answer_encrypted"], "answers", "text_encrypted", str(r["answer_id"])) or ""
 
 
-def _files(conn: Conn, answer_ids: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
+def _files(
+    conn: Conn, answer_ids: Sequence[str], viewer_code: str | None = None
+) -> dict[str, list[dict[str, Any]]]:
     """E-ENTITIES FileItem, short form, for the files attached to each answer, in every state: the sharer sees all
     of their own. A link's `type` is "link" (it has no MIME type); a file's is its MIME type. `customer_detail` marks
-    a file in which the scan found a customer detail (DEC-107). Only the idea's own files (`IDEA_OWN`, BLD-B274):
-    never one added for the conversation."""
+    a file in which the scan found a customer detail (DEC-107); for `viewer_code`'s own such file it carries C-FILE.row's
+    found line as `problem` (lane C's `problem_line`, else `FOUND_WHO`; BLD-B289), and nobody else's does. Only the
+    idea's own files (`IDEA_OWN`, BLD-B274): never one added for the conversation."""
     out: dict[str, list[dict[str, Any]]] = {}
     if not answer_ids:
         return out
     for r in conn.execute(
-        "SELECT id, answer_id, kind, name, mime, bytes, pages, file_state, hidden_note FROM attachments "  # noqa: S608 (IDEA_OWN is fixed text)
-        f"WHERE answer_id = ANY(%s::uuid[]) AND {IDEA_OWN} ORDER BY created_at, id",
+        "SELECT id, answer_id, kind, name, mime, bytes, pages, file_state, hidden_note, checks, uploaded_by_code "  # noqa: S608 (IDEA_OWN is fixed text)
+        f"FROM attachments WHERE answer_id = ANY(%s::uuid[]) AND {IDEA_OWN} ORDER BY created_at, id",
         (list(answer_ids),),
     ).fetchall():
+        mine = viewer_code is not None and r["uploaded_by_code"] == viewer_code
+        found = (
+            (problem_line(dict(r), CUSTOMER_DETAIL, uploader=True) or FOUND_WHO)
+            if mine and r["file_state"] == CUSTOMER_DETAIL
+            else None
+        )
         out.setdefault(str(r["answer_id"]), []).append(
             {"id": r["id"], "kind": r["kind"], "name": r["name"],
              "type": "link" if r["kind"] == "link" else r["mime"], "size": r["bytes"],
              "pages": r["pages"], "state": r["file_state"], "hidden_note": r["hidden_note"],
-             "customer_detail": r["file_state"] == CUSTOMER_DETAIL}
+             "customer_detail": r["file_state"] == CUSTOMER_DETAIL, **({"problem": found} if found else {})}
         )  # fmt: skip
     return out
 
@@ -990,7 +1000,9 @@ def answers_by_part(
     ]
     answer_ids = [str(r["answer_id"]) for r in rows if r["answer_id"]]
     mine = _own_unchecked(conn, answer_ids, viewer_code)
-    every = _files(conn, answer_ids)  # in every state: an answer with none left had its files removed
+    every = _files(
+        conn, answer_ids, viewer_code
+    )  # in every state: an answer with none left had its files removed
     removed = removed_after_sending(conn, idea_uuid, answer_ids)
     files = {
         k: [
