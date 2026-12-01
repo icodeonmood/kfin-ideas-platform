@@ -389,6 +389,25 @@ test('S-R3, C-PROMPT.anatomy/2, C-PROMPT.voice, BLD-B276: "Say your answer" foll
   await expect(tools.nth(1)).toHaveAttribute("aria-label", "Say your answer");
   // BLD-B279: both sit inside the box's frame (lane D's Field slot, BLD-D029), the mic at its foot on the right
   await expect(s.locator(".fld-frame .fld-tools .ans-tools > button")).toHaveCount(2);
+  // BLD-B290: the box sizes itself to its text on first paint, so the frame and the mic are read only once two
+  // reads in a row agree (the :400 flake read the mic mid-layout, under the "+")
+  const geometry = async () =>
+    JSON.stringify(
+      await Promise.all([
+        s.locator(".ans-box .fld-frame").boundingBox(),
+        tools.nth(0).boundingBox(),
+        tools.nth(1).boundingBox(),
+      ]),
+    );
+  let last = "";
+  await expect
+    .poll(async () => {
+      const now = await geometry();
+      const same = now === last;
+      last = now;
+      return same;
+    })
+    .toBe(true);
   const frame = (await s.locator(".ans-box .fld-frame").boundingBox())!;
   for (const b of [(await tools.nth(0).boundingBox())!, (await tools.nth(1).boundingBox())!]) {
     expect(b.x).toBeGreaterThanOrEqual(frame.x);
@@ -399,7 +418,27 @@ test('S-R3, C-PROMPT.anatomy/2, C-PROMPT.voice, BLD-B276: "Say your answer" foll
   const micAt = (await tools.nth(1).boundingBox())!;
   expect(frame.x + frame.width - (micAt.x + micAt.width)).toBeLessThan(12);
   expect(frame.y + frame.height - (micAt.y + micAt.height)).toBeLessThan(12);
-  await expect(s.getByPlaceholder("Type your answer, or tap the mic and say it")).toBeVisible();
+  const answerBox = s.getByPlaceholder("Type your answer, or tap the mic and say it");
+  await expect(answerBox).toBeVisible();
+  // BLD-B290 (week-of-30-Nov (2)): the box grows with its text up to its cap, then scrolls; the mic stays at its foot
+  const size = () =>
+    answerBox.evaluate((el: HTMLTextAreaElement) => ({
+      h: el.getBoundingClientRect().height,
+      max: parseFloat(getComputedStyle(el).maxHeight),
+      scroll: el.scrollHeight,
+      client: el.clientHeight,
+    }));
+  const empty = await size();
+  await answerBox.fill(Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of the answer.`).join("\n"));
+  await expect.poll(async () => (await size()).h).toBeGreaterThan(empty.h + 40);
+  await answerBox.fill(Array.from({ length: 80 }, (_, i) => `Line ${i + 1} of the answer.`).join("\n"));
+  await expect.poll(async () => (await size()).h).toBeLessThanOrEqual(empty.max + 1);
+  const capped = await size();
+  expect(capped.scroll).toBeGreaterThan(capped.client);
+  const grownFrame = (await s.locator(".ans-box .fld-frame").boundingBox())!;
+  const grownMic = (await tools.nth(1).boundingBox())!;
+  expect(grownFrame.y + grownFrame.height - (grownMic.y + grownMic.height)).toBeLessThan(12);
+  await answerBox.fill("");
   // DEC-108: before the first recording, the screen says where the voice goes, with no vendor's name
   await expect(
     s.getByText(
