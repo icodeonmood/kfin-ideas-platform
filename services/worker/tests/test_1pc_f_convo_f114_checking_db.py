@@ -126,7 +126,7 @@ def test_BLD_F114_BLD_B287_the_crew_get_an_answer_whose_only_file_is_checked_onl
     meghna = fx.person(db, "Meghna Das")
     idea = fx.idea(db, kavya, status="being_built")
     fx.join_crew(db, idea, meghna)
-    set_id = fx.question_set(db, idea, meera, ("evidence", "impact"), fx.at(21, 9))
+    set_id = fx.question_set(db, idea, meera, ("evidence", "cost"), fx.at(21, 9))
     [evidence, impact] = [
         str(r["id"])
         for r in db.execute("SELECT id FROM questions WHERE set_id = %s ORDER BY seq", (set_id,)).fetchall()
@@ -176,7 +176,7 @@ def test_BLD_F114_BLD_B287_the_crew_get_an_answer_whose_only_file_is_checked_onl
 
     db.execute(
         "INSERT INTO answers (id, question_id, by_code, text_encrypted, added_to, saved_at, sent_at) "
-        "VALUES (%s, %s, %s, %s, 'impact', %s, %s)",
+        "VALUES (%s, %s, %s, %s, 'cost', %s, %s)",
         (a_impact, impact, kavya["code"], seal_text("answers", "text_encrypted", a_impact, "Synthetic answer 2."),
          sent, sent),
     )  # fmt: skip
@@ -197,7 +197,7 @@ def test_BLD_F114_W_14_an_answer_whose_file_was_removed_reads_s_r2s_line_for_eve
     meghna = fx.person(db, "Meghna Das")
     idea = fx.idea(db, kavya, status="being_built")
     fx.join_crew(db, idea, meghna)
-    set_id = fx.question_set(db, idea, meera, ("evidence", "impact"), fx.at(21, 9))
+    set_id = fx.question_set(db, idea, meera, ("evidence", "cost"), fx.at(21, 9))
     [evidence, impact] = [
         str(r["id"])
         for r in db.execute("SELECT id FROM questions WHERE set_id = %s ORDER BY seq", (set_id,)).fetchall()
@@ -206,7 +206,7 @@ def test_BLD_F114_W_14_an_answer_whose_file_was_removed_reads_s_r2s_line_for_eve
     emptied, worded = str(uuid.uuid4()), str(uuid.uuid4())
     for aid, qid, part, text in (
         (emptied, evidence, "evidence", None),
-        (worded, impact, "impact", "Synthetic answer 2."),
+        (worded, impact, "cost", "Synthetic answer 2."),
     ):
         sealed = seal_text("answers", "text_encrypted", aid, text) if text else None
         db.execute(
