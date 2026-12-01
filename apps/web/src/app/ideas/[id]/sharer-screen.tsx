@@ -23,6 +23,7 @@ import type {
   SimilarTile,
 } from "@/lib/contracts/api";
 import type { FileItem } from "@/lib/contracts/entities";
+import { BEING_CHECKED, DIDNT_PASS } from "@/lib/desk/files";
 
 import { capital, decisionSentence, hasFace, type Decided } from "./decision";
 import { AskToJoin } from "./join-build";
@@ -90,14 +91,39 @@ function Sheet({
   );
 }
 
-function Answers({ answers }: { answers?: SharerAnswer[] }) {
+/** What an answer's file row says (BLD-B287): the sharer's own file still being checked or that failed, with
+ * DEC-144 (2)'s words and no View; a checked one "Checked", as the file tiles say it. */
+export function answerFileWords(f: FileItem): string {
+  if (f.check === "checking") return BEING_CHECKED;
+  if (f.check === "failed") return DIDNT_PASS;
+  return f.state === "checked" || f.state === "hidden_checked" ? "Checked" : "";
+}
+
+/** Sent answers under their part (L-QUESTIONS.answer/5), each with its files (BLD-B287): an answer sent with only
+ * a file still being checked shows that file's row, never a blank answer. */
+export function Answers({ answers }: { answers?: SharerAnswer[] }) {
   if (!answers?.length) return null;
   return (
     <ul className="ip-answers">
       {answers.map((a) => (
         <li key={a.id}>
           <p className="ip-ans-line">{a.line}</p>
-          <p className="ip-ans-text">{a.text}</p>
+          {a.text ? <p className="ip-ans-text">{a.text}</p> : null}
+          {/* BLD-B288: S-R2's line for an answer whose only file was removed after sending, never a blank answer */}
+          {a.files_removed ? <p className="ip-ans-text ip-ans-check">{a.files_removed}</p> : null}
+          {a.files?.length ? (
+            <ul className="ip-ans-files" aria-label="Files with this answer">
+              {a.files.map((f) => {
+                const words = answerFileWords(f);
+                return (
+                  <li key={f.id}>
+                    <span>{f.name}</span>
+                    {words ? <span className="ip-ans-check"> · {words}</span> : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
         </li>
       ))}
     </ul>

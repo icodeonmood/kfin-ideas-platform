@@ -84,12 +84,15 @@ def test_L_MERGE_effects_3_merged_ideas_show_on_the_lead_as_contributions_throug
     question = parts["often"]["questions"][0]
     assert (question["asked_line"], question["state"]) == ("You asked, today 9 am", "Answered")
     assert question["answer"]["text"] == "Every branch in Hyderabad."
-    assert [(x["id"], x["customer_detail"]) for x in question["answer"]["files"]] == [
-        (on_answer["checked"], False), (on_answer["personal_data_found"], True)
+    # Meera reads as the review desk (`reviewer_idea`): a file still being checked or that failed is a row she cannot
+    # open (DEC-144 (2), BLD-B286); nobody else reads this page
+    assert [(x["id"], x["customer_detail"], x["check"]) for x in question["answer"]["files"]] == [
+        (on_answer["checked"], False, "checked"), (on_answer["personal_data_found"], True, "checked"),
+        (on_answer["checking"], False, "checking"),
     ]  # fmt: skip
-    assert [(x["id"], x["customer_detail"]) for x in ravi["files"]] == [
-        (on_answer["checked"], False), (on_answer["personal_data_found"], True),
-        (attached["hidden_checked"], False),
+    assert [(x["id"], x["customer_detail"], x["action"]) for x in ravi["files"]] == [
+        (on_answer["checked"], False, "Open"), (on_answer["personal_data_found"], True, "Open"),
+        (on_answer["checking"], False, ""), (attached["hidden_checked"], False, "Open"), (attached["infected"], False, ""),
     ]  # fmt: skip
     # the lead's own parts and files are not mixed with the contributions
     assert all(a.get("id") not in on_answer.values() for a in page["artefacts"])

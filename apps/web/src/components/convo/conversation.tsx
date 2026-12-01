@@ -622,7 +622,11 @@ export function Conversation({ initial, ideaId, now = Date.now, paused = false }
                 {a.files.length ? (
                   <ul className="cv-afiles" aria-label={`Files with this answer`}>
                     {a.files.map((f) => (
-                      <li key={f.id}>{f.view_url ? <a href={f.view_url}>{f.name}</a> : f.name}</li>
+                      <li key={f.id}>
+                        {f.view_url ? <a href={f.view_url}>{f.name}</a> : f.name}
+                        {/* DEC-144 (2), BLD-B286: the desk and the committee read where its checks stand */}
+                        {f.check ? <span className="meta"> {fileStatus(f).text}</span> : null}
+                      </li>
                     ))}
                   </ul>
                 ) : null}

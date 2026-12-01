@@ -5,6 +5,7 @@
  * titles) comes in `ConversationView` and is shown as it is (A-API.conventions/6).
  */
 import type { FileItem } from "@/lib/contracts";
+import { BEING_CHECKED, CHECKED_FOR_DETAILS, DIDNT_PASS } from "@/lib/desk/files";
 
 type Person = { id: string; name: string; first_name: string; initials: string };
 
@@ -169,8 +170,16 @@ export function fileSize(bytes: number | undefined): string | undefined {
   return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, "")} MB`;
 }
 
-/** C-FILE's status for a checked file: "Checked", or the note on what was hidden in it. */
-export function fileStatus(f: FileItem): { status: "checked" | "hidden"; text: string } {
-  if (f.state === "hidden_checked") return { status: "hidden", text: f.hidden_note || "Checked" };
-  return { status: "checked", text: "Checked" };
+/** C-FILE's status for a checked file: "Checked", or the note on what was hidden in it. The review desk and the Ones
+ * Committee read where every file's checks stand (`check`, DEC-144 (2), BLD-B286): "Being checked", "Didn’t pass the
+ * checks", or "Checked for personal details" (DEC-144 (3)); such a file has no `view_url` until it is checked. */
+export function fileStatus(f: FileItem): {
+  status: "checked" | "hidden" | "checking" | "failed";
+  text: string;
+} {
+  if (f.check === "checking") return { status: "checking", text: BEING_CHECKED };
+  if (f.check === "failed") return { status: "failed", text: DIDNT_PASS };
+  const checked = f.check === "checked" ? CHECKED_FOR_DETAILS : "Checked";
+  if (f.state === "hidden_checked") return { status: "hidden", text: f.hidden_note || checked };
+  return { status: "checked", text: checked };
 }

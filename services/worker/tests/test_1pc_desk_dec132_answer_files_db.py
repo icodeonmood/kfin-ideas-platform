@@ -1,7 +1,8 @@
 """DEC-132 (BLD-B275, L-QUESTIONS.answer/3, /5; DEC-107): an answer to the review desk whose only file is infected,
 locked or failed its checks does not count as answered, so it is not sent and the desk never receives an empty answer.
-A file still checking counts once its check ends. A file the desk sees (checked, or holding a customer detail, which
-can still be sent and is marked) counts. The rule is `asking._counts`, used by S-R3's "N of M answered" and Send's
+A file still being checked counts too (DEC-144 (2), BLD-B287, which amends DEC-132): the desk sees it as a grey "Being
+checked" row and nobody opens it until both checks pass. A file the desk sees (checked, or holding a customer detail,
+which can still be sent and is marked) counts. The rule is `asking._counts`, used by S-R3's "N of M answered" and Send's
 label (`open_set_for_sharer`) and by `send_answers`, and it is the desk's own read: the answers it receives each hold
 words or a file it can open.
 
@@ -25,9 +26,10 @@ from tests import desk_fixtures as f
 from tests.desk_fixtures import clean_up_desk_rows  # noqa: F401 (autouse: removes what the helpers made)
 
 NOW = f.at(16, 13)  # Monday 16 November 2026, 1 pm IST
-# Each question's one file and its state: the first four never reach the desk, the last two do
-NOT_SEEN = ("infected", "upload_failed", "locked", "checking")
-SEEN = ("personal_data_found", "checked")
+# Each question's one file and its state: the first three never reach the desk, the last three do (a file still being
+# checked as a grey row, BLD-B286 and BLD-B287)
+NOT_SEEN = ("infected", "upload_failed", "locked")
+SEEN = ("checking", "personal_data_found", "checked")
 QS: list[dict[str, Any]] = [
     {"part": "evidence", "text": f"Can you add the November call log for branch R0{i + 1}?"}
     for i in range(len(NOT_SEEN) + len(SEEN))
@@ -95,7 +97,7 @@ def test_DEC_132_L_QUESTIONS_answer_3_BLD_B275_a_file_counts_only_in_a_state_the
 def test_DEC_132_S_R3_L_QUESTIONS_answer_3_BLD_B275_answers_whose_only_file_is_infected_or_failed_are_not_answered(
     db: Conn, cast: dict[str, Any]
 ) -> None:
-    """With only the four the desk never sees, S-R3 says nothing is answered, Send's label is the disabled one, and
+    """With only the three the desk never sees, S-R3 says nothing is answered, Send's label is the disabled one, and
     sending is refused with S-R3's words; no answer is sent."""
     sent, answer_ids = _file_only_answers(db, cast, NOT_SEEN)
     mine = asking.open_set_for_sharer(db, cast["idea"]["idea_id"], cast["kavya"]["id"], NOW)
@@ -114,8 +116,9 @@ def test_DEC_132_S_R3_L_QUESTIONS_answer_3_BLD_B275_answers_whose_only_file_is_i
 def test_DEC_132_S_R2_left_3_L_QUESTIONS_answer_5_BLD_B275_only_answers_with_a_file_the_desk_sees_are_sent(
     db: Conn, cast: dict[str, Any]
 ) -> None:
-    """With all six, the two with a file the desk sees go (the found one marked, DEC-107); the other four stay unsent
-    for the sharer to fix, and the desk lists exactly the two, each with its file."""
+    """With all six, the three with a file the desk sees go (the found one marked, DEC-107; the one still being checked
+    as a grey row that never opens, BLD-B287); the other three stay unsent for the sharer to fix, and the desk lists
+    exactly the three, each with its file."""
     states = (*NOT_SEEN, *SEEN)
     sent, answer_ids = _file_only_answers(db, cast, states)
     mine = asking.open_set_for_sharer(db, cast["idea"]["idea_id"], cast["kavya"]["id"], NOW)
@@ -128,8 +131,9 @@ def test_DEC_132_S_R2_left_3_L_QUESTIONS_answer_5_BLD_B275_only_answers_with_a_f
     page = reads.reviewer_idea(db, cast["idea"]["idea_id"], cast["meera"]["id"], NOW)
     evidence = next(p for p in page["parts"] if p["part"] == "evidence")["questions"]
     answered = [q["answer"] for q in evidence if q["answer"] is not None]
-    assert [[(x["name"], x["customer_detail"]) for x in a["files"]] for a in answered] == [
-        [("call-log-personal_data_found.xlsx", True)],
-        [("call-log-checked.xlsx", False)],
+    assert [[(x["name"], x["customer_detail"], x["check"]) for x in a["files"]] for a in answered] == [
+        [("call-log-checking.xlsx", False, "checking")],
+        [("call-log-personal_data_found.xlsx", True, "checked")],
+        [("call-log-checked.xlsx", False, "checked")],
     ]
     assert all(a["files"] for a in answered)  # the desk never receives an empty answer

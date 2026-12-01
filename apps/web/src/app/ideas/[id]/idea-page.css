@@ -636,6 +636,24 @@
   line-height: 1.5;
 }
 
+/* BLD-B287: an answer's files under its words; the sharer's own held file reads "Being checked" */
+.ip-ans-files {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ip-answers .ip-ans-files li {
+  margin-top: 2px;
+  padding-left: 0;
+  border-left: 0;
+  font-size: 13px;
+}
+
+.ip-ans-check {
+  color: var(--mute);
+}
+
 .ip-chips {
   display: flex;
   flex-wrap: wrap;

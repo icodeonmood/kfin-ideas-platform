@@ -299,7 +299,7 @@ describe("S-R3, C-FILE.row, L-QUESTIONS.answer, BLD-B275: files on an answer", (
     expect(send!.getAttribute("aria-disabled")).not.toBe("true");
   });
 
-  it("DEC-132, L-QUESTIONS.answer, BLD-B275: a file-only answer counts once its check ends, never while checking", async () => {
+  it("DEC-144 (2), BLD-B287 (amends DEC-132, BLD-B275): a file-only answer counts while its file is being checked, and after", async () => {
     let open!: () => void;
     const gate = new Promise<void>((r) => (open = r));
     server({
@@ -309,10 +309,10 @@ describe("S-R3, C-FILE.row, L-QUESTIONS.answer, BLD-B275: files on an answer", (
       },
     });
     await render(set([answerFile("checking", { id: "f-9", name: NAME, type: "text/markdown" })]));
-    expect(button("Question 1, not answered yet")).toBeDefined();
-    expect(button("Skip for now")).toBeDefined();
+    expect(button("Question 1, answered")).toBeDefined(); // BLD-B287: it goes without waiting for the check
+    expect(button("Next")).toBeDefined();
     await flush(2000);
-    expect(button("Question 1, not answered yet")).toBeDefined(); // still checking
+    expect(button("Question 1, answered")).toBeDefined(); // still checking, still answered
     open();
     await flush(2000);
     expect(host.querySelector(".frow")!.textContent).toContain("Checked");

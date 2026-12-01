@@ -224,7 +224,7 @@ def test_S_R2_left_3_another_reviewers_question_reads_with_their_first_name(
     assert lines("anil") == ["You asked, today 11:20 am"] * 2
 
 
-# ---- finding 10 (DEC-107): the desk sees checked files and marked customer-detail ones; nobody sees checking ------
+# ---- finding 10 (DEC-107): the desk opens checked files and marked customer-detail ones; never one not yet checked
 def _file(db: Conn, idea: dict[str, Any], sharer: dict[str, str], n: int, state: str) -> str:
     fid = f"ATT-2026-{n:06d}"
     db.execute(
@@ -249,14 +249,18 @@ def test_S_R2_DEC_107_files_by_check_state_on_the_reviewer_page_and_for_a_co_sha
     asking.save_answer(db, q2, kavya["id"], "Two screenshots of the SMS.", list(on_answer.values()), SENT)
     asking.send_answers(db, sent["id"], kavya["id"], SENT)
     page = reads.reviewer_idea(db, idea["idea_id"], cast["meera"]["id"], SENT)
-    files = [(a["id"], a["customer_detail"]) for a in page["artefacts"] if a["kind"] == "file"]
+    # DEC-144 (2), BLD-B286: one still being checked or that failed is a row with no "Open"
+    files = [(a["id"], a["customer_detail"], a["action"]) for a in page["artefacts"] if a["kind"] == "file"]
     assert files == [
-        (attached["checked"], False), (attached["personal_data_found"], True),
-        (on_answer["hidden_checked"], False), (on_answer["personal_data_found"], True),
+        (attached["checked"], False, "Open"), (attached["personal_data_found"], True, "Open"),
+        (attached["checking"], False, ""), (attached["infected"], False, ""), (attached["locked"], False, ""),
+        (on_answer["hidden_checked"], False, "Open"), (on_answer["personal_data_found"], True, "Open"),
+        (on_answer["checking"], False, ""), (on_answer["infected"], False, ""),
     ]  # fmt: skip
     answer = next(p for p in page["parts"] if p["part"] == "evidence")["questions"][0]["answer"]
-    assert [(x["id"], x["customer_detail"]) for x in answer["files"]] == [
-        (on_answer["hidden_checked"], False), (on_answer["personal_data_found"], True)
+    assert [(x["id"], x["customer_detail"], x["check"]) for x in answer["files"]] == [
+        (on_answer["hidden_checked"], False, "checked"), (on_answer["personal_data_found"], True, "checked"),
+        (on_answer["checking"], False, "checking"), (on_answer["infected"], False, "failed"),
     ]  # fmt: skip
     # Ravi, credited through the merge, reads Kavya's sent answer: the checked file only, never the marked one
     seen = asking.open_set_for_sharer(db, idea["idea_id"], cast["ravi"]["id"], SENT)

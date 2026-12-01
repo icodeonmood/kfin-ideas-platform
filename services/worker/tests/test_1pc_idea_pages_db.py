@@ -278,7 +278,7 @@ def test_l_questions_answer_5_answers_under_their_parts_come_from_lane_b(
     t7 = ref(club, "T7")
     asked = NOW - dt.timedelta(days=6)
     fake = types.ModuleType("desk.asking")
-    fake.answers_by_part = lambda conn, uuid: {
+    fake.answers_by_part = lambda conn, uuid, viewer_code=None: {  # BLD-B287: the viewer's code too
         "often": [
             {
                 "question_id": "q1",
@@ -384,7 +384,7 @@ def test_s06_dec111_a_sharer_outside_the_desk_and_committee_never_sees_the_revie
     # T7's answer, as lane B's reader returns it, names who asked (`asked_by`): lane E must not pass it on.
     asked = NOW - dt.timedelta(days=6)
     fake = types.ModuleType("desk.asking")
-    fake.answers_by_part = lambda conn, uuid: {
+    fake.answers_by_part = lambda conn, uuid, viewer_code=None: {  # BLD-B287: the viewer's code too
         "often": [
             {
                 "question_id": "q1",
