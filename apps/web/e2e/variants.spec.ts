@@ -57,6 +57,38 @@ test.describe("S1 Interview (P-DECISIONS.experiments, L-DRAFT.parts/10, V-ACC.sh
         page.getByText("Tell it in your words first. Then three short questions, each one skippable."),
       ).toBeVisible();
     await expectNoSeriousAxeIssues(page);
+    if (isPhone(page)) {
+      // BLD-C254 (S-04B at 360): the whole example shows in the answer box. Below 390 it gets smaller to fit, never
+      // under 12px. Neither button's label breaks across two lines.
+      await page.evaluate(() => document.fonts.ready);
+      const fit = await card
+        .getByRole("textbox", { name: "How often does it happen, roughly?" })
+        .evaluate((el) => {
+          const input = el as HTMLInputElement;
+          const ph = getComputedStyle(input, "::placeholder");
+          const cs = getComputedStyle(input);
+          const sides = ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"] as const;
+          const room = input.getBoundingClientRect().width - sides.reduce((s, k) => s + parseFloat(cs[k]), 0);
+          const ctx = document.createElement("canvas").getContext("2d");
+          if (!ctx) throw new Error("no canvas");
+          ctx.font = `${ph.fontWeight} ${ph.fontSize} ${ph.fontFamily}`;
+          const width = ctx.measureText(input.placeholder).width;
+          return { example: input.placeholder, size: parseFloat(ph.fontSize), width, room };
+        });
+      expect(fit.example).toBe("For example, about 20 times a week");
+      expect(fit.size).toBeGreaterThanOrEqual(12);
+      expect(fit.size).toBeLessThan(16);
+      expect(fit.width).toBeLessThanOrEqual(fit.room);
+      for (const name of ["Next question", "Skip this one"]) {
+        const lines = await card.getByRole("button", { name }).evaluate((button) => {
+          const range = document.createRange();
+          range.selectNodeContents(button);
+          const tops = [...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top));
+          return new Set(tops).size;
+        });
+        expect(lines, name).toBe(1);
+      }
+    }
 
     await card
       .getByRole("textbox", { name: "How often does it happen, roughly?" })
