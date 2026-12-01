@@ -197,13 +197,11 @@ export async function vetoItem(me: CurrentUser, id: string, input: unknown) {
   return out;
 }
 
-/** The submitter answers a question, or says "Disagree with this?" (§4.12 day one). */
-export async function ideaWrite(
-  me: CurrentUser,
-  ideaUuid: string,
-  kind: "answer" | "disagree",
-  input: unknown,
-) {
+/**
+ * The submitter answers the review desk's question (§4.12 day one). "Disagree with this?" went with its route
+ * (BLD-E078).
+ */
+export async function ideaWrite(me: CurrentUser, ideaUuid: string, kind: "answer", input: unknown) {
   if (!/^[0-9a-f-]{36}$/.test(ideaUuid) || !me.contributorCode) throw new SubmissionError(404, "not_found");
   const text =
     typeof (input as { text?: unknown })?.text === "string" ? (input as { text: string }).text : "";

@@ -40,8 +40,12 @@ export const FLIP_LIMIT = 180;
 /**
  * Ends an animation that has an end; one that never ends (a loop: a skeleton's shimmer, a spinner) keeps running,
  * because finish() throws on it (BLD-D039, F-MOTION.rules/5). One with no effect ends as before: its end is 0.
+ * finish() also throws at a playback rate of 0, so an animation stopped that way is left as it is (BLD-D042). Nothing
+ * here calls updatePlaybackRate(), so `playbackRate` is the rate finish() checks. An end that is not a plain number
+ * (a CSSNumericValue, which only a scroll-driven timeline gives) is not one of our glides and is left alone too.
  */
 export function finishGlide(a: Animation): void {
+  if (a.playbackRate === 0) return;
   const end = a.effect?.getComputedTiming().endTime;
   if (end === undefined || (typeof end === "number" && Number.isFinite(end))) a.finish();
 }

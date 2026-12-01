@@ -5,8 +5,9 @@
  * - An answer's file is one of the idea's own files (purpose 'idea', BLD-B274): `POST /api/files` carries the answer's
  *   id and the file, never `for` ("conversation" is S-08's box, and the worker refuses it on an answer).
  * - An answer counts as answered with words or with a file the review desk will see (DEC-132), as the worker's
- *   `_has_content` and `send_answers` count it: a file still checking counts once its check ends, and one infected,
- *   locked or failed never does, so the desk never receives an empty answer.
+ *   `_has_content` and `send_answers` count it: a file still being checked counts too (DEC-144 (2), BLD-B287: the
+ *   desk sees it as a grey "Being checked" row that never opens until both checks pass), and one infected, locked or
+ *   failed never does, so the desk never receives an empty answer.
  * - "Check your answers" and the Sent list say what is attached in the Answer board's pattern: "Two screenshots
  *   attached, folio hidden." (reference/copy/Answer.md, state Sent).
  */
@@ -40,9 +41,15 @@ export function deskSees(state: string | null | undefined): boolean {
   return DESK_SEES.has(state ?? "");
 }
 
-/** A row that counts towards answering (DEC-132): on the server, and in a state the review desk sees. */
+/** A file state that counts towards answering (the worker's `ANSWERING`): one the review desk sees, or one still
+ * being checked, which goes without waiting (DEC-144 (2), BLD-B287, amends DEC-132). */
+export function answering(state: string | null | undefined): boolean {
+  return deskSees(state) || state === "checking";
+}
+
+/** A row that counts towards answering (DEC-132, BLD-B287): on the server, and in a state that answers. */
 export function counts(p: Pick<ProofItem, "item" | "localState">): boolean {
-  return Boolean(p.item?.id) && !p.localState && deskSees(p.item?.state);
+  return Boolean(p.item?.id) && !p.localState && answering(p.item?.state);
 }
 
 /** Answered: words, or a file the review desk will see (DEC-132, the worker's `_has_content`). */
@@ -101,7 +108,7 @@ export function attachedOf(rows: readonly ProofItem[] | undefined): Attached[] {
   return (rows ?? []).filter(counts).map((p) => ({ type: p.item?.type, hidden_note: p.item?.hidden_note }));
 }
 
-/** A sent answer's files that the review desk sees (DEC-132), for `filesLine` on the Sent list. */
+/** A sent answer's files that went with it (DEC-132, BLD-B287), for `filesLine` on the Sent list. */
 export function sentFiles(files: readonly AnswerFile[]): AnswerFile[] {
-  return files.filter((f) => deskSees(f.state));
+  return files.filter((f) => answering(f.state));
 }

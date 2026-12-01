@@ -20,7 +20,7 @@ from typing import Any, Literal
 
 from core.db import Conn
 
-AnswersByPart = Callable[[Conn, Any], dict[str, list[dict[str, Any]]]]
+AnswersByPart = Callable[[Conn, Any, str | None], dict[str, list[dict[str, Any]]]]
 LastRun = Callable[[Conn, str], dict[str, Any] | None]
 SimilarStatus = Literal["none", "done", "failed"]
 LeadCode = Callable[[Conn, dict[str, Any]], str]
@@ -35,12 +35,16 @@ def _lane_b_answers() -> AnswersByPart | None:
     return fn if callable(fn) else None
 
 
-def answers_by_part(conn: Conn, idea_uuid: str) -> dict[str, list[dict[str, Any]]]:
+def answers_by_part(
+    conn: Conn, idea_uuid: str, viewer_code: str | None = None
+) -> dict[str, list[dict[str, Any]]]:
     """Every question sent on the idea under its part, with its answer once sent, from lane B's
     `desk.asking.answers_by_part` (its shape: `question`, `asked_by` (a first name), `answer`, `answered_at`,
-    `files`, …). Empty only if that module cannot be imported: the guard fails soft, it is not a pending seam."""
+    `files`, …). `viewer_code` also brings that viewer's own files still being checked or that failed, with
+    `check` (DEC-144 (2), BLD-B287). Empty only if that module cannot be imported: the guard fails soft, it is not a
+    pending seam."""
     fn = _lane_b_answers()
-    return fn(conn, idea_uuid) if fn is not None else {}
+    return fn(conn, idea_uuid, viewer_code) if fn is not None else {}
 
 
 def _lane_c_last_run() -> LastRun | None:

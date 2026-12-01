@@ -39,10 +39,10 @@ WORDS = {
 COMING_SOON: list[str] = []
 # `appeal_overturned: restore_forfeited` (§4.13, BLD-148). The ledger is append-only and never deducts, so what a
 # decline "forfeits" is the milestones it withheld: members of a declined or parked group earn no group milestones
-# while it stays there (NO_MILESTONES, stage lists below). An overturned appeal moves the group and its member ideas
-# back above the line (lane B's `committee.appeals._apply`); the next sync then awards every milestone the decision
-# had withheld, once, dated when the group reached it again (the stage history row the overturn writes). A person's
-# own view says which awards came back this way.
+# while it stays there (NO_MILESTONES, stage lists below). An overturned appeal moved the group and its member ideas
+# back above the line (the appeal hearing, `committee.appeals._apply`, until BLD-E078 retired it with its route); the
+# next sync then awards every milestone the decision had withheld, once, dated when the group reached it again (the
+# stage history row the overturn writes). A person's own view says which awards came back this way.
 RESTORED = ", restored after an appeal"
 # The overturn's stage-history row and decided_at share one transaction.
 RESTORE_SLACK = dt.timedelta(minutes=5)

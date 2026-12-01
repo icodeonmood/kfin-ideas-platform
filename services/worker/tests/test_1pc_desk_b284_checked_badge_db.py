@@ -2,8 +2,9 @@
 for personal details" badge on every file it lists once both checks have passed. S-R2's read marks each listed file
 `checked` through lane C's `attachments.files.gatekeeper_ran` (DEC-127): a 1% Club file is listed only checked or
 found, so always; a file from the old pipeline (no `file_state`) only when its personal-data check ran
-(`checks.gatekeeper` true), never on the patterns alone. Which files the desk lists does not change: never one still
-being checked. Synthetic people and files only (non-negotiable 11). A database test: it runs in CI only (BLD-A251)."""
+(`checks.gatekeeper` true), never on the patterns alone. Since DEC-144 (2) (BLD-B286) the desk also lists a file still
+being checked, with no badge (its own rows: test_1pc_desk_b286_file_rows_db.py). Synthetic people and files only
+(non-negotiable 11). A database test: it runs in CI only (BLD-A251)."""
 
 from __future__ import annotations
 
@@ -64,7 +65,7 @@ def test_BLD_B284_DEC_144_1_every_file_the_desk_lists_is_marked_checked_once_bot
     db: Conn, cast: dict[str, Any]
 ) -> None:
     """S-R2.left/2: checked, hidden and found files carry the badge; an old clean file only when its gatekeeper ran;
-    a file still being checked is not listed at all, as before."""
+    a file still being checked is listed without it (DEC-144 (2), BLD-B286)."""
     _file(db, cast, "new-checked.xlsx", "checked")
     _file(db, cast, "new-hidden.xlsx", "hidden_checked")
     _file(db, cast, "new-found.xlsx", "personal_data_found")
@@ -79,6 +80,7 @@ def test_BLD_B284_DEC_144_1_every_file_the_desk_lists_is_marked_checked_once_bot
         ("new-checked.xlsx", True, False),
         ("new-hidden.xlsx", True, False),
         ("new-found.xlsx", True, True),  # DEC-107: checked, and holds a customer detail
+        ("new-checking.xlsx", False, False),  # BLD-B286: a grey "Being checked" row, never the badge
         ("old-gatekeeper.xlsx", True, False),
         ("old-patterns-only.xlsx", False, False),  # DEC-127: never claimed on the patterns alone
     ]

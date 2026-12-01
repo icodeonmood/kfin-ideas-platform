@@ -224,7 +224,8 @@ def test_an_overturned_decline_restores_the_withheld_milestones_once(pdb: Any) -
     ledger.sync(db)
     assert not any(e in ("shortlisted", "accepted_into_cluster") for e, _ in rows(db, member))
 
-    # What the overturn does to the group (committee.appeals._apply for a preliminary decision).
+    # What an overturn did to the group (the appeal hearing's `_apply` for a preliminary decision, retired in
+    # BLD-E078), set by hand.
     db.execute("UPDATE clusters SET stage = 'shortlisted' WHERE id = %s", (cl,))
     db.execute("UPDATE ideas SET stage = 'shortlisted' WHERE cluster_id = %s", (cl,))
     back = db.execute(

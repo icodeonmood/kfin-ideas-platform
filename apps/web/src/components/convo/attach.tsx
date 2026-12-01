@@ -11,8 +11,10 @@
  *   DEC-107's checks run unchanged: the virus scan, then the personal-details check. Its row is asked again until it
  *   settles, as on Check it. "Remove {name}" deletes it (`DELETE /api/files/:id`).
  * - The message carries the ids of the rows on the server that have not failed; the worker takes the checked ones and
- *   refuses, in its own words, one still being checked (`file_not_checked`) or holding a customer detail
- *   (`file_has_detail`), so the box has one rule, the worker's (L-CONVO/7).
+ *   one still being checked, which goes without waiting and shows its sender "Being checked" until it passes
+ *   (DEC-144 (2), BLD-F114). It refuses, in its own words, one still uploading (`file_not_checked`), one that failed
+ *   (`file_unavailable`) or one holding a customer detail (`file_has_detail`), so the box has one rule, the worker's
+ *   (L-CONVO/7).
  * - A row with a customer detail says it can't be sent in the conversation and offers Remove (`fileHasDetail`), never
  *   Check it's line about who opens it.
  * - A link typed in the picker goes into the words as typed (`putLink`), never into a row and never fetched
@@ -84,7 +86,9 @@ export interface ConvoFiles {
   help: string | null;
   /** Reads the one limit, type list and help line (C-FILE.uploader/1), once. */
   loadConfig(): void;
-  addFiles(files: File[]): void;
+  /** Adds the person's files, leaving out the system's (BLD-F109), and says how many went in, so a pick that adds
+   * nothing can keep the picker open (BLD-F116). */
+  addFiles(files: File[]): number;
   /** True when nothing of the row is left on the server. */
   remove(key: string): Promise<boolean>;
   retry(key: string): Promise<void>;
@@ -180,9 +184,10 @@ export function useConvoFiles(ideaRef: string, onClosed: () => void): ConvoFiles
         name: file.name,
         localState: file.size > limitMb * 1024 * 1024 ? "too_big" : "uploading",
       }));
-    if (!fresh.length) return;
+    if (!fresh.length) return 0;
     commit((list) => [...list, ...fresh]);
     for (const f of fresh) if (f.localState === "uploading" && f.local) void upload(f.key, f.local);
+    return fresh.length;
   };
 
   const remove = async (key: string): Promise<boolean> => {
@@ -339,6 +344,8 @@ export function ConvoPicker({
   onFiles,
   onLink,
   onClose,
+  note,
+  onNote,
 }: {
   id: string;
   help: string | null;
@@ -349,6 +356,9 @@ export function ConvoPicker({
   /** A link as typed, to go into the words. */
   onLink(link: string): void;
   onClose(): void;
+  /** The picker's line, as the screen keeps it: why a pick added nothing (BLD-F116). */
+  note: string | null;
+  onNote(note: string | null): void;
 }) {
   return (
     <FilePicker
@@ -358,6 +368,8 @@ export function ConvoPicker({
       autoFocus={false}
       link={link}
       onLinkDraft={onLinkDraft}
+      note={note}
+      onNote={onNote}
       onFiles={onFiles}
       onLinks={(_, typed) => onLink(typed)}
       onClose={onClose}

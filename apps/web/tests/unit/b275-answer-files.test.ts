@@ -66,8 +66,9 @@ describe("BLD-B275 L-QUESTIONS.answer isAnswered (the worker's _has_content)", (
     expect(isAnswered("", [row({ item: null, localState: "too_big" })])).toBe(false);
   });
 
-  it("DEC-132: a file the desk never sees does not count; one still checking counts once its check ends", () => {
-    for (const state of ["infected", "upload_failed", "locked", "too_big", "checking", "uploading"]) {
+  it("DEC-132: a file the desk never sees does not count; one still being checked does (DEC-144 (2), BLD-B287)", () => {
+    expect(isAnswered("", [row({ item: answerFileItem(file({ state: "checking" })) })])).toBe(true);
+    for (const state of ["infected", "upload_failed", "locked", "too_big", "uploading"]) {
       expect(isAnswered("", [row({ item: answerFileItem(file({ state })) })]), state).toBe(false);
       expect(isAnswered("Branch R07 only.", [row({ item: answerFileItem(file({ state })) })]), state).toBe(
         true,
@@ -169,10 +170,18 @@ describe('BLD-B275 S-R3 filesLine (Answer.md: "Two screenshots attached, folio h
     expect(filesLine(attachedOf([row(), row({ key: "k2", item: answerFileItem(infected) })]))).toBe(
       "One screenshot attached.",
     );
-    expect(filesLine(attachedOf([row({ item: answerFileItem(file({ state: "checking" })) })]))).toBe("");
+    // BLD-B287: a file still being checked goes with the answer, so it is named
+    expect(filesLine(attachedOf([row({ item: answerFileItem(file({ state: "checking" })) })]))).toBe(
+      "One screenshot attached.",
+    );
     expect(
-      sentFiles([file(), infected, file({ id: "F-3", state: "personal_data_found" })]).map((x) => x.id),
-    ).toEqual(["F-1", "F-3"]);
+      sentFiles([
+        file(),
+        infected,
+        file({ id: "F-3", state: "personal_data_found" }),
+        file({ id: "F-4", state: "checking" }),
+      ]).map((x) => x.id),
+    ).toEqual(["F-1", "F-3", "F-4"]);
   });
 });
 
