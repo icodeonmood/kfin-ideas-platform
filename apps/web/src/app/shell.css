@@ -1112,9 +1112,10 @@
      when even that leaves too little. The bar's own 8px gaps mean Back and the title never touch. At 320 the inside is
      320 - 16 padding - 16 gaps = 288px, 273px beside a 15px classic scrollbar: S-R3's "Answer" (56px) has 116px a
      side, and "Conversation" (97.7px) keeps 273 - 128 - 44 = 101px beside "Your idea" and the info button. Two fixed
-     110px sides cut a longer title up to about 391px: on /crew, inside lane F's 16px phone padding, "Find your crew"
-     (108px at 600 15px) got 76px on a 360 phone and 61px on CI ("Find y…"); now the inside is 360 - 32 - 16 - 16 =
-     296px, and beside Back "Home" (36 + 45.2px) the title fits whole and centred */
+     110px sides cut a longer title up to about 391px: on /crew "Find your crew" (108px at 600 15px) got 76px on a 360
+     phone and 61px on CI ("Find y…"). Since BLD-F113 /crew's bar runs edge to edge too (crew.css): its inside is the
+     same 288px at 320 (273px on CI), and beside Back "Home" (36 + 45.2px) the title fits whole and centred at every
+     phone width (lane D's phone QA of 1 Dec: 0px off at 320, 360, 390 and 640) */
   .pnav {
     position: sticky;
     top: 0;
