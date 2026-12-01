@@ -1222,12 +1222,14 @@ def retry(conn: Conn, att_id: str, user_id: str) -> dict[str, Any]:
 
 def remove(conn: Conn, att_id: str, user_id: str) -> None:
     """`DELETE /files/:id` ("Remove", "Remove file"): every stored copy, the row and its hidden details go. Only the
-    person who added it; it works in any state, after an answer is sent too (DEC-107: the desk may ask for it)."""
+    person who added it; it works in any state, after an answer is sent too (DEC-107: the desk may ask for it). An
+    answer's file names its answer in the audit row, so a sent answer can say a file was removed (BLD-B292)."""
     with conn.transaction():
         row = _own_row(conn, att_id, user_id)
         drop(conn, row)
         _audit(conn, user_id, "file.removed", str(row["idea_uuid"]),
-               {"file_id": att_id, "state": effective_state(row), "kind": row["kind"]})  # fmt: skip
+               {"file_id": att_id, "state": effective_state(row), "kind": row["kind"],
+                **({"answer_id": str(row["answer_id"])} if row.get("answer_id") else {})})  # fmt: skip
     log.info("files.removed", attachment_id=att_id)
 
 

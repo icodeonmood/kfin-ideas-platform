@@ -1141,6 +1141,12 @@ export function AskedQuestion({ q, ideaId }: { q: ReviewerQuestion; ideaId: stri
               ))}
             </ul>
           ) : null}
+          {/* BLD-B292: an answer that kept its words, or a file, and lost a file after sending says so under them */}
+          {q.answer.removed_note ? (
+            <p className="meta">
+              <span className="muted">{q.answer.removed_note}</span>
+            </p>
+          ) : null}
         </div>
       ) : null}
     </div>

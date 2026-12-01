@@ -45,6 +45,7 @@ from desk.store import (
     person_by_code,
     person_by_user,
     refuse_own,
+    removed_after_sending,
     seal,
     unseal,
     user_of,
@@ -205,6 +206,11 @@ def _files(
              "customer_detail": r["file_state"] == CUSTOMER_DETAIL, **({"problem": found} if found else {})}
         )  # fmt: skip
     return out
+
+
+def _left_empty(r: dict[str, Any], every: dict[str, list[dict[str, Any]]]) -> bool:
+    """A sent answer with no words and no file left in any state: its files were removed after sending (BLD-B288)."""
+    return not _answer_text(r).strip() and not every.get(str(r["answer_id"]))
 
 
 def _only(files: list[dict[str, Any]], states: Sequence[str]) -> list[dict[str, Any]]:
@@ -979,7 +985,8 @@ def answers_by_part(
     still being checked or failed, each with its `check` (DEC-144 (2), BLD-B287): an answer sent with its only file
     held is never blank to the person who sent it. Nobody else gets those files. A sent answer with no words and no
     file left (its sharer removed it after sending, DEC-107) carries `files_removed`, S-R2's own line (BLD-B280), so
-    the sharer's page never shows it blank (BLD-B288, the lead's L1 of 1 Dec)."""
+    the sharer's page never shows it blank (BLD-B288, the lead's L1 of 1 Dec). One that kept its words, or a file, and
+    lost a file after sending carries `removed_note`, as S-R2 reads it (BLD-B292)."""
     rows = [
         dict(r)
         for r in conn.execute(
@@ -996,6 +1003,7 @@ def answers_by_part(
     every = _files(
         conn, answer_ids, viewer_code
     )  # in every state: an answer with none left had its files removed
+    removed = removed_after_sending(conn, idea_uuid, answer_ids)
     files = {
         k: [
             {**x, "check": "checking" if x["state"] == CHECKING else "failed"} if x["id"] in mine else x
@@ -1019,7 +1027,8 @@ def answers_by_part(
              "asked_by": REVIEW_DESK, "answer": _answer_text(r) if r["answer_id"] else None,
              "answered_at": _iso(r["sent_at"]), "by": by,
              "files": files.get(str(r["answer_id"]), []) if r["answer_id"] else [],
-             "files_removed": questions.ANSWER_FILES_REMOVED
-             if r["answer_id"] and not _answer_text(r).strip() and not every.get(str(r["answer_id"])) else None}
+             "files_removed": questions.ANSWER_FILES_REMOVED if r["answer_id"] and _left_empty(r, every) else None,
+             "removed_note": questions.removed_note(removed.get(str(r["answer_id"]), 0))
+             if r["answer_id"] and not _left_empty(r, every) else None}
         )  # fmt: skip
     return {p: out[p] for p in PARTS if p in out}

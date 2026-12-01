@@ -146,6 +146,8 @@ export function Answers({ answers }: { answers?: SharerAnswer[] }) {
               })}
             </ul>
           ) : null}
+          {/* BLD-B292: S-R2's note for an answer that kept its words, or a file, and lost a file after sending */}
+          {a.removed_note ? <p className="ip-ans-text ip-ans-check">{a.removed_note}</p> : null}
         </li>
       ))}
     </ul>

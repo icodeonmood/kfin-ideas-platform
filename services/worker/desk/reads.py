@@ -360,18 +360,21 @@ def _questions(
     answer's files are those the desk may open (DEC-107), each with its `customer_detail` marker, and only the idea's
     own (`IDEA_OWN`, BLD-B274). A sent answer with no words and no file left says the file was removed
     (`files_removed`, BLD-B280): its sharer may remove a file after sending (DEC-107), and an answer is only sent with
-    words or a file the desk sees (DEC-132) and is never edited after, so nothing else leaves it empty."""
-    from desk.questions import ANSWER_FILES_REMOVED
-    from desk.store import person_by_code, person_by_user, unseal
+    words or a file the desk sees (DEC-132) and is never edited after, so nothing else leaves it empty. One that kept
+    its words, or a file, and lost a file after sending carries `removed_note` under them (BLD-B292)."""
+    from desk.questions import ANSWER_FILES_REMOVED, removed_note
+    from desk.store import person_by_code, person_by_user, removed_after_sending, unseal
 
     out: dict[str, list[dict[str, Any]]] = {}
-    for r in conn.execute(
+    rows = conn.execute(
         "SELECT q.id, q.part, q.text_encrypted, s.sent_at, s.by_user_id, a.id AS answer_id, a.text_encrypted AS "
         "answer_encrypted, a.sent_at AS answered_at, a.by_code FROM questions q JOIN question_sets s ON s.id = q.set_id "
         "LEFT JOIN answers a ON a.question_id = q.id AND a.sent_at IS NOT NULL "
         "WHERE s.idea_uuid = %s AND s.state <> 'queued' ORDER BY s.sent_at, q.seq",
         (idea_uuid,),
-    ).fetchall():
+    ).fetchall()
+    removed = removed_after_sending(conn, idea_uuid, [r["answer_id"] for r in rows if r["answer_id"]])
+    for r in rows:
         asked_by = person_by_user(conn, r["by_user_id"])
         mine = viewer_id is not None and str(r["by_user_id"]) == str(viewer_id)
         item: dict[str, Any] = {
@@ -388,6 +391,7 @@ def _questions(
                 (r["answer_id"], list(DESK_LISTS)),
             ).fetchall()
             text = unseal(r["answer_encrypted"], "answers", "text_encrypted", str(r["answer_id"]))
+            empty = not files and not (text or "").strip()
             item["answer"] = {
                 "id": str(r["answer_id"]),
                 "text": text,
@@ -397,7 +401,8 @@ def _questions(
                            "customer_detail": f["file_state"] == CUSTOMER_DETAIL, "checked": _checked(f),
                            "check": file_check(f)}
                           for f in files],
-                "files_removed": ANSWER_FILES_REMOVED if not files and not (text or "").strip() else None,
+                "files_removed": ANSWER_FILES_REMOVED if empty else None,
+                "removed_note": None if empty else removed_note(removed.get(str(r["answer_id"]), 0)),
             }  # fmt: skip
         out.setdefault(str(r["part"]), []).append(item)
     return out
