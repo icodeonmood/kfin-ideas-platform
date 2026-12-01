@@ -67,9 +67,10 @@ test.describe("S1 Interview (P-DECISIONS.experiments, L-DRAFT.parts/10, V-ACC.sh
       ).toBeVisible();
     await expectNoSeriousAxeIssues(page);
     if (isPhone(page)) {
-      // BLD-C254 (S-04B at 360): the whole example shows in the answer box. Below 390 it gets smaller to fit, never
-      // under 12px. BLD-C255: every example the interview can show (the business idea's too, which this flow does not
-      // reach) is measured in this box at its placeholder size. Neither button's label breaks across two lines.
+      // BLD-C254 (S-04B at 360): the whole example shows in the answer box. Below 390 it gets smaller to
+      // fit, never under 12px. BLD-C255: every example the interview can show (the business idea's too,
+      // which this flow does not reach) is measured in this box at its placeholder size. Neither button's
+      // label breaks across two lines.
       await page.evaluate(() => document.fonts.ready);
       const fit = await card
         .getByRole("textbox", { name: "How often does it happen, roughly?" })
@@ -101,7 +102,7 @@ test.describe("S1 Interview (P-DECISIONS.experiments, L-DRAFT.parts/10, V-ACC.sh
             for (const r of [...range.getClientRects()]) if (r.width > 0) tops.push(r.top);
           }
           tops.sort((a, b) => a - b);
-          return tops.filter((top, i) => i === 0 || top - tops[i - 1] > 2).length;
+          return tops.filter((top, i) => i === 0 || top - (tops[i - 1] ?? top) > 2).length;
         });
         expect(lines, name).toBe(1);
       }
