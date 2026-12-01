@@ -5,6 +5,7 @@ or missing; a question not answered yet stays the questions card's. Pure: the re
 from __future__ import annotations
 
 import datetime as dt
+from typing import Any
 
 from ideapage.sharer import _answers_under
 
@@ -14,7 +15,7 @@ HELD = {"id": "ATT-2026-000971", "name": "returns-R07.xlsx", "state": "checking"
 
 
 def test_bld_b287_a_file_only_answer_shows_with_its_row_and_an_unanswered_question_does_not() -> None:
-    raw = {
+    raw: dict[str, list[dict[str, Any]]] = {
         "evidence": [
             {"question_id": "q1", "answer": "", "answered_at": AT, "files": [HELD]},
             {"question_id": "q2", "answer": None, "answered_at": None, "files": []},
