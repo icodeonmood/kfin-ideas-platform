@@ -1690,6 +1690,9 @@ export type ConversationEntryView =
         added_to_label: string;
         at: IsoDate;
         files: FileItem[];
+        /** S-R2's own line, "The file sent with this answer was removed.", for an answer with no words whose file was
+         * removed: every reader reads it in place of the answer, with no file name (BLD-B288, BLD-F114, W-14). */
+        files_removed?: string;
       }[];
       /** For the sharer while the desk decides: "Each answer was added to its part of your idea. The review desk
        * decides by Friday 20 November." (S-08 "Answers sent", DEC-111). */

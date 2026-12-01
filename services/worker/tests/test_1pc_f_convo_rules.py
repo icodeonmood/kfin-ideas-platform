@@ -92,3 +92,12 @@ def test_bld_f054_lane_cs_names_are_found_on_main() -> None:
     import hide
 
     assert adapters._hide_forget is hide.forget and adapters._HideError is not None
+
+
+def test_bld_f114_a_file_still_uploading_reads_the_share_flows_own_line() -> None:
+    """Since BLD-F114 a file still being checked goes, so `file_not_checked` is refused only for a file still
+    uploading: the same words the share flow shows for one (lane E's W-12), not new ones."""
+    from convo.messages import FILE_NOT_CHECKED
+    from submit.ready import STILL_UPLOADING
+
+    assert FILE_NOT_CHECKED == STILL_UPLOADING == "This file is still uploading. Wait a moment, or remove it."

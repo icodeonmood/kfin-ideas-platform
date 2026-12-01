@@ -447,8 +447,9 @@ export function Conversation({ initial, ideaId, now = Date.now, paused = false }
       return;
     }
     setBusy(true);
-    // A file still uploading is waited for, so the message knows its id; the worker then takes the checked files and
-    // refuses one still being checked or holding a customer detail, in its own words (L-CONVO/7, BLD-F095).
+    // A file still uploading is waited for, so the message knows its id; one still being checked is not: the worker
+    // takes it with the checked files (DEC-144 (2), BLD-F114) and refuses one holding a customer detail, in its own
+    // words (L-CONVO/7, BLD-F095).
     await files.settle();
     if (nothing()) {
       setBusy(false);
@@ -618,7 +619,8 @@ export function Conversation({ initial, ideaId, now = Date.now, paused = false }
           <ol className="cv-ansq">
             {e.answers.map((a) => (
               <li key={a.id}>
-                <p className="cv-qa">{a.text}</p>
+                {/* An answer emptied by Remove reads S-R2's line instead of nothing (BLD-F114, W-14) */}
+                <p className="cv-qa">{a.files_removed || a.text}</p>
                 {a.files.length ? (
                   <ul className="cv-afiles" aria-label={`Files with this answer`}>
                     {a.files.map((f) => (
