@@ -117,9 +117,10 @@ export interface FileItem {
   added_by: PersonRef;
   added_at: IsoDate;
   view_url?: string;
-  /** DEC-144 (2), BLD-B286: where the file's checks stand, for the review desk and the Ones Committee only. A file
-   * still being checked or that failed has no `view_url` (non-negotiables 4 and 8). Null for an old file whose
-   * personal-data check never ran (DEC-127), read as "Checked" as before. */
+  /** DEC-144 (2), BLD-B286: where the file's checks stand, for the review desk and the Ones Committee, and for the
+   * person who added it on their own file until it is checked (BLD-F114, BLD-B287). A file still being checked or
+   * that failed has no `view_url` (non-negotiables 4 and 8). Null for an old file whose personal-data check never
+   * ran (DEC-127), read as "Checked" as before. */
   check?: FileCheck | null;
 }
 
