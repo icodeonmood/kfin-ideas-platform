@@ -740,14 +740,6 @@ export async function whileChecksWait(browser: Browser, body: () => Promise<void
   await withSwitchOff(browser, CHECKS_SWITCH, body);
 }
 
-       }
-      }
-    },
-    // Its own time, so a step that ran out of its time still leaves room to put the switch back.
-    { auto: true, timeout: 60_000 },
-  ],
-});
-
 /** How long a file held by `whileChecksWait` may take to end its checks once the switch is back on. */
 export const CHECKS_RUN_WITHIN = 150_000;
 
