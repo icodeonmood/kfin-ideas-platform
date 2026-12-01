@@ -29,6 +29,7 @@ import {
   CHECK_WAITS,
   CHECKS_RUN_WITHIN,
   expectNoSeriousAxeIssues,
+  expectNothingToOpen,
   ideaUrl,
   openPicker,
   PLUS,
@@ -588,7 +589,7 @@ step(
         await expect(box).toHaveValue("");
         const mine = page.getByRole("list", { name: "Files in your message" }).last();
         await expect(mine.getByRole("listitem").filter({ hasText: name })).toContainText(BEING_CHECKED);
-        await expect(mine.getByRole("link")).toHaveCount(0);
+        await expectNothingToOpen(mine);
 
         // The crew: her words at once, and nothing of the file while it is checked, on the page or in what the
         // page reads: no row, no name, no link (non-negotiables 4 and 8; DEC-129 starts after both checks).

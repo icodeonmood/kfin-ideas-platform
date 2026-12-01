@@ -14,13 +14,14 @@
  * being built, Gopal asks her to check something) for the build team; V1 (Varun's, shipped, measured) for the end.
  * T7, T8, T9, A1 and V1 are read only.
  */
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import {
   BEING_CHECKED,
   carriedFor,
   CHECK_WAITS,
   expectNoSeriousAxeIssues,
+  expectNothingToOpen,
   expectWithDesk,
   ideaCard,
   ideaUrl,
@@ -646,7 +647,9 @@ step(
     // Two admin visits, an upload and two sign-ins: past the default 60 s, and the switch must go back on.
     info.setTimeout(150_000);
     const z1 = await seeded("Z1");
-    test.skip(!(await questionsOpen(z1)), "Z1's questions are not open to answer (closed or all answered)");
+    // Seeded sent and overdue, and J-REVIEW/A4 only reminds Zoya and gives 2 more days: in the ordered run they are
+    // open here, so a closed set is a break to report, not a step to skip (BLD-G014, lane A's M2 on BLD-G013).
+    expect(await questionsOpen(z1), "Z1's questions are open to answer").toBe(true);
     const name = `report-price-survey-${runSeconds().toString(36)}.pdf`;
 
     await whileChecksWait(browser, async () => {
@@ -673,11 +676,11 @@ step(
       // open, in the conversation (BLD-F114) and under What you shared on her idea (BLD-B287).
       await page.goto(ideaUrl(z1, "/conversation"));
       await expect(answerFile(page, name)).toContainText(BEING_CHECKED);
-      await expect(answerFile(page, name).getByRole("link")).toHaveCount(0);
+      await expectNothingToOpen(answerFile(page, name));
       await page.goto(ideaUrl(z1));
       const shared = page.getByRole("region", { name: "What you shared" });
       await expect(answerFile(shared, name)).toContainText(BEING_CHECKED);
-      await expect(answerFile(shared, name).getByRole("link")).toHaveCount(0);
+      await expectNothingToOpen(answerFile(shared, name));
       // The answer itself, innermost of the items holding that row, says where it came from (S-06.layout/5). `has`
       // is read inside each item, so its locator starts from the page.
       const answer = shared.getByRole("listitem").filter({ has: answerFile(page, name) });
@@ -692,7 +695,7 @@ step(
         await signInAs(desk, "harish");
         await desk.goto(`/desk/ideas/${z1.ref ?? z1.uuid}`);
         await expect(answerFile(desk, name).getByText(BEING_CHECKED, { exact: true })).toBeVisible();
-        await expect(answerFile(desk, name).getByRole("link")).toHaveCount(0);
+        await expectNothingToOpen(answerFile(desk, name));
         await expectNoSeriousAxeIssues(desk);
       } finally {
         await snap(desk, info, "J-TRACK/v2", "S-R2", "harish");
