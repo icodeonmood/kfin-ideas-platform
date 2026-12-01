@@ -119,7 +119,7 @@ def test_BLD_B292_S_R2_and_S_06_say_a_file_was_removed_under_a_kept_answer(
     desk = _desk(db, cast)
     assert [x["removed_note"] for x in desk] == notes
     assert [x["files_removed"] for x in desk] == [None, None, ANSWER_FILES_REMOVED, None]
-    assert [x["text"] for x in desk] == [WORDS, WORDS, "", ""]
+    assert [x["text"] or "" for x in desk] == [WORDS, WORDS, "", ""]  # an answer with no words reads None
     assert [[y["name"] for y in x["files"]] for x in desk] == [[], [], [], ["log-g.xlsx"]]
     for viewer in (kavya["code"], None):
         rows = asking.answers_by_part(db, cast["idea"]["id"], viewer)["evidence"]
@@ -146,11 +146,13 @@ def test_BLD_B292_a_file_removed_before_sending_never_counts(db: Conn, cast: dic
     )  # fmt: skip
     assert [x["removed_note"] for x in _desk(db, cast)] == [None]
     assert [r["removed_note"] for r in _sharer(db, cast)] == [None]
-    # The same removal at the moment of sending, or after it, counts
+    # One at the moment of sending counts (audit_log is append-only, so it is a second row, not the first moved)
     db.execute(
-        "UPDATE audit_log SET at = %s WHERE action = 'file.removed' AND after->>'answer_id' = %s",
-        (answer["sent_at"], str(answer["id"])),
-    )
+        "INSERT INTO audit_log (actor, action, entity, after, at) VALUES (%s, 'file.removed', %s, %s, %s)",
+        (f"user:{kavya['id']}", f"idea:{cast['idea']['id']}",
+         Jsonb({"file_id": "ATT-2026-000002", "state": "checked", "kind": "file", "answer_id": str(answer["id"])}),
+         answer["sent_at"]),
+    )  # fmt: skip
     assert [x["removed_note"] for x in _desk(db, cast)] == [ANSWER_FILE_REMOVED_NOTE]
     assert [r["removed_note"] for r in _sharer(db, cast)] == [ANSWER_FILE_REMOVED_NOTE]
 
