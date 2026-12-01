@@ -4,6 +4,7 @@ removed after sending and passes S-R2's line, so S-06 never shows a blank answer
 from __future__ import annotations
 
 import datetime as dt
+from typing import Any
 
 from desk.questions import ANSWER_FILES_REMOVED
 from ideapage.sharer import _answers_under
@@ -13,7 +14,7 @@ AT = "2026-11-16T05:00:00+00:00"
 
 
 def test_bld_b288_an_answer_emptied_by_remove_keeps_its_place_with_the_line() -> None:
-    raw = {
+    raw: dict[str, list[dict[str, Any]]] = {
         "evidence": [
             {
                 "question_id": "q1",
