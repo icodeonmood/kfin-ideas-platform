@@ -36,6 +36,7 @@ import {
   expectDeskCard,
   expectNoMail,
   expectNoSeriousAxeIssues,
+  expectNothingToOpen,
   ideaUrl,
   mailLink,
   mailTo,
@@ -751,7 +752,7 @@ function messageFile(page: Page, name: string): Locator {
 async function expectHeld(page: Page, names: readonly string[], words: string): Promise<void> {
   for (const name of names) {
     await expect(messageFile(page, name).getByText(words, { exact: true })).toBeVisible();
-    await expect(messageFile(page, name).getByRole("link")).toHaveCount(0);
+    await expectNothingToOpen(messageFile(page, name));
   }
 }
 
