@@ -15,7 +15,7 @@ from hide.files import FOUND_WHO, FileFinds, found_line
 from ideapage.sharer import _file
 
 FOUND = "Found a phone number on page 2. Only you, the review desk and the Ones Committee can open it."
-KAVYA, RAVI = "C-4F2A91", "C-7B3E05"
+KAVYA, RAVI = "CTR-4f2a91", "CTR-7b3e05"
 
 
 def _row(**over: Any) -> dict[str, Any]:

@@ -78,7 +78,7 @@ def test_BLD_B289_S_06_an_answers_found_file_reads_the_line_for_its_sharer_only(
     )
     assert asking.send_answers(db, sent["id"], kavya["id"], f.at(16, 13))["sent"] == 1
     # A file someone else added (a co-sharer credited through a merge): its found line is theirs, never Kavya's
-    db.execute("UPDATE attachments SET uploaded_by_code = %s WHERE id = %s", ("C-7B3E05", other))
+    db.execute("UPDATE attachments SET uploaded_by_code = %s WHERE id = %s", ("CTR-7b3e05", other))
 
     mine = asking.answers_by_part(db, idea["id"], kavya["code"])["evidence"][0]["files"]
     assert [(x["name"], x.get("problem")) for x in mine] == [
@@ -98,4 +98,4 @@ def test_BLD_B289_S_06_the_ideas_own_found_file_reads_the_line(db: Conn, cast: d
     _found(db, found)
     rows = {r["id"]: r for r in read.files(db, str(idea["id"]))}
     assert _file(rows[found], kavya["code"]).get("problem") == FOUND
-    assert "problem" not in _file(rows[found], "C-0000AA")
+    assert "problem" not in _file(rows[found], "CTR-0000aa")
