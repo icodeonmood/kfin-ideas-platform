@@ -572,3 +572,37 @@ def test_bld_a255_a_digest_that_failed_for_good_does_not_end_the_next_window_db(
     assert mail.subject == "Your 1% Club update: 2 new"
     assert "Ravi Nair commented on your idea" in mail.text and "Ravi Nair joined your crew" in mail.text
     assert "moved to Picked" not in mail.text  # Monday's, sent on Monday
+
+
+def test_bld_a258_a_digest_whose_items_all_failed_to_render_ends_render_failed_and_the_next_carries_them_db(
+    cast: Any, monkeypatch: Any
+) -> None:
+    """A255 round 3, note (1): Wednesday's digest has one item and it cannot be rendered. The row ends failed with
+    `render_failed`, never mailed, not `nothing_to_send` (all read, test_bld_a255_l_notify_6_...). Rendering works
+    again on Thursday, and Thursday's digest carries Wednesday's still-unread item with its own."""
+    db, p, ideas = cast["db"], cast["p"], cast["ideas"]
+    kavya, ravi = p["kavya"]["id"], p["ravi"]["id"]
+    _post(db, "comment", kavya, ideas["mine"], WED - dt.timedelta(hours=1), sender=ravi, refs=ENTRY)
+    assert digest.queue_inbox(db, now=WED) == 1
+    real = digest.inbox_render.variables
+
+    def broken(conn: Any, row: dict[str, Any], viewer: str, now: dt.datetime, **kw: Any) -> Any:
+        # a database error inside the item's render, rolled back to its savepoint
+        conn.execute("SELECT 1 / 0")
+        return real(conn, row, viewer, now, **kw)
+
+    monkeypatch.setattr(digest.inbox_render, "variables", broken)
+    sent = _mail_to(monkeypatch)
+    assert send_due(db, now=WED + dt.timedelta(minutes=1)) == 0 and sent == []
+    (wednesday,) = _digests(db, kavya)
+    assert (wednesday["state"], wednesday["error_code"]) == ("failed", "render_failed")
+
+    monkeypatch.setattr(digest.inbox_render, "variables", real)
+    _post(db, "crew_joined", kavya, ideas["mine"], THU - dt.timedelta(hours=1), sender=ravi)
+    assert digest.queue_inbox(db, now=THU) == 1
+    thursday = _digests(db, kavya)[-1]
+    assert thursday["id"] != wednesday["id"]
+    assert send_due(db, now=THU + dt.timedelta(minutes=1)) == 1
+    mail = sent[-1][1]
+    assert mail.subject == "Your 1% Club update: 2 new"
+    assert "Ravi Nair commented on your idea" in mail.text and "Ravi Nair joined your crew" in mail.text

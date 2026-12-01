@@ -11,6 +11,7 @@ import { Client } from "pg";
 
 import { CLUB, clubLoaded, esc, NO_SEED, seededIdea } from "./club";
 import { PERSONAS, signIn } from "./helpers";
+import { uniqueWord } from "./unique-word";
 
 const DATABASE_URL =
   process.env.E2E_DATABASE_URL || "postgres://ideas:ideas@localhost:5432/ideas?sslmode=disable";
@@ -114,7 +115,7 @@ test.describe("BLD-A252 on the review desk (S-R1)", () => {
     browser,
   }, info) => {
     test.setTimeout(120_000);
-    const title = `Folio statement shows a code, not a reason (${info.project.name} ${Date.now()}-${info.repeatEachIndex})`;
+    const title = `Folio statement shows a code, not a reason (${info.project.name} ${uniqueWord()}-${info.repeatEachIndex})`;
     const ideaId = await sharedIdea(await sharerCode(browser), title);
     const link = page.getByRole("main").getByRole("link", { name: title, exact: true });
     await openDesk(page, link);

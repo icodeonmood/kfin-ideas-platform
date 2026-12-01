@@ -19,6 +19,7 @@ import {
 import { esc } from "./club";
 import { expectHeld, expectNoGlideRunning, glidingRow, slowGlides } from "./glide";
 import { carrying, storageCarries, storageNames, watchRequestUrls } from "./search-words";
+import { uniqueWord } from "./unique-word";
 
 const DATABASE_URL =
   process.env.E2E_DATABASE_URL || "postgres://ideas:ideas@localhost:5432/ideas?sslmode=disable";
@@ -89,7 +90,7 @@ test("V-ACC.review/1, /4–6, /9 and V-ACC.committee/1–2, /4: from the desk to
   test.setTimeout(120_000);
   const sharer = await person(browser, PERSONAS.contributor);
   const reviewer = await person(browser, PERSONAS.reviewer);
-  const title = `Rejection SMS codes need plain words (${testInfo.project.name} ${Date.now()})`;
+  const title = `Rejection SMS codes need plain words (${testInfo.project.name} ${uniqueWord()})`;
   const ideaId = await sharedIdea(sharer.code, title);
   const r = reviewer.page;
 
@@ -221,7 +222,7 @@ test("S-R3: the sharer answers the desk's questions one at a time and sends (V-A
   test.setTimeout(120_000);
   const sharer = await person(browser, PERSONAS.contributor);
   const reviewer = await person(browser, PERSONAS.reviewer);
-  const title = `Courier slips are signed twice (${testInfo.project.name} ${Date.now()})`;
+  const title = `Courier slips are signed twice (${testInfo.project.name} ${uniqueWord()})`;
   const ideaId = await sharedIdea(sharer.code, title);
 
   // V-ACC.review/7: the reviewer sends two questions with 3 days
@@ -308,7 +309,7 @@ test('S-R3, C-FILE.row, L-QUESTIONS.answer, BLD-B275: a file-only answer through
   const NAME = "branch-call-log.md"; // a small synthetic text file (.md: .txt is not an allowed type)
   const sharer = await person(browser, PERSONAS.contributor);
   const reviewer = await person(browser, PERSONAS.reviewer);
-  const title = `Rejection SMS gives a code only (${testInfo.project.name} ${Date.now()})`;
+  const title = `Rejection SMS gives a code only (${testInfo.project.name} ${uniqueWord()})`;
   const ideaId = await sharedIdea(sharer.code, title);
   const sent = await reviewer.page.request.post(`/api/desk/ideas/${ideaId}/question-sets`, {
     data: {
@@ -365,7 +366,7 @@ test('S-R3, C-PROMPT.anatomy/2, C-PROMPT.voice, BLD-B276: "Say your answer" foll
 }, testInfo) => {
   const sharer = await person(browser, PERSONAS.contributor);
   const reviewer = await person(browser, PERSONAS.reviewer);
-  const title = `Rejection SMS gives a code only (${testInfo.project.name} ${Date.now()})`;
+  const title = `Rejection SMS gives a code only (${testInfo.project.name} ${uniqueWord()})`;
   const ideaId = await sharedIdea(sharer.code, title);
   const sent = await reviewer.page.request.post(`/api/desk/ideas/${ideaId}/question-sets`, {
     data: {
@@ -416,7 +417,10 @@ test('S-R3, C-PROMPT.anatomy/2, C-PROMPT.voice, BLD-B276: "Say your answer" foll
 async function answerAt320(browser: Browser, project: string): Promise<Page> {
   const sharer = await person(browser, PERSONAS.contributor);
   const reviewer = await person(browser, PERSONAS.reviewer);
-  const ideaId = await sharedIdea(sharer.code, `Rejection SMS gives a code only (${project} ${Date.now()})`);
+  const ideaId = await sharedIdea(
+    sharer.code,
+    `Rejection SMS gives a code only (${project} ${uniqueWord()})`,
+  );
   const sent = await reviewer.page.request.post(`/api/desk/ideas/${ideaId}/question-sets`, {
     data: {
       questions: [{ part: "often", text: "How many calls a week reach the branch about it?" }],
@@ -520,7 +524,7 @@ test("BLD-D037, C-FIELD.tools, S-R3: at 320px the \"+\" and the mic sit on their
 
 test("V-ACC.review/14: a reviewer opening their own idea cannot act on it", async ({ browser }, testInfo) => {
   const reviewer = await person(browser, PERSONAS.reviewer);
-  const title = `A reviewer's own idea (${testInfo.project.name} ${Date.now()})`;
+  const title = `A reviewer's own idea (${testInfo.project.name} ${uniqueWord()})`;
   const ideaId = await sharedIdea(reviewer.code, title);
   await reviewer.page.goto(`/desk/ideas/${ideaId}`);
   await expect(reviewer.page.getByRole("heading", { name: "Your own idea" })).toBeVisible();
@@ -569,7 +573,7 @@ test("L-HIDE.rules/7, J-REVIEW/2–3: a reviewer hides a name the checks missed,
 }, testInfo) => {
   const sharer = await person(browser, PERSONAS.contributor);
   const reviewer = await person(browser, PERSONAS.reviewer);
-  const title = `A missed name on the desk (${testInfo.project.name} ${Date.now()})`;
+  const title = `A missed name on the desk (${testInfo.project.name} ${uniqueWord()})`;
   const ideaId = await sharedIdea(
     sharer.code,
     title,
@@ -599,7 +603,7 @@ test("L-HIDE.rules/7, J-REVIEW/2–3: a reviewer hides a number mid-text from th
 }, testInfo) => {
   const sharer = await person(browser, PERSONAS.contributor);
   const reviewer = await person(browser, PERSONAS.reviewer);
-  const title = `A missed number on the desk (${testInfo.project.name} ${Date.now()})`;
+  const title = `A missed number on the desk (${testInfo.project.name} ${uniqueWord()})`;
   const ideaId = await sharedIdea(
     sharer.code,
     title,
@@ -713,7 +717,7 @@ test("DEC-121, S-R2: a committee-only member opens the reviewer's idea and its L
   test.setTimeout(120_000);
   const sharer = await person(browser, PERSONAS.contributor);
   const reviewer = await person(browser, PERSONAS.reviewer);
-  const title = `Branch slips ask for the same form twice (${testInfo.project.name} ${Date.now()})`;
+  const title = `Branch slips ask for the same form twice (${testInfo.project.name} ${uniqueWord()})`;
   const ideaId = await sharedIdea(sharer.code, title);
   // A decided idea, as the Ones Committee meets it (J-COMMITTEE/1–2): the reviewer opens it and picks it
   await reviewer.page.goto(`/desk/ideas/${ideaId}`);
@@ -723,9 +727,9 @@ test("DEC-121, S-R2: a committee-only member opens the reviewer's idea and its L
   expect(decided.status(), `decision: ${await decided.text()}`).toBe(201);
   // An idea still with the desk, with a similar idea beside it: the reviewer is offered Decide, Ask, worth and Merge
   // on it (S-R2.panel, S-R2.similar), so the committee member's zero below is the role at work, not an empty page
-  const onDesk = `Branch slips ask for the PAN twice (${testInfo.project.name} ${Date.now()})`;
+  const onDesk = `Branch slips ask for the PAN twice (${testInfo.project.name} ${uniqueWord()})`;
   const onDeskId = await sharedIdea(sharer.code, onDesk);
-  const similar = `Branch slips repeat the address box (${testInfo.project.name} ${Date.now()})`;
+  const similar = `Branch slips repeat the address box (${testInfo.project.name} ${uniqueWord()})`;
   const similarId = await sharedIdea(sharer.code, similar);
   await db((c) =>
     c.query(
@@ -808,9 +812,9 @@ test("BLD-B272, S-R2.panel, J-REVIEW/A1: a queued question is still there after 
   test.setTimeout(90_000);
   const sharer = await person(browser, PERSONAS.contributor);
   const reviewer = await person(browser, PERSONAS.reviewer);
-  const title = `Nominee page goes missing from branch slips (${testInfo.project.name} ${Date.now()})`;
+  const title = `Nominee page goes missing from branch slips (${testInfo.project.name} ${uniqueWord()})`;
   const ideaId = await sharedIdea(sharer.code, title);
-  const similar = `Branch slips drop the nominee page (${testInfo.project.name} ${Date.now()})`;
+  const similar = `Branch slips drop the nominee page (${testInfo.project.name} ${uniqueWord()})`;
   const similarId = await sharedIdea(sharer.code, similar);
   await db((c) =>
     c.query(
@@ -935,7 +939,7 @@ test("BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a press holds the gliding row; th
   browser,
 }, testInfo) => {
   test.setTimeout(120_000);
-  const title = `Accounts slips ask for the folio twice (${testInfo.project.name} ${Date.now()})`;
+  const title = `Accounts slips ask for the folio twice (${testInfo.project.name} ${uniqueWord()})`;
   const r = await deskByArea(browser, title);
   await slowGlides(r);
 
@@ -953,7 +957,7 @@ test("BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a key or the wheel ends the desk'
   browser,
 }, testInfo) => {
   test.setTimeout(120_000);
-  const title = `Accounts slips repeat the PAN box (${testInfo.project.name} ${Date.now()})`;
+  const title = `Accounts slips repeat the PAN box (${testInfo.project.name} ${uniqueWord()})`;
   const r = await deskByArea(browser, title);
   await slowGlides(r);
 

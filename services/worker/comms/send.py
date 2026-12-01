@@ -201,6 +201,15 @@ def _send_one(conn: Conn, r: dict[str, Any], now: dt.datetime) -> str | graph.Ma
             )
             return "next"
         deliver(r["email"], message)
+    except email_html.NothingRendered:
+        # BLD-A258: an Inbox digest whose every item failed to render (each logged by its ID) is a fault to read, not
+        # an empty digest. It ends at once, as an empty one does, and its items stay in the next window.
+        conn.execute(
+            "UPDATE notifications SET state = 'failed', error_code = 'render_failed' WHERE id = %s",
+            (r["id"],),
+        )
+        log.warning("comms.digest_render_failed", notification_id=r["id"])
+        return "next"
     except Exception as exc:
         return _failed(conn, r, exc)
     conn.execute("UPDATE notifications SET state = 'sent', sent_at = %s WHERE id = %s", (now, r["id"]))

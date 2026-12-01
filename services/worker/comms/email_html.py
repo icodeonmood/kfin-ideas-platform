@@ -407,6 +407,11 @@ _GREETING = re.compile(r"^Hi \{\{recipient\.first_name\}\},$")
 _PARAS = re.compile(r"\n\s*\n")
 
 
+class NothingRendered(Exception):
+    """An Inbox digest had items waiting and none of them could be rendered (BLD-A258). `comms.send` ends its row
+    failed with `render_failed`, so it reads apart from `nothing_to_send` (every item read by the time it went)."""
+
+
 def inbox_digest(sections: list[tuple[Template, dict[str, Any]]], base: str, theme: Theme = "auto") -> Email:
     """The Inbox digest (BLD-A255): as `digest`, but when every section's template opens with the same greeting and
     closes with the same plain sign-off (each Inbox template's "Hi {{recipient.first_name}}," and "The 1% Club team"),
