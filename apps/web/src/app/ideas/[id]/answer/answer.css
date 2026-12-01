@@ -189,3 +189,11 @@
 .ans-files .flist {
   margin: 0;
 }
+
+/* C-PROMPT.anatomy/1 (BLD-B290): the answer box grows with its words, from its five-line start up to about half the
+   screen, then scrolls; it never shows a resize grip (`growToFit` sets its height) */
+.ans-box textarea.fld {
+  resize: none;
+  max-height: min(360px, 50vh);
+  overflow-y: auto;
+}

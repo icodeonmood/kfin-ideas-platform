@@ -18,7 +18,7 @@
  * words are in the box, so nothing heard is lost. Typing always works; a failed or paused note never blocks it.
  */
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { IconMic, IconMicOff } from "@/components/compose/icons";
 import { PROMPT_COPY } from "@/components/compose/prompt";
@@ -38,6 +38,7 @@ import {
   seedRows,
   sentFiles,
 } from "@/lib/desk/answer-files";
+import { growToFit } from "@/lib/desk/answer-box";
 import {
   ANSWER_VOICE_COPY,
   answerVoiceBase,
@@ -148,6 +149,7 @@ export function AnswerView({
   const [now, setNow] = useState(() => new Date());
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const heading = useRef<HTMLHeadingElement>(null);
+  const box = useRef<HTMLTextAreaElement>(null); // the answer box, which grows with its words (BLD-B290)
   // Each unsent answer's row id, once the server has one: a file goes to it (BLD-B275)
   const answerIds = useRef<Record<string, string>>(
     Object.fromEntries(
@@ -318,6 +320,15 @@ export function AnswerView({
   useEffect(() => {
     const pending = timers.current;
     return () => Object.values(pending).forEach(clearTimeout);
+  }, []);
+
+  // C-PROMPT.anatomy/1 (BLD-B290): the answer box fits its words before it paints, after every render (a change, the
+  // next question, a note on its way), and again when the window's width changes how they wrap
+  useLayoutEffect(() => growToFit(box.current));
+  useEffect(() => {
+    const fit = () => growToFit(box.current);
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
   }, []);
 
   if (!set) {
@@ -495,6 +506,8 @@ export function AnswerView({
   const checking = step >= n;
   const q = questions[step];
   const length = q ? (texts[q.id] ?? "").trim().length : 0;
+  // While a note is on its way the box shows the words so far after the answer, and waits for them
+  const shown = q ? (heard ? withSpoken(texts[q.id] ?? "", heard) : (texts[q.id] ?? "")) : "";
 
   return (
     <div className="ans">
@@ -633,11 +646,11 @@ export function AnswerView({
               {(p) => (
                 <textarea
                   {...p}
+                  ref={box}
                   rows={5}
                   maxLength={MAX_ANSWER}
                   placeholder={ANSWER_VOICE_COPY.placeholder}
-                  // While a note is on its way the box shows the words so far after the answer, and waits for them
-                  value={heard ? withSpoken(texts[q.id] ?? "", heard) : (texts[q.id] ?? "")}
+                  value={shown}
                   readOnly={speaking}
                   onChange={(e) => save(q, e.target.value)}
                   onKeyDown={(e) => {
