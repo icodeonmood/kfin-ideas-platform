@@ -183,3 +183,43 @@ def test_BLD_F114_BLD_B287_the_crew_get_an_answer_whose_only_file_is_checked_onl
     [e] = _entries(db, idea, meghna, "answers")
     assert [(a["id"], a["text"], a["files"]) for a in e["answers"]] == [(a_impact, "Synthetic answer 2.", [])]
     assert [a["id"] for a in _entries(db, idea, kavya, "answers")[0]["answers"]] == [a_evidence, a_impact]
+
+
+def test_BLD_F114_W_14_an_answer_whose_file_was_removed_reads_s_r2s_line_for_every_reader(db: Any) -> None:
+    """Lane E's W-14: an answer with no words whose file was removed (no attachments row left) reads S-R2's own line,
+    "The file sent with this answer was removed." (BLD-B280, BLD-B288), for the sharer, the desk and the crew alike,
+    with no file name and no row; an answer with words, or one whose file is only held, never does."""
+    from desk.questions import ANSWER_FILES_REMOVED
+    from onepc.context import seal_text
+
+    kavya = fx.person(db, "Kavya Menon")
+    meera = fx.person(db, "Meera Iyer", roles=(("reviewer", None),))
+    meghna = fx.person(db, "Meghna Das")
+    idea = fx.idea(db, kavya, status="being_built")
+    fx.join_crew(db, idea, meghna)
+    set_id = fx.question_set(db, idea, meera, ("evidence", "impact"), fx.at(21, 9))
+    [evidence, impact] = [
+        str(r["id"])
+        for r in db.execute("SELECT id FROM questions WHERE set_id = %s ORDER BY seq", (set_id,)).fetchall()
+    ]
+    sent = fx.at(21, 9, 30)
+    emptied, worded = str(uuid.uuid4()), str(uuid.uuid4())
+    for aid, qid, part, text in (
+        (emptied, evidence, "evidence", None),
+        (worded, impact, "impact", "Synthetic answer 2."),
+    ):
+        sealed = seal_text("answers", "text_encrypted", aid, text) if text else None
+        db.execute(
+            "INSERT INTO answers (id, question_id, by_code, text_encrypted, added_to, saved_at, sent_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            (aid, qid, kavya["code"], sealed, part, sent, sent),
+        )
+    post(db, str(idea["id"]), "sharer.answered", author_code=kavya["code"], payload={"set_id": set_id, "count": 2},
+         question_set_id=set_id, entry_type="answers", at=sent)  # fmt: skip
+
+    for who in (kavya, meera, meghna):
+        [e] = _entries(db, idea, who, "answers")
+        got = [(a["id"], a["text"], a["files"], a.get("files_removed")) for a in e["answers"]]
+        assert got == [(emptied, "", [], ANSWER_FILES_REMOVED), (worded, "Synthetic answer 2.", [], None)], (
+            who["id"]
+        )

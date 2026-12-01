@@ -619,7 +619,8 @@ export function Conversation({ initial, ideaId, now = Date.now, paused = false }
           <ol className="cv-ansq">
             {e.answers.map((a) => (
               <li key={a.id}>
-                <p className="cv-qa">{a.text}</p>
+                {/* An answer emptied by Remove reads S-R2's line instead of nothing (BLD-F114, W-14) */}
+                <p className="cv-qa">{a.files_removed || a.text}</p>
                 {a.files.length ? (
                   <ul className="cv-afiles" aria-label={`Files with this answer`}>
                     {a.files.map((f) => (

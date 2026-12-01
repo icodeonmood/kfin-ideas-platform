@@ -89,7 +89,8 @@ def conversation(conn: Conn, ref: str, user_id: str, *, at: dt.datetime | None =
         ]
     message_ids = [str(x["id"]) for x in rows if x["type"] == "message" and not x["deleted_at"]]
     files = _files(conn, ctx, message_ids)
-    held = _held(ctx, "conversation_entry_id", [i for i in message_ids if not files.get(i)])
+    bare = [i for i in message_ids if not files.get(i)] if _holds(ctx) else []
+    held = _held(ctx, _attached(ctx, "conversation_entry_id", bare))
 
     timeline: list[tuple[dt.datetime, int, dict[str, Any]]] = []
     if r.full and idea.get("shared_at"):
@@ -342,6 +343,8 @@ def _questions(ctx: Ctx, x: dict[str, Any], t: dt.datetime) -> dict[str, Any] | 
 
 def _answers(ctx: Ctx, x: dict[str, Any], staff_as: _Speaking, t: dt.datetime) -> dict[str, Any] | None:
     """One message: "Your answers to Meera’s 3 questions", each answer with the part it was added to."""
+    from desk.questions import ANSWER_FILES_REMOVED  # lane B's words, S-R2's own line (desk imports convo)
+
     s = _set(ctx, str(x["question_set_id"]))
     if s is None:
         return None
@@ -358,8 +361,13 @@ def _answers(ctx: Ctx, x: dict[str, Any], staff_as: _Speaking, t: dt.datetime) -
     part = labels("part")
     files = _answer_files(ctx, [str(a["id"]) for a in batch])
     texts = {str(a["id"]): render_answer(a) for a in batch}
-    # An answer whose only file this reader does not get yet is left out, not shown empty (BLD-F114)
-    held = _held(ctx, "answer_id", [i for i, text in texts.items() if not text.strip() and not files.get(i)])
+    bare = [i for i, text in texts.items() if not text.strip() and not files.get(i)]
+    attached = _attached(ctx, "answer_id", bare)
+    # An answer whose only file this reader does not get yet is left out, not shown empty (BLD-F114); one whose file
+    # was removed, with no words and no attachments row left, reads S-R2's line instead, for every reader and with no
+    # file name (BLD-B280, BLD-B288; lane E's W-14)
+    held = _held(ctx, attached)
+    removed = {i for i in bare if i not in attached}
     answers = [
         {
             "id": str(a["id"]),
@@ -369,6 +377,7 @@ def _answers(ctx: Ctx, x: dict[str, Any], staff_as: _Speaking, t: dt.datetime) -
             "added_to_label": part.get(str(a["added_to"] or a["part"]), ""),
             "at": a["sent_at"],
             "files": files.get(str(a["id"]), []),
+            **({"files_removed": ANSWER_FILES_REMOVED} if str(a["id"]) in removed else {}),
         }
         for a in batch
         if str(a["id"]) not in held
@@ -500,22 +509,39 @@ def _answer_files(ctx: Ctx, answer_ids: list[str]) -> dict[str, list[dict[str, A
     return out
 
 
-_HELD_SQL = (
-    "SELECT {key} AS owner, uploaded_by_code FROM attachments WHERE {key} = ANY(%s::uuid[]) AND kind = 'file'"
-)
+_ATTACHED_SQL = "SELECT {key} AS owner, kind, uploaded_by_code FROM attachments WHERE {key} = ANY(%s::uuid[])"
 
 
-def _held(ctx: Ctx, key: str, ids: list[str]) -> set[str]:
+def _attached(ctx: Ctx, key: str, ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+    """Every attachments row on these messages or answers, whatever its state, by owner. Read by ID only, never
+    opened (non-negotiable 8)."""
+    out: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    if ids:
+        for r in ctx.conn.execute(_ATTACHED_SQL.format(key=key), (ids,)).fetchall():
+            out[str(r["owner"])].append(dict(r))
+    return out
+
+
+def _holds(ctx: Ctx) -> bool:
+    """A reader a file can be held back from: one who gets checked files, but not unchecked ones (`_held`)."""
+    return ctx.reader.checked_files and not sees_unchecked(ctx)
+
+
+def _held(ctx: Ctx, attached: dict[str, list[dict[str, Any]]]) -> set[str]:
     """Of these messages or answers, none with a file this reader gets, the ones that have a file all the same: one
     still being checked, one that failed its checks, or one holding a customer detail (DEC-107). With no words
     either, the reader would get an empty message or answer, so they get none until the file passes, and none if
     it fails (BLD-F114): the crew, and the sharer for a file the desk or the committee added. The review desk, the
     Ones Committee and whoever added the file get its row (`sees_unchecked_file`), so nothing is held from them; a
     reader who gets no files at all (the build team) is left as before."""
-    if not ids or sees_unchecked(ctx) or not ctx.reader.checked_files:
+    if not _holds(ctx):
         return set()
-    rows = [dict(r) for r in ctx.conn.execute(_HELD_SQL.format(key=key), (ids,)).fetchall()]
-    return {str(r["owner"]) for r in rows} - {str(r["owner"]) for r in rows if sees_unchecked_file(ctx, r)}
+    held = set()
+    for owner, rows in attached.items():
+        found = [r for r in rows if r["kind"] == "file"]
+        if found and not any(sees_unchecked_file(ctx, r) for r in found):
+            held.add(owner)
+    return held
 
 
 # ---------------------------------------------------------------------------------------------------------------
