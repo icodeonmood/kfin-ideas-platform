@@ -20,8 +20,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Browser, type Locator, type Page, type TestInfo } from "@playwright/test";
 
-import { restoreSwitches, setSwitch, type SwitchState } from "../e2e/helpers";
-import { withSwitchLock } from "../e2e/switch-lock";
 import {
   addFailingFile,
   addFile,
@@ -46,6 +44,7 @@ import {
   snap,
   step,
   whileChecksWait,
+  withSwitchOff,
   type Person,
   type StepRef,
 } from "./lib";
@@ -880,36 +879,29 @@ step(
 
     // DEC-133: while `comms.email` is off, email waits in the queue and the Inbox carries on. Switched on the
     // admin page, as an admin would, and always put back.
-    await withSwitchLock("comms.email", async () => {
-      // DEC-088: every switch starts on, so "on" is the state to put back if setSwitch fails half-way.
-      let before: SwitchState = "on";
-      try {
-        before = await setSwitch(browser, "comms.email", "off");
-        // The worker reads switches through a 10 s cache (core/killswitch.py): after it, no send sees "on".
-        await new Promise((resolve) => setTimeout(resolve, 11_000));
+    await withSwitchOff(browser, "comms.email", async () => {
+      // The worker reads switches through a 10 s cache (core/killswitch.py): after it, no send sees "on".
+      await new Promise((resolve) => setTimeout(resolve, 11_000));
 
-        await signInAs(page, "lavanya");
-        await page.goto(deskUrl(b1));
-        await decideButton(page).click();
-        await page.getByRole("radio", { name: /^Pick/ }).click();
-        await page.getByRole("textbox", { name: "Why are you picking it?" }).fill(REASON_B1);
-        await page.getByRole("button", { name: "Send decision to Bhavesh" }).click();
-        await expect(page.getByRole("heading", { name: "Decision sent to Bhavesh" })).toBeVisible();
+      await signInAs(page, "lavanya");
+      await page.goto(deskUrl(b1));
+      await decideButton(page).click();
+      await page.getByRole("radio", { name: /^Pick/ }).click();
+      await page.getByRole("textbox", { name: "Why are you picking it?" }).fill(REASON_B1);
+      await page.getByRole("button", { name: "Send decision to Bhavesh" }).click();
+      await expect(page.getByRole("heading", { name: "Decision sent to Bhavesh" })).toBeVisible();
 
-        // L-NOTIFY/1: the Inbox always gets it, whatever happens to email.
-        await asOther(browser, info, "bhavesh", { ref: "J-REVIEW/6s", screen: "S-H5" }, async (sharer) => {
-          await sharer.goto("/inbox");
-          await expect(
-            sharer.getByRole("button", {
-              name: new RegExp(`^The review desk picked your idea, ${esc(b1.title)}, `),
-            }),
-          ).toBeVisible();
-        });
-        // comms/send.py reads the switch before every email and sends nothing while it is off.
-        await expectNoMail(page, CLUB_EMAIL.bhavesh, subject, b1.title, 30_000);
-      } finally {
-        await restoreSwitches(browser, [["comms.email", before]]);
-      }
+      // L-NOTIFY/1: the Inbox always gets it, whatever happens to email.
+      await asOther(browser, info, "bhavesh", { ref: "J-REVIEW/6s", screen: "S-H5" }, async (sharer) => {
+        await sharer.goto("/inbox");
+        await expect(
+          sharer.getByRole("button", {
+            name: new RegExp(`^The review desk picked your idea, ${esc(b1.title)}, `),
+          }),
+        ).toBeVisible();
+      });
+      // comms/send.py reads the switch before every email and sends nothing while it is off.
+      await expectNoMail(page, CLUB_EMAIL.bhavesh, subject, b1.title, 30_000);
     });
 
     // Back on, the waiting email goes with the worker's next send: the title and a link, never the reason or

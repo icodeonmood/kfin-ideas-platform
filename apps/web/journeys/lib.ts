@@ -638,6 +638,77 @@ export async function addFile(page: Page, name: string, text: string): Promise<v
   await (await chooser).setFiles({ name, mimeType: "application/pdf", buffer: pdfWith(text) });
 }
 
+// --- Switches turned off for a step ------------------------------------------------------------------------------------
+
+/**
+ * Switches a step has turned off and not yet put back: the state to put back, and how long to wait once it is. A step
+ * that times out inside `withSwitchOff` is left there by Playwright, so its `finally` may never run, and every step
+ * after it would meet the switch off. `journeyTest` puts them back after the step (BLD-G014, BLD-G015).
+ */
+const UNRESTORED = new Map<string, { before: SwitchState; settleMs: number }>();
+
+/** The wait after `ai.all` goes back on: the worker reads switches through a 10 s cache (core/killswitch.py). */
+export const SWITCH_CACHE_WAIT = 11_000;
+
+/**
+ * Runs `body` with the kill switch `name` off: switched on the Admin page as an admin would, under the suites' lock,
+ * and always put back as it was found, in a `finally` and, if the step times out inside `body`, after the step
+ * (`journeyTest`). Then waits `settleMs`, pass or fail, so the steps after it meet the switch on.
+ */
+export async function withSwitchOff(
+  browser: Browser,
+  name: string,
+  body: () => Promise<void>,
+  settleMs = 0,
+): Promise<void> {
+  await withSwitchLock(name, async () => {
+    // DEC-088: every switch starts on, so "on" is the state to put back if setSwitch fails half-way.
+    let before: SwitchState = "on";
+    UNRESTORED.set(name, { before, settleMs });
+    try {
+      before = await setSwitch(browser, name, "off");
+      UNRESTORED.set(name, { before, settleMs });
+      await body();
+    } finally {
+      await restoreSwitches(browser, [[name, before]]);
+      if (settleMs) await new Promise((resolve) => setTimeout(resolve, settleMs));
+      UNRESTORED.delete(name);
+    }
+  });
+}
+
+/** The lock folder `withSwitchLock` makes for a switch (`e2e/switch-lock.ts`), under test-results. */
+const switchLockDir = (name: string): string => path.join(WEB, "test-results", ".switch-locks", name);
+
+/**
+ * The `test` every step runs on. After the step, once its page is closed, any switch it left off goes back as it was
+ * found, with its wait, and its lock is freed: a step that timed out fails alone, and the next one neither meets the
+ * switch off nor waits 8 minutes for the lock. The run has one worker, so the lock can only be this step's.
+ */
+const journeyTest = test.extend<{ switchesBack: void }>({
+  // `provide` is Playwright's `use`, named so the React hooks lint does not read it as React's `use`.
+  switchesBack: [
+    async ({ browser }, provide) => {
+      await provide();
+      const left = [...UNRESTORED];
+      if (!left.length) return;
+      try {
+        const back = left.map(([name, held]): [string, SwitchState] => [name, held.before]);
+        await restoreSwitches(browser, back);
+        const settleMs = Math.max(...left.map(([, held]) => held.settleMs));
+        if (settleMs) await new Promise((resolve) => setTimeout(resolve, settleMs));
+      } finally {
+        for (const [name] of left) {
+          UNRESTORED.delete(name);
+          fs.rmSync(switchLockDir(name), { recursive: true, force: true });
+        }
+      }
+    },
+    // Its own time, so a step that ran out of its time still leaves room to put the switch back and wait.
+    { auto: true, timeout: 60_000 },
+  ],
+});
+
 // --- Files still being checked (DEC-144 (2)) ---------------------------------------------------------------------------
 
 /** A file's words while its checks run, once both pass, and when it fails (BLD-B286; the sender's too, BLD-F114). */
@@ -657,13 +728,6 @@ export async function expectNothingToOpen(row: Locator): Promise<void> {
 const CHECKS_SWITCH = "agent.gatekeeper";
 
 /**
- * Switches a step has turned off and not yet put back, each with the state to put back. A step that times out inside
- * `whileChecksWait` is left there by Playwright, so its `finally` may never run, and every later file step would then
- * wait in its checks. `journeyTest` puts them back after the step (BLD-G014, lane A's M1 on BLD-G013).
- */
-const UNRESTORED = new Map<string, SwitchState>();
-
-/**
  * Runs `body` while every new file waits in its checks, then lets them run. While `agent.gatekeeper` is off a file's
  * check waits before the virus scan, with no try used, and the file stays "checking" (BLD-C225); text goes on with
  * the patterns. Switched back on, the ticker's watch makes the waiting checks due within 60 to 80 s (BLD-C226), so
@@ -672,49 +736,9 @@ const UNRESTORED = new Map<string, SwitchState>();
  * has one worker, so no other step sees it off. Lane C's reading of the same code, 1 Dec 2026.
  */
 export async function whileChecksWait(browser: Browser, body: () => Promise<void>): Promise<void> {
-  await withSwitchLock(CHECKS_SWITCH, async () => {
-    // DEC-088: every switch starts on, so "on" is the state to put back if setSwitch fails half-way.
-    let before: SwitchState = "on";
-    UNRESTORED.set(CHECKS_SWITCH, before);
-    try {
-      before = await setSwitch(browser, CHECKS_SWITCH, "off");
-      UNRESTORED.set(CHECKS_SWITCH, before);
-      await body();
-    } finally {
-      await restoreSwitches(browser, [[CHECKS_SWITCH, before]]);
-      UNRESTORED.delete(CHECKS_SWITCH);
-    }
-  });
+  // The worker reads this switch fresh for each file (attachments/files.py), so nothing to wait out once it is on.
+  await withSwitchOff(browser, CHECKS_SWITCH, body);
 }
-
-/** The lock folder `withSwitchLock` makes for a switch (`e2e/switch-lock.ts`), under test-results. */
-const switchLockDir = (name: string): string => path.join(WEB, "test-results", ".switch-locks", name);
-
-/**
- * The `test` every step runs on. After the step, once its page is closed, any switch it left off goes back as it was
- * found and its lock is freed, so a step that timed out fails alone, and the next one neither finds the switch off nor
- * waits 8 minutes for the lock. The run has one worker, so the lock can only be this step's.
- */
-const journeyTest = test.extend<{ switchesBack: void }>({
-  // `provide` is Playwright's `use`, named so the React hooks lint does not read it as React's `use`.
-  switchesBack: [
-    async ({ browser }, provide) => {
-      await provide();
-      const left = [...UNRESTORED];
-      if (!left.length) return;
-      try {
-        await restoreSwitches(browser, left);
-      } finally {
-        for (const [name] of left) {
-          UNRESTORED.delete(name);
-          fs.rmSync(switchLockDir(name), { recursive: true, force: true });
-        }
-      }
-    },
-    // Its own time, so a step that ran out of its time still leaves room to put the switch back.
-    { auto: true, timeout: 60_000 },
-  ],
-});
 
 /** How long a file held by `whileChecksWait` may take to end its checks once the switch is back on. */
 export const CHECKS_RUN_WITHIN = 150_000;

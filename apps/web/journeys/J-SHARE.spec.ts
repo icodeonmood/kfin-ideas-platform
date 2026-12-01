@@ -22,8 +22,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { restoreSwitches, setSwitch, signIn, type SwitchState } from "../e2e/helpers";
-import { withSwitchLock } from "../e2e/switch-lock";
+import { signIn } from "../e2e/helpers";
 import {
   addFile,
   carriedFor,
@@ -33,6 +32,8 @@ import {
   PLUS,
   runSeconds,
   step,
+  SWITCH_CACHE_WAIT,
+  withSwitchOff,
 } from "./lib";
 
 // --- Run-time patterns ----------------------------------------------------------------------------------------------
@@ -727,11 +728,10 @@ step(
     const moveLink = page.getByRole("link", { name: "Move to Review" });
 
     // DEC-125 (1): Capture first is `ai.all` off. Switched on the admin page, as an admin would, and always put back.
-    await withSwitchLock("ai.all", async () => {
-      // DEC-088: every switch starts on, so "on" is the state to put back if setSwitch fails half-way.
-      let before: SwitchState = "on";
-      try {
-        before = await setSwitch(browser, "ai.all", "off");
+    await withSwitchOff(
+      browser,
+      "ai.all",
+      async () => {
         await signInAsFresh(page, CAPTURE);
         // The web reads switches through a 10-second cache, which a change clears (server/killswitch.ts).
         await expect(async () => {
@@ -796,13 +796,10 @@ step(
         await expect(root).not.toHaveClass(/\bcapture\b/);
         await expect(moveLink.or(moveButton).filter({ visible: true }).first()).toBeVisible();
         await page.setViewportSize({ width: 1440, height: 900 });
-      } finally {
-        await restoreSwitches(browser, [["ai.all", before]]);
-        // The worker reads switches through its own 10-second cache (core/killswitch.py): wait it out, pass or
-        // fail, so the steps after this one meet the assistant on.
-        await new Promise((resolve) => setTimeout(resolve, 11_000));
-      }
-    });
+      },
+      // The worker's own 10-second switch cache, waited out pass or fail, so the steps after this meet it on.
+      SWITCH_CACHE_WAIT,
+    );
 
     // (6): Full mode brings today's design back.
     await page.goto(draft);
@@ -1127,10 +1124,10 @@ step(
     let draft = "";
 
     // DEC-125 (1): Capture first is `ai.all` off, switched on the admin page and always put back (BLD-G004).
-    await withSwitchLock("ai.all", async () => {
-      let before: SwitchState = "on";
-      try {
-        before = await setSwitch(browser, "ai.all", "off");
+    await withSwitchOff(
+      browser,
+      "ai.all",
+      async () => {
         await signInAsFresh(page, FILE_WAIT);
         // The web reads switches through a 10-second cache, which a change clears (server/killswitch.ts).
         await expect(async () => {
@@ -1162,13 +1159,10 @@ step(
         await expect(page.getByText(WAIT_LINE, { exact: true }).first()).toBeVisible();
         await expect(page.getByText(/^Didn.t upload\./)).toHaveCount(0);
         await expectNoSeriousAxeIssues(page);
-      } finally {
-        await restoreSwitches(browser, [["ai.all", before]]);
-        // The worker reads switches through its own 10-second cache (core/killswitch.py): wait it out, pass or
-        // fail, so the steps after this one meet the assistant on.
-        await new Promise((resolve) => setTimeout(resolve, 11_000));
-      }
-    });
+      },
+      // The worker's own 10-second switch cache, waited out pass or fail, so the steps after this meet it on.
+      SWITCH_CACHE_WAIT,
+    );
 
     // Back on: the watch queues the waiting check again (BLD-C226) and the file is checked. The draft page is
     // loaded again while it waits, so the row is read from the server each time.
