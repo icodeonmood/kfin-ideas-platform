@@ -1302,8 +1302,9 @@
   margin-top: 8px;
 }
 
-/* BLD-C254: on a narrow phone (320) the two buttons no longer fit on one line. Skip this one moves to its own line;
-   neither button is squeezed until its label breaks (offer.css lets a phone button's label wrap at 480 and under). */
+/* BLD-C254: when the two buttons don't fit side by side (under about 317px of layout width, as on CI's 320 with its
+   scrollbar), Skip this one moves to its own line; neither button is squeezed until its label breaks (offer.css lets
+   a phone button's label wrap at 480 and under). BLD-C255: the wording, from lane D's review. */
 .cz .ivb {
   display: flex;
   flex-wrap: wrap;
