@@ -626,11 +626,22 @@ step(
  */
 const Z1_QUESTION = "What would a distributor pay per report?"; // club_seed `_review`, Harish's first
 
+/** A file's row under an answer, as whoever is signed in reads it (S-06, S-08 and S-R2 name the list the same). */
+function answerFile(scope: Page | Locator, name: string): Locator {
+  return scope
+    .getByRole("list", { name: "Files with this answer" })
+    .getByRole("listitem")
+    .filter({ hasText: name });
+}
+
 step(
   "J-TRACK/v2",
   "S-R3",
-  "Zoya answers with only a file, still being checked: Send doesn't wait for it, and Harish has her answer at once with the file as Being checked",
-  { needs: ["S-R3", "S-R2", "C-FILE", "L-QUESTIONS", "BLD-B287", "BLD-B286"], changes: ["Z1"] },
+  "Zoya answers with only a file, still being checked: Send doesn't wait for it; she and Harish read her answer at once, its file Being checked, never a blank answer",
+  {
+    needs: ["S-R3", "S-R2", "S-06", "S-08", "C-FILE", "L-QUESTIONS", "BLD-B287", "BLD-B286", "BLD-F114"],
+    changes: ["Z1"],
+  },
   async ({ page, browser }, info) => {
     // Two admin visits, an upload and two sign-ins: past the default 60 s, and the switch must go back on.
     info.setTimeout(150_000);
@@ -658,15 +669,30 @@ step(
       await expect(page.getByText(new RegExp(`^Sent to the review desk, ${TIME}$`)).first()).toBeVisible();
       await expect(page.getByText("Your answers are with the review desk", { exact: true })).toBeVisible();
 
+      // Zoya reads her own answer at once, never as a blank one: its file's row says Being checked, with nothing to
+      // open, in the conversation (BLD-F114) and under What you shared on her idea (BLD-B287).
+      await page.goto(ideaUrl(z1, "/conversation"));
+      await expect(answerFile(page, name)).toContainText(BEING_CHECKED);
+      await expect(answerFile(page, name).getByRole("link")).toHaveCount(0);
+      await page.goto(ideaUrl(z1));
+      const shared = page.getByRole("region", { name: "What you shared" });
+      await expect(answerFile(shared, name)).toContainText(BEING_CHECKED);
+      await expect(answerFile(shared, name).getByRole("link")).toHaveCount(0);
+      // The answer itself, innermost of the items holding that row, says where it came from (S-06.layout/5). `has`
+      // is read inside each item, so its locator starts from the page.
+      const answer = shared.getByRole("listitem").filter({ has: answerFile(page, name) });
+      await expect(answer.last()).toContainText(/From your answer to the review desk, /);
+      await expectNoSeriousAxeIssues(page);
+      await snap(page, info, "J-TRACK/v2", "S-06", "zoya");
+
       // The desk has the answer while its file is still being checked: a grey row, nothing to open (BLD-B286).
       const context = await browser.newContext();
       const desk = await context.newPage();
       try {
         await signInAs(desk, "harish");
         await desk.goto(`/desk/ideas/${z1.ref ?? z1.uuid}`);
-        const files = desk.getByRole("list", { name: "Files with this answer" }).getByRole("listitem");
-        await expect(files.filter({ hasText: name }).getByText(BEING_CHECKED, { exact: true })).toBeVisible();
-        await expect(files.filter({ hasText: name }).getByRole("link")).toHaveCount(0);
+        await expect(answerFile(desk, name).getByText(BEING_CHECKED, { exact: true })).toBeVisible();
+        await expect(answerFile(desk, name).getByRole("link")).toHaveCount(0);
         await expectNoSeriousAxeIssues(desk);
       } finally {
         await snap(desk, info, "J-TRACK/v2", "S-R2", "harish");

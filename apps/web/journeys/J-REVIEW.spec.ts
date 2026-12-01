@@ -840,14 +840,16 @@ step(
     await expectHeld(page, [failing], DIDNT_PASS);
     await expectNoSeriousAxeIssues(page);
 
-    // Bhavesh reads the same on his own message (BLD-F114).
+    // Bhavesh reads his own message (BLD-F114): the register "Checked", as his file tiles say it, with View;
+    // "Checked for personal details" stays the desk's and the committee's words.
     const context = await browser.newContext();
     const sharer = await context.newPage();
     try {
       await signInAs(sharer, "bhavesh");
       await sharer.goto(ideaUrl(b1, "/conversation"));
+      await expect(messageFile(sharer, register).getByText("Checked", { exact: true })).toBeVisible();
       await expect(
-        messageFile(sharer, register).getByText(CHECKED_FOR_DETAILS, { exact: true }),
+        messageFile(sharer, register).getByRole("link", { name: `View ${register}` }),
       ).toBeVisible();
       await expectHeld(sharer, [failing], DIDNT_PASS);
     } finally {
