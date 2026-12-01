@@ -548,6 +548,9 @@ export interface SharerAnswer {
   /** BLD-B288 (the lead's L1): S-R2's line for a sent answer whose only file its sharer removed after sending, "The
    * file sent with this answer was removed.", in place of the words */
   files_removed?: string;
+  /** BLD-B292: S-R2's note under an answer that kept its words, or a file, and lost a file after sending: "A file sent
+   * with this answer was removed." or "2 files sent with this answer were removed." */
+  removed_note?: string;
 }
 export interface SharedRow {
   part: IdeaPart | "area";
@@ -1089,6 +1092,10 @@ export interface ReviewerQuestion {
     /** BLD-B280: an answer sent with no words whose file its sharer removed after sending (DEC-107) reads "The file
      * sent with this answer was removed." in place of the words, so the desk never sees an empty answer; else null */
     files_removed: string | null;
+    /** BLD-B292: an answer that kept its words, or a file, and lost files after sending reads "A file sent with this
+     * answer was removed." ("2 files sent with this answer were removed.") under them; else null. Removals made
+     * before B292 are not known */
+    removed_note?: string | null;
   } | null;
 }
 export interface ReviewerPart {

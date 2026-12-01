@@ -155,6 +155,25 @@ IDEA_OWN = "purpose = 'idea' AND conversation_entry_id IS NULL"
 IDEA_OWN_A = "a.purpose = 'idea' AND a.conversation_entry_id IS NULL"
 
 
+def removed_after_sending(conn: Conn, idea_uuid: Any, answer_ids: Iterable[str]) -> dict[str, int]:
+    """How many files each sent answer on this idea lost after it was sent (BLD-B292): Remove deletes the row and
+    leaves a `file.removed` audit row naming the answer (`attachments.files.remove`). One grouped count for the page,
+    on `audit_log_entity` (entity, at); a removal before the answer was sent never counts. Removals made before
+    B292 named the answer stay unknown (BLD-B280's alternative)."""
+    ids = [str(a) for a in answer_ids]
+    if not ids:
+        return {}
+    return {
+        str(r["answer_id"]): int(r["n"])
+        for r in conn.execute(
+            "SELECT an.id AS answer_id, count(*) AS n FROM audit_log l "
+            "JOIN answers an ON an.id::text = l.after->>'answer_id' AND an.sent_at IS NOT NULL AND l.at >= an.sent_at "
+            "WHERE l.entity = %s AND l.action = 'file.removed' AND l.after->>'answer_id' = ANY(%s) GROUP BY an.id",
+            (f"idea:{idea_uuid}", ids),
+        ).fetchall()
+    }
+
+
 def has_role(conn: Conn, user_id: str, roles: Iterable[str]) -> bool:
     """A live grant of any of `roles` (role_grants, from and to dates). Anything that is not a user id has none."""
     try:

@@ -489,7 +489,8 @@ def _answers_under(
     anyone else reads "From your answer to the review desk, …" (changed by DEC-111, HR sign-off; BLD-E053). Only
     the line is sent, never `asked_by` itself. A sent answer with no words is kept when it has files (BLD-B287):
     the sharer's own file still being checked or that failed shows as its row (`check`), never a blank answer. One
-    whose sharer removed its only file after sending reads S-R2's line, `files_removed` (BLD-B288)."""
+    whose sharer removed its only file after sending reads S-R2's line, `files_removed` (BLD-B288); one that kept its
+    words, or a file, and lost a file after sending carries S-R2's note under them, `removed_note` (BLD-B292)."""
     out = []
     for a in raw.get(part, []):
         if not a.get("answer") and not a.get("files") and not a.get("files_removed"):
@@ -504,6 +505,7 @@ def _answers_under(
                 "line": f"From your answer to {who}, {day(at, now)}" if at else f"From your answer to {who}",
                 "files": list(a.get("files") or []),
                 **({"files_removed": str(a["files_removed"])} if a.get("files_removed") else {}),
+                **({"removed_note": str(a["removed_note"])} if a.get("removed_note") else {}),
             }
         )
     return out

@@ -51,6 +51,19 @@ PART_EMPTY: dict[str, str] = {
 # desk never sees or hears an empty answer. New words, under BUILD_LOG "To confirm later": the count is not kept, so
 # one file or several read the same.
 ANSWER_FILES_REMOVED = "The file sent with this answer was removed."
+# S-R2.left/3, S-06 (BLD-B292, lane E's week-of-30-Nov item (3), its default): a sent answer that kept its words, or
+# a file, and lost a file its sharer removed after sending says so under them. New words, under BUILD_LOG "To confirm
+# later"; plural from 2 (F-COPY.plurals). B280's line above still stands alone for an answer left with nothing.
+ANSWER_FILE_REMOVED_NOTE = "A file sent with this answer was removed."
+
+
+def removed_note(n: int) -> str | None:
+    """The note under a sent answer that lost `n` files after it was sent (BLD-B292); none for none."""
+    if n <= 0:
+        return None
+    return ANSWER_FILE_REMOVED_NOTE if n == 1 else f"{n} files sent with this answer were removed."
+
+
 SetState = Literal["queued", "sent", "seen", "partly_answered", "answered", "closed"]
 
 # L-QUESTIONS.ask/2: the part is guessed from the wording and can be changed before adding. Each list holds the
