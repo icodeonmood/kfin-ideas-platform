@@ -10,13 +10,14 @@ import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 
 import { OneSpark } from "@/components/one-spark";
+import { SAVES_ONCE_BACK } from "@/lib/assistant-off";
 import { day } from "@/lib/dates";
 import { measureList } from "@/lib/measures";
 import type { MyOne } from "@/server/ones";
 
 import { GlowUp } from "./glow-up";
 
-const ERRORS: Record<string, string> = {
+export const ERRORS: Record<string, string> = {
   number_taken: "That number is taken, or resting after someone retired it. Please try another.",
   number_out_of_range: "Numbers run from 1 to 999.",
   swap_window_closed: "The 30 days to choose a number have passed. Your number is yours now.",
@@ -24,11 +25,11 @@ const ERRORS: Record<string, string> = {
   text_too_long: "Please keep your brief to 30 words or fewer.",
   text_too_short: "Please write at least a short sentence.",
   personal_data: "Please take out any personal details (numbers, addresses, investor names) and try again.",
-  text_needs_review: "Please reword this: it reads as off-topic or unkind, so we can't save it as it is.",
+  text_needs_review: "Please reword this: it reads as off-topic or unkind, so we can’t save it as it is.",
   names_not_allowed: "Leave out the names of colleagues and clients: everyone will see this.",
-  checks_unavailable: "We can't check text just now. Please try again in a few minutes.",
-  // BLD-B282: the assistant off reads as before here; DEC-143 (f) names only the Showcase brief, Ember and delivery
-  assistant_off: "We can't check text just now. Please try again in a few minutes.",
+  checks_unavailable: "We can’t check text just now. Please try again in a few minutes.",
+  // BLD-B291 (DEC-143 (f), as BLD-B282): with the assistant off the brief cannot be saved yet; it stays as typed
+  assistant_off: SAVES_ONCE_BACK,
 };
 
 async function send(url: string, body: Record<string, unknown>) {

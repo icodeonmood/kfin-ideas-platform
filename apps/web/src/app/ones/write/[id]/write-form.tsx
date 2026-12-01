@@ -3,12 +3,14 @@
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 
+import { SAVES_ONCE_BACK } from "@/lib/assistant-off";
+
 // No board draws this form (BLD-E042 keeps /ones/write/:id); every line below waits for HR's sign-off
-const ERRORS: Record<string, string> = {
+export const ERRORS: Record<string, string> = {
   // NOT DRAWN (BLD-E044): HR sign-off
   personal_data: "Please take out any personal details (numbers, addresses, investor names).",
   // NOT DRAWN (BLD-E044): HR sign-off
-  text_needs_review: "Please reword this: it reads as off-topic or unkind, so we can't save it as it is.",
+  text_needs_review: "Please reword this: it reads as off-topic or unkind, so we can’t save it as it is.",
   // NOT DRAWN (BLD-E044): HR sign-off
   names_not_allowed: "Leave out the names of colleagues and clients: everyone will see this.",
   // NOT DRAWN (BLD-E044): HR sign-off
@@ -16,11 +18,11 @@ const ERRORS: Record<string, string> = {
   // NOT DRAWN (BLD-E044): HR sign-off
   text_too_long: "Please keep it under 600 characters.",
   // NOT DRAWN (BLD-E044): HR sign-off
-  already_written: "You've already written a message for this.",
+  already_written: "You’ve already written a message for this.",
   // NOT DRAWN (BLD-E044): HR sign-off
-  checks_unavailable: "We can't check text just now. Please try again in a few minutes.",
-  // BLD-B282: the assistant off reads as before here; DEC-143 (f) names only the Showcase brief, Ember and delivery
-  assistant_off: "We can't check text just now. Please try again in a few minutes.",
+  checks_unavailable: "We can’t check text just now. Please try again in a few minutes.",
+  // BLD-B291 (DEC-143 (f), as BLD-B282): with the assistant off the message cannot be saved yet; it stays as typed
+  assistant_off: SAVES_ONCE_BACK,
 };
 // NOT DRAWN (BLD-E044): HR sign-off
 const NOT_SAVED = "That didn't save. Please try again.";
