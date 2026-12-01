@@ -294,6 +294,9 @@ async function requestedThenWithdraw(page: Page) {
   const withdraw = page.getByRole("button", { name: WITHDRAW, exact: true });
   await expect(withdraw).toHaveText("Withdraw");
   await expect(withdraw).toHaveClass("link-quiet");
+  // BLD-F117: the card is still in "Next idea"'s motion (deckFromBack scales and turns it), so finish it before
+  // measuring; mid-motion the 24px-high link read 23.95px (lane C's CI 46594122189). The 24px floor stays.
+  await settleMotion(page);
   expect(await contrastOf(page, WITHDRAW)).toBeGreaterThanOrEqual(4.5);
   const look = await withdraw.evaluate((el) => {
     const c = getComputedStyle(el);
