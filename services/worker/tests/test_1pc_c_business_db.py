@@ -230,6 +230,9 @@ def test_l_draft_parts_bld_c201_a_kind_the_checks_drop_leaves_the_title_landing(
         "SELECT outcome, error_code FROM llm_calls WHERE agent = 'draft-part' ORDER BY id DESC LIMIT 1"
     ).fetchone()
     assert call["error_code"] == DROPPED
+    # BLD-C257: the title was used, so its time counts in the loader's means (it was 0 while the run said DROPPED).
+    part_ms = db.execute("SELECT part_ms FROM draft_runs WHERE id = %s", (run_id,)).fetchone()["part_ms"]
+    assert part_ms["title"] >= 1
     # No kind from the agent: the area's rule, and here a problem to fix.
     assert sorting.read_draft(db, idea, owner.user_id)["kind"]["why_line"] == PROBLEM_LINE
 
