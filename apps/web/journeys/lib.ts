@@ -21,7 +21,14 @@ import path from "node:path";
 import { expect, test, type Browser, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { Client } from "pg";
 
-import { expectNoSeriousAxeIssues as axeAndReflow, signIn } from "../e2e/helpers";
+import {
+  expectNoSeriousAxeIssues as axeAndReflow,
+  restoreSwitches,
+  setSwitch,
+  signIn,
+  type SwitchState,
+} from "../e2e/helpers";
+import { withSwitchLock } from "../e2e/switch-lock";
 
 export type JourneyId =
   | "J-SHARE"
@@ -137,7 +144,7 @@ export const SEED = {
   A1: { title: "Pre-fill nominee details from CKYC", changedBy: null }, // being built (Founding One)
   H1: { title: "Retry failed mandate registrations overnight", changedBy: "J-ONE" }, // being built
   P1: { title: "Distributors re-send the same empanelment papers", changedBy: "J-REVIEW" }, // with the desk, not opened
-  Z1: { title: "A paid portfolio review for distributors", changedBy: "J-REVIEW" }, // with Harish, questions overdue
+  Z1: { title: "A paid portfolio review for distributors", changedBy: ["J-REVIEW", "J-TRACK"] }, // with Harish, questions overdue; J-TRACK/v2 answers one
   B1: { title: "Courier returns are logged on paper", changedBy: "J-REVIEW" }, // with Lavanya, answered
   C1: { title: "Two teams check the same FATCA declarations", changedBy: "J-COMMITTEE" }, // picked 10 days ago
   E1: { title: "Sell plain-language fund factsheets to AMCs", changedBy: null }, // checking
@@ -378,6 +385,22 @@ export async function decisionWindow(idea: { uuid: string }): Promise<{ opensAt:
   }
 }
 
+/** True while the idea's latest questions sent to its sharer can still be answered (desk/asking.py `OPEN`). */
+export async function questionsOpen(idea: { uuid: string }): Promise<boolean> {
+  const client = new Client({ connectionString: DATABASE_URL });
+  await client.connect();
+  try {
+    const { rows } = await client.query(
+      `SELECT state FROM question_sets WHERE idea_uuid = $1 AND state <> 'queued'
+        ORDER BY created_at DESC LIMIT 1`,
+      [idea.uuid],
+    );
+    return ["sent", "seen", "partly_answered"].includes(String(rows[0]?.state ?? ""));
+  } finally {
+    await client.end();
+  }
+}
+
 /** The kind a sent idea is kept as (read only; E-ENUMS.kind): S-06 shows the area, not the kind. */
 export async function ideaKind(ref: string): Promise<string | null> {
   const client = new Client({ connectionString: DATABASE_URL });
@@ -613,6 +636,60 @@ export async function addFile(page: Page, name: string, text: string): Promise<v
   const chooser = page.waitForEvent("filechooser");
   await picker.getByRole("button", { name: "browse", exact: true }).click();
   await (await chooser).setFiles({ name, mimeType: "application/pdf", buffer: pdfWith(text) });
+}
+
+// --- Files still being checked (DEC-144 (2)) ---------------------------------------------------------------------------
+
+/** A file's words while its checks run, once both pass, and when it fails (BLD-B286; the sender's too, BLD-F114). */
+export const BEING_CHECKED = "Being checked";
+export const CHECKED_FOR_DETAILS = "Checked for personal details";
+export const DIDNT_PASS = "Didn’t pass the checks";
+/** A held file's row in the box before it is sent: its check waits for the gatekeeper (BLD-C237, `WAITING_LINE`). */
+export const CHECK_WAITS = "Waiting for the personal details check. It runs when the assistant is back.";
+
+/** The switch that holds a file in its checks: `agent.gatekeeper` alone (`ai.all` off is Capture first, DEC-125). */
+const CHECKS_SWITCH = "agent.gatekeeper";
+
+/**
+ * Runs `body` while every new file waits in its checks, then lets them run. While `agent.gatekeeper` is off a file's
+ * check waits before the virus scan, with no try used, and the file stays "checking" (BLD-C225); text goes on with
+ * the patterns. Switched back on, the ticker's watch makes the waiting checks due within 60 to 80 s (BLD-C226), so
+ * `CHECKS_RUN_WITHIN` covers the watch, the job runner and the checks. Switched on the Admin page as an admin would,
+ * under the suites' lock, and always put back: a switch left off would hold every later file in the run. The run
+ * has one worker, so no other step sees it off. Lane C's reading of the same code, 1 Dec 2026.
+ */
+export async function whileChecksWait(browser: Browser, body: () => Promise<void>): Promise<void> {
+  await withSwitchLock(CHECKS_SWITCH, async () => {
+    // DEC-088: every switch starts on, so "on" is the state to put back if setSwitch fails half-way.
+    let before: SwitchState = "on";
+    try {
+      before = await setSwitch(browser, CHECKS_SWITCH, "off");
+      await body();
+    } finally {
+      await restoreSwitches(browser, [[CHECKS_SWITCH, before]]);
+    }
+  });
+}
+
+/** How long a file held by `whileChecksWait` may take to end its checks once the switch is back on. */
+export const CHECKS_RUN_WITHIN = 150_000;
+
+/**
+ * A Markdown file that is the industry-standard antivirus test string and nothing else (harmless): the virus scan
+ * flags it, so it fails its checks. Exactly its 68 characters, no newline, which the scanner's rule needs. The string
+ * is joined here at run time so the repo never holds it, as `services/worker/tests/files.py` `eicar_docx` does.
+ */
+export function antivirusTestFile(): Buffer {
+  const parts = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$", "EICAR-STANDARD-", "ANTIVIRUS-TEST-FILE!$H+H*"];
+  return Buffer.from(parts.join(""), "latin1");
+}
+
+/** "+", then "browse", then a file that fails its checks (`antivirusTestFile`), named `name` (`.md`). */
+export async function addFailingFile(page: Page, name: string): Promise<void> {
+  const picker = await openPicker(page);
+  const chooser = page.waitForEvent("filechooser");
+  await picker.getByRole("button", { name: "browse", exact: true }).click();
+  await (await chooser).setFiles({ name, mimeType: "text/markdown", buffer: antivirusTestFile() });
 }
 
 // --- Steps -------------------------------------------------------------------------------------------------------------
