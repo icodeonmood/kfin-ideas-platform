@@ -22,9 +22,11 @@ import datetime as dt
 from collections.abc import Callable
 from typing import Any
 
+from attachments.files import problem_line
 from core import killswitch
 from core.db import Conn
 from desk.listen import _EMPTY as S_R2_EMPTY
+from desk.store import CUSTOMER_DETAIL
 from ideapage import adapters, read
 from ideapage.shape import at_desk, my_ideas_label, public_idea, safe_back, similar_tiles
 from ideapage.track import STATUS_OF_CHOICE, Decided, decided
@@ -121,10 +123,14 @@ FILE_STATE_LABEL = {
 VIEWABLE = ("checked", "hidden_checked", "ok")
 
 
-def _file(f: dict[str, Any]) -> dict[str, Any]:
+def _file(f: dict[str, Any], viewer_code: str | None = None) -> dict[str, Any]:
     """C-FILE: a tile with its type badge, name, meta line and checked state. `view_url` only once checked
-    (non-negotiable 8); it is the masked copy (A-API.files `GET /files/:id/view`, lane C)."""
+    (non-negotiable 8); it is the masked copy (A-API.files `GET /files/:id/view`, lane C). A file with a customer
+    detail found gives the person who added it C-FILE.row's found line as `problem` (lane C's `problem_line`;
+    BLD-B289), "Found a phone number on page 2. Only you, the review desk and the Ones Committee can open it."."""
     state = f["file_state"] or ("checked" if f["state"] == "clean" else "checking")
+    uploader = viewer_code is not None and f.get("uploaded_by_code") == viewer_code
+    found = problem_line(f, state, uploader=uploader) if state == CUSTOMER_DETAIL else None
     name = str(f["name"])
     ext = name.rsplit(".", 1)[-1].upper() if "." in name else (f["kind"] or "").upper()
     mime = str(f["mime"] or "")
@@ -151,6 +157,7 @@ def _file(f: dict[str, Any]) -> dict[str, Any]:
         "state_label": FILE_STATE_LABEL.get(state, "Checking"),
         "meta": meta,
         **({"hidden_note": f["hidden_note"]} if f["hidden_note"] else {}),
+        **({"problem": found} if found else {}),
         **({"link_scope": f["link_scope"]} if f["link_scope"] else {}),
         "added_at": f["created_at"].isoformat(),
         **({"view_url": f"/api/files/{f['id']}/view"} if state in VIEWABLE else {}),
@@ -586,7 +593,7 @@ def _shared_rows(
         else None
     )
     fix_row = read.fix(conn, uid)
-    files = [_file(f) for f in read.files(conn, uid)]
+    files = [_file(f, viewer_code) for f in read.files(conn, uid)]
     often = str(idea["often"] or "").strip()  # only spaces counts as left empty
     who = affects_words([str(a).strip() for a in idea["affects"] or []])
     rows = [
@@ -839,7 +846,7 @@ def sharer_view(
             }
             for h in read.hidden(conn, uid)
         ],
-        "files": [_file(f) for f in read.files(conn, uid)],
+        "files": [_file(f, me.code) for f in read.files(conn, uid)],
         **({"edit_window": w} if w else {}),
         **(
             {

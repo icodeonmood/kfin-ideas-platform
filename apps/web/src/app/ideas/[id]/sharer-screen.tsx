@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
+import { CHECK_COPY } from "@/app/share/[id]/check/copy";
 import { IdeaPreviewDialog } from "@/components/preview/idea-preview";
 import { QuestionsCard } from "@/components/review/qcard";
 import { Status } from "@/components/status";
@@ -99,6 +100,28 @@ export function answerFileWords(f: FileItem): string {
   return f.state === "checked" || f.state === "hidden_checked" ? "Checked" : "";
 }
 
+/** C-FILE.row's found line on S-06 (BLD-B289, lane E's ruling): a file with a customer detail found reads the
+ * worker's line for the person who added it, "Found a phone number on page 2. Only you, the review desk and the Ones
+ * Committee can open it.", or, when it sends none, Check it's second sentence, as Check it falls back (lane C's words,
+ * DEC-107). Any other file has none. */
+export function foundLine(f: FileItem): string | null {
+  if (f.state !== "personal_data_found") return null;
+  return f.problem || CHECK_COPY.proof.found;
+}
+
+/** The found line as C-FILE.row draws its warning under the row (lane D's `.fmsg warn`), a `span` because the tile's
+ * text column is one. Not an alert: it is part of the page as it loads, not news. */
+function FoundLine({ f }: { f: FileItem }) {
+  const line = foundLine(f);
+  if (!line) return null;
+  return (
+    <span className="fmsg warn ip-found">
+      <span className="fmsg-ic" aria-hidden="true" />
+      {line}
+    </span>
+  );
+}
+
 /** Sent answers under their part (L-QUESTIONS.answer/5), each with its files (BLD-B287): an answer sent with only
  * a file still being checked shows that file's row, never a blank answer. */
 export function Answers({ answers }: { answers?: SharerAnswer[] }) {
@@ -119,6 +142,7 @@ export function Answers({ answers }: { answers?: SharerAnswer[] }) {
                   <li key={f.id}>
                     <span>{f.name}</span>
                     {words ? <span className="ip-ans-check"> · {words}</span> : null}
+                    <FoundLine f={f} />
                   </li>
                 );
               })}
@@ -175,7 +199,8 @@ function fileSize(f: FileItem): string {
   return bits.join(", ");
 }
 
-function FileTile({ f }: { f: FileItem }) {
+/** C-FILE on S-06: one of the idea's files. Exported for its unit test (BLD-B289). */
+export function FileTile({ f }: { f: FileItem }) {
   return (
     <li className="ip-file">
       <span className="ip-badge" aria-hidden="true">
@@ -188,6 +213,7 @@ function FileTile({ f }: { f: FileItem }) {
             .filter(Boolean)
             .join(" · ")}
         </span>
+        <FoundLine f={f} />
       </span>
       {f.view_url ? (
         <a className="ip-file-v" href={f.view_url} aria-label={`View ${f.name}`}>

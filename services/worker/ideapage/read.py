@@ -351,12 +351,13 @@ def hidden(conn: Conn, idea_uuid: str) -> list[dict[str, Any]]:
 
 
 def files(conn: Conn, idea_uuid: str) -> list[dict[str, Any]]:
-    """The idea's own files and links (not those on an answer or a conversation message), top level only."""
+    """The idea's own files and links (not those on an answer or a conversation message), top level only, with the
+    checks' record for the found line (BLD-B289)."""
     return [
         dict(r)
         for r in conn.execute(
             "SELECT id, kind, name, mime, bytes, pages, item_count, file_state, state, link_scope, hidden_note, "
-            "uploaded_by_code, created_at FROM attachments WHERE idea_uuid = %s AND parent_id IS NULL "
+            "uploaded_by_code, checks, created_at FROM attachments WHERE idea_uuid = %s AND parent_id IS NULL "
             "AND answer_id IS NULL AND purpose = 'idea' AND conversation_entry_id IS NULL ORDER BY created_at",
             (idea_uuid,),
         ).fetchall()

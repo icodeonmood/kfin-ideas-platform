@@ -732,6 +732,13 @@
   color: var(--mute);
 }
 
+/* C-FILE.row's found line under a file (BLD-B289): lane D's warning, inside the tile's text column */
+.ip-file-t .ip-found,
+.ip-ans-files .ip-found {
+  margin-top: 6px;
+  font-size: 13px;
+}
+
 .ip-file-v {
   display: inline-grid;
   place-items: center;
