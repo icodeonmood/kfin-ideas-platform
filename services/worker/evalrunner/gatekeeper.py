@@ -11,6 +11,10 @@ from gateway.spec import load
 from pii.patterns import scan
 from scan.pipeline import decide, thresholds
 
+# The model gate where less is better: the regression check reads a rise as a regression (evalrunner `_verdict`,
+# BLD-C253). The other model gates are shares where more is better.
+LOWER_IS_BETTER = ("false_block_rate",)
+
 
 def _text(inp: dict[str, Any]) -> str:
     body = inp.get("attachment_text") if inp.get("mode") == "attachment" else inp.get("submission")
@@ -94,4 +98,4 @@ def run(ctx: Context) -> dict[str, Any]:
         "pattern_layer_warns": metrics["pattern_layer_warns"] in (None, 1.0),
     }
     return {"agent": spec.name, "version": spec.version, "metrics": metrics, "model_gates": model_gates,
-            "harness_gates": harness_gates, "cases": cases}  # fmt: skip
+            "harness_gates": harness_gates, "lower_is_better": list(LOWER_IS_BETTER), "cases": cases}  # fmt: skip

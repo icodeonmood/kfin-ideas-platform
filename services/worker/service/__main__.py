@@ -162,4 +162,6 @@ def main() -> None:
         threading.Event().wait()
 
 
-main()
+# `python -m service`, the worker image's CMD; a test imports the module without starting it (BLD-C253)
+if __name__ == "__main__":
+    main()
