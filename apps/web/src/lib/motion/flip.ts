@@ -94,7 +94,7 @@ export function yieldToInput(running: readonly Animation[]): Promise<void> {
         return;
       }
       if (a.playState === "running") a.pause();
-      if (broken === "held at its new place") a.currentTime = 560;
+      if (broken === "held 120 ms later") a.currentTime = Number(a.currentTime) + 120;
     });
     hold = window.setTimeout(finishAll, HOLD_MAX_MS);
   };

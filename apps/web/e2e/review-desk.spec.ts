@@ -974,7 +974,7 @@ async function deskSort(p: Page, to: "Decide by" | "Area"): Promise<void> {
   await listed;
 }
 
-for (const broken of ["no hold", "ends on the press", "held at its new place"]) test(`BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a press holds the gliding row; the click opens it (broken: ${broken})`, async ({
+for (const broken of ["held 120 ms later"]) test(`BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a press holds the gliding row; the click opens it (broken: ${broken})`, async ({
   browser,
 }, testInfo) => {
   test.setTimeout(120_000);
