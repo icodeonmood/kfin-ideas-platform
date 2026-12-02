@@ -974,7 +974,7 @@ async function deskSort(p: Page, to: "Decide by" | "Area"): Promise<void> {
   await listed;
 }
 
-for (const gap of [0, 100, 250, 1000]) test(`BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a press holds the gliding row; the click opens it (gap ${gap} ms)`, async ({
+for (const broken of ["no hold", "ends on the press", "pauses 60 ms late", "held 120 ms further on", "pauses, then ends at 100 ms"]) test(`BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a press holds the gliding row; the click opens it (broken: ${broken})`, async ({
   browser,
 }, testInfo) => {
   test.setTimeout(120_000);
@@ -985,7 +985,7 @@ for (const gap of [0, 100, 250, 1000]) test(`BLD-D038, F-MOTION.rules/5 (J-BROWS
   // Area to Decide by: rows glide to their new places; the press lands on a row's link where it is drawn
   await deskSort(r, "Decide by");
   const row = await glidingRow(r, DESK_ROWS);
-  if (gap) await r.waitForTimeout(gap);
+  await r.evaluate((m) => void ((window as any).__broken = m), broken);
   await r.mouse.move(row.x, row.y);
   await r.mouse.down();
   await expectHeld(r, DESK_ROWS, row);

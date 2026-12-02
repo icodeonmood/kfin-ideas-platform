@@ -85,8 +85,21 @@ export function yieldToInput(running: readonly Animation[]): Promise<void> {
   const onPress = () => {
     clear();
     // Only a glide still running is held: pausing a finished one would put it back to "paused"
+    // Throwaway: five broken holds, chosen by the test
+    const broken = (window as unknown as { __broken?: string }).__broken;
     running.forEach((a) => {
+      if (broken === "no hold") return;
+      if (broken === "ends on the press") {
+        finishGlide(a);
+        return;
+      }
+      if (broken === "pauses 60 ms late") {
+        window.setTimeout(() => a.pause(), 60);
+        return;
+      }
       if (a.playState === "running") a.pause();
+      if (broken === "held 120 ms further on") a.currentTime = Number(a.currentTime) + 120;
+      if (broken === "pauses, then ends at 100 ms") window.setTimeout(() => finishGlide(a), 100);
     });
     hold = window.setTimeout(finishAll, HOLD_MAX_MS);
   };
