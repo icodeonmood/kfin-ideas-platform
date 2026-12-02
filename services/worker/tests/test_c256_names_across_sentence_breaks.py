@@ -1,6 +1,7 @@
 """L-HIDE.detect, names (lane C, BLD-C256, T48): the full stop after a title or an initial ("Dr.", "डॉ.", "A. K.")
 no longer cuts a name off from the detail in its sentence, and न, र and ळ written with the nukta (ऩ, ऱ, ऴ) are looked
 up like the letters without it. Both only ever hide more: a name with no other detail in its sentence still shows.
+BLD-C259 (T48d) adds "Sh.", "Er.", "Adv.", "Km." and "स्व." and pins the line-break cases as they are on main.
 Pure unit tests, no database. Every name and number here is made up for the test (synthetic data only)."""
 
 from __future__ import annotations
@@ -113,3 +114,63 @@ def test_bld_c256_the_three_composed_letters_fold_like_the_others() -> None:
         assert pii_detect._deva_key(plain + "\u093c") == plain
     # Unchanged: फ with the nukta, which NFC keeps as two, folds as before.
     assert pii_detect._deva_key("इरफ़ान") == pii_detect._deva_key("इरफान")
+
+
+# BLD-C259 (T48d): five more titles reach back, "km." and "adv." over-hide, and the line-break cases are pinned.
+C259_CASES = [
+    (f"Folio {FOLIO} sent by Sh. Ramesh Verma.", "Ramesh Verma", FOLIO, True),
+    (f"Folio {FOLIO} sent by Er. Ramesh Verma.", "Ramesh Verma", FOLIO, True),
+    (f"Folio {FOLIO} sent by Adv. Ramesh Verma.", "Ramesh Verma", FOLIO, True),
+    (f"Folio {FOLIO} sent by Km. Priya Sharma.", "Priya Sharma", FOLIO, True),
+    (f"फ़ोन {PHONE} स्व. रमेश वर्मा का था।", "रमेश वर्मा", PHONE, True),
+    # "km." and "adv." can be kilometre and advance: the name after them reaches back as well. Over-hiding, accepted.
+    (f"Folio {FOLIO} went to the branch 12 km. Ramesh Verma called later.", "Ramesh Verma", FOLIO, True),
+    (f"Folio {FOLIO} was paid in adv. Ramesh Verma called later.", "Ramesh Verma", FOLIO, True),
+    # A title, a space, then a line break: the name on the next line reaches back over it, as on main (`$`, not `\Z`,
+    # which would show this name). Hiding is the safe side.
+    (f"Folio {FOLIO} Dr. \nRamesh Verma called.", "Ramesh Verma", FOLIO, True),
+    # The detail is a sentence further back: the name shows, as on main.
+    (f"Folio {FOLIO} sent. Dr. \nRamesh Verma called.", "Ramesh Verma", FOLIO, False),
+]
+
+
+@pytest.mark.parametrize(("text", "name", "value", "hides"), C259_CASES)
+def test_bld_c259_l_hide_detect_more_titles_and_line_breaks(
+    text: str, name: str, value: str, hides: bool
+) -> None:
+    found = detect.names_near(text, [_at(text, name)], [_detail(text, value)])
+    assert [f.value for f in found] == ([name] if hides else [])
+
+
+@pytest.mark.parametrize(("text", "name", "value", "hides"), C259_CASES)
+def test_bld_c259_l_hide_detect_only_ever_hides_more_than_before(
+    text: str, name: str, value: str, hides: bool
+) -> None:
+    people, others = [_at(text, name)], [_detail(text, value)]
+    before = {(f.start, f.end) for f in _before_c256(text, people, others)}
+    now = {(f.start, f.end) for f in detect.names_near(text, people, others)}
+    assert before <= now
+
+
+def test_bld_c259_l_hide_detect_the_titles_only_grow() -> None:
+    """Every title BLD-C256 knew is still there, so no name that hid on main shows now."""
+    c256 = "dr|mr|mrs|ms|mx|prof|shri|sri|smt|kum|capt|col|maj|lt"
+    assert set(c256.split("|")) < set(detect._TITLES.split("|"))
+    assert {"sh", "er", "adv", "km"} <= set(detect._TITLES.split("|"))
+    assert "स्व" in detect._DEVA_TITLES.split("|")
+
+
+def test_bld_c259_l_hide_detect_km_and_adv_leave_sentences_alone() -> None:
+    """The titles only steer a name's reach-back. "12 km. The branch …" is still two sentences, and with no name in it
+    nothing more hides."""
+    text = f"Folio {FOLIO} went 12 km. The branch sent it back."
+    assert [text[a:b].strip() for a, b in detect.sentences(text)] == [
+        f"Folio {FOLIO} went 12 km.",
+        "The branch sent it back.",
+    ]
+    assert _names(text) == []
+
+
+def test_bld_c259_l_hide_detect_through_the_recognisers() -> None:
+    assert any("Ramesh Verma" in n for n in _names(f"Folio {FOLIO} sent by Sh. Ramesh Verma."))
+    assert "रमेश वर्मा" in _names(f"फ़ोन {PHONE} स्व. रमेश वर्मा का था।")
