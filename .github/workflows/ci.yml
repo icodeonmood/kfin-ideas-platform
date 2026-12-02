@@ -209,9 +209,10 @@ jobs:
             exit 0
           fi
           FAILED=0
-          # 2 from r6.1 and r5 (the upgrade and the upgrade again); 0 from r7, which has it already.
-          WANT=2
-          ! git cat-file -e "${{ matrix.from }}:$OUTCOMES" 2>/dev/null || WANT=0
+          # From r6.1 and r5: applied and listed by the upgrade and by the upgrade again. From r7, which has it already:
+          # applied once, by r7's own install, and never listed by an upgrade.
+          WANT=2 LIST=2
+          ! git cat-file -e "${{ matrix.from }}:$OUTCOMES" 2>/dev/null || { WANT=1; LIST=0; }
           new="$(LC_ALL=C comm -13 <(git ls-tree --name-only '${{ matrix.from }}' db/migrations/ | sort) <(git ls-tree --name-only HEAD db/migrations/ | sort) | grep -c . || true)"
           said="$(grep -cx "migrations applied now: $new" "$L" || true)"
           [[ "$said" -eq 2 ]] && echo "check ok: both upgrades said: migrations applied now: $new" \
@@ -219,15 +220,15 @@ jobs:
           applied="$(grep -c "Applying: $(basename "$OUTCOMES")" "$L" || true)"
           # Once in the upgrade and once in the upgrade again: the rollback restores FROM's backup, which lacks it
           # (lane C: "twice" holds only because the second upgrade starts from a restored FROM database).
-          [[ "$applied" -eq "$WANT" ]] && echo "check ok: applied $applied times over the two upgrades" \
+          [[ "$applied" -eq "$WANT" ]] && echo "check ok: applied $applied times (the install, the upgrade, the upgrade again)" \
             || { echo "check FAILED: applied $applied times, $WANT wanted"; FAILED=1; }
           pend="$(grep -E '^ *Pending: ' "$L" | sort | uniq -c || true)"; echo "Pending lines:"; printf '%s\n' "$pend"
           ! grep -E '^ *Pending: [1-9]' "$L" > /dev/null && echo "check ok: no Pending above 0" \
             || { echo "check FAILED: a Pending above 0"; FAILED=1; }
           # Lane C's check 1: each upgrade lists the version exactly once among the migrations it applied.
           listed="$(grep -cE "^ +$V\$" "$L" || true)"
-          [[ "$listed" -eq "$WANT" ]] && echo "check ok: $V listed $listed times over the two upgrades" \
-            || { echo "check FAILED: $V listed $listed times over two upgrades, $WANT wanted"; FAILED=1; }
+          [[ "$listed" -eq "$LIST" ]] && echo "check ok: $V listed $listed times over the two upgrades" \
+            || { echo "check FAILED: $V listed $listed times over two upgrades, $LIST wanted"; FAILED=1; }
           grep -E '^migrations applied now: ' "$L" | sort | uniq -c || true
           echo "outcomes migration (${{ matrix.from }}): $([[ $FAILED -eq 0 ]] && echo PASS || echo FAILED)" >> "$GITHUB_STEP_SUMMARY"
           exit $FAILED
