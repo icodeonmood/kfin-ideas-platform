@@ -74,9 +74,9 @@ export async function glidingRow(page: Page, list: string, { hit = true } = {}):
 }
 
 /**
- * The press holds: once the pause has taken hold, over ten frames the row's glide stays "paused" at its own rate, its
- * link moves less than 0.5 px and is still the element under the pointer. Ten frames, not three (BLD-D043): the press
- * now comes nearer the start of the glide, where a row that is not held moves slowest.
+ * The press holds: the row's glide is "paused" as soon as a pause can have taken hold, and over the next ten frames it
+ * stays so at its own rate, and its link moves less than 0.5 px and is still the element under the pointer. Ten frames,
+ * not three (BLD-D043): the press now comes nearer the start of the glide, where a row that is not held moves slowest.
  */
 export async function expectHeld(page: Page, list: string, at: Gliding): Promise<void> {
   const held = await page.evaluate(
@@ -91,16 +91,20 @@ export async function expectHeld(page: Page, list: string, at: Gliding): Promise
           .filter((a) => !(a instanceof CSSTransition) && !(a instanceof CSSAnimation))
           .map((a) => a.ready),
       );
+      const states = () =>
+        row
+          .getAnimations()
+          .filter((a) => !(a instanceof CSSTransition) && !(a instanceof CSSAnimation))
+          .map((a) => a.playState);
+      const atOnce = states(); // before the frames: a hold that comes late is "paused" by the end of them
       const box = () => link.getClientRects()[0]!;
       const was = box();
       for (let i = 0; i < 10; i += 1) await new Promise((r) => requestAnimationFrame(r));
       const now = box();
       const under = document.elementFromPoint(at.x, at.y);
       return {
-        states: row
-          .getAnimations()
-          .filter((a) => !(a instanceof CSSTransition) && !(a instanceof CSSAnimation))
-          .map((a) => a.playState),
+        atOnce,
+        states: states(),
         rates: row
           .getAnimations()
           .filter((a) => !(a instanceof CSSTransition) && !(a instanceof CSSAnimation))
@@ -113,6 +117,7 @@ export async function expectHeld(page: Page, list: string, at: Gliding): Promise
   );
   expect(held, `the row ${at.id} is in ${list}`).not.toBeNull();
   expect(held!.states.length, "the row has its glide").toBeGreaterThan(0);
+  expect(held!.atOnce, "the press pauses the glide at once").toEqual(held!.atOnce.map(() => "paused"));
   expect(held!.states, "the press pauses the glide; it does not finish it").toEqual(
     held!.states.map(() => "paused"),
   );
