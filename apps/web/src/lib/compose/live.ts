@@ -170,15 +170,16 @@ export function loseStream(live: Live, now: number): Live {
   return { ...failParts(live, live.updating, now), running: false, updating: [] };
 }
 
-/** A fresh read after the stream was lost. A finished run wins as usual; a run the server is still building shows
- * what has landed, and the parts still out keep their failed line instead of going back to skeletons that no
- * stream will fill. */
+/** A draft whose run is over on this screen: lost, given up or done. A finished run wins as usual; one that says it is
+ * still building (the server is, or the draft left before the end, BLD-C260) shows what has landed, and the parts still
+ * out stay as they are here, failed or already in, instead of going back to skeletons that no stream will fill. */
 export function withDraftAfterLoss(live: Live, d: Draft): Live {
   const next = withDraft({ ...live, running: false }, d);
   if (d.run?.state !== "running") return next;
   const parts = { ...next.parts };
   for (const k of Object.keys(parts) as SlotKey[]) {
-    if (parts[k].state === "updating" && live.parts[k].state === "failed") parts[k] = live.parts[k] as never;
+    if (parts[k].state === "updating" && live.parts[k].state !== "updating")
+      parts[k] = live.parts[k] as never;
   }
   return { ...next, parts, running: false, updating: [], loader: live.loader };
 }

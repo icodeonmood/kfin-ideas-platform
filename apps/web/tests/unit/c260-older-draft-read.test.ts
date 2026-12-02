@@ -53,6 +53,13 @@ const WORDS =
   "Investors who change their bank mandate at the branch wait a week before the new mandate shows.";
 const ANSWER = "About 20 times a week at one branch";
 const TITLE = "Bank mandate changes take a week to show";
+const SENT = {
+  kind: "teamup",
+  id: "t-1",
+  ideaId: "IDEA-2026-001412",
+  note: "",
+  brought: [],
+} as unknown as TeamUpSent;
 const STARTED: InterviewPlace = { started: true, done: {}, ended: null };
 
 function message(id: string, text: string): Draft["messages"][number] {
@@ -126,6 +133,15 @@ let reads: number;
 /** While true, a read's reply waits in `waiting` with the draft it already took. */
 let holdReads: boolean;
 let waiting: (() => void)[];
+/** The same for the reply to an answer or a change by hand. */
+let holdReplies: boolean;
+let replies: (() => void)[];
+
+async function reply(body: unknown) {
+  const asItWas = JSON.stringify(body);
+  if (holdReplies) await new Promise<void>((go) => replies.push(go));
+  return new Response(asItWas, { status: 200 });
+}
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: false });
@@ -134,6 +150,8 @@ beforeEach(() => {
   reads = 0;
   holdReads = false;
   waiting = [];
+  holdReplies = false;
+  replies = [];
   const mem = new Map<string, string>();
   const store = {
     getItem: (k: string) => mem.get(k) ?? null,
@@ -164,9 +182,7 @@ beforeEach(() => {
       if (method === "POST" && url === `/api/drafts/${DRAFT}/interview` && body.action === "answer") {
         tell(String(body.text));
         server.place = { started: true, done: { [String(body.question)]: "answered" }, ended: null };
-        return new Response(JSON.stringify({ interview: server.place, run_id: null, draft: server.draft }), {
-          status: 200,
-        });
+        return reply({ interview: server.place, run_id: null, draft: server.draft });
       }
       if (method === "POST" && url === `/api/drafts/${DRAFT}/messages`) {
         tell(String(body.text));
@@ -176,8 +192,14 @@ beforeEach(() => {
           { status: 200 },
         );
       }
-      if (method === "POST" && url === `/api/drafts/${DRAFT}/hidden/h-1/hide`) {
-        const detail = { ...server.draft.hidden[0]!, state: "hidden" as const };
+      if (method === "PATCH" && url === `/api/drafts/${DRAFT}/parts/area`) {
+        const area = { state: "pinned" as const, value: String(body.value) };
+        server.draft = { ...server.draft, parts: { ...server.draft.parts, area } };
+        return reply({ run_id: null, draft: server.draft });
+      }
+      if (method === "POST" && url.startsWith(`/api/drafts/${DRAFT}/hidden/h-1/`)) {
+        const state = url.endsWith("/show") ? ("shown" as const) : ("hidden" as const);
+        const detail = { ...server.draft.hidden[0]!, state };
         server.draft = { ...server.draft, hidden: [detail] };
         return new Response(JSON.stringify(detail), { status: 200 });
       }
@@ -231,7 +253,9 @@ async function mount(interview: boolean) {
 
 /** The worker finishes the first telling's build, and the stream says so. */
 async function runDone() {
-  server.draft = { ...server.draft, parts: filled, ready: true, run: { id: "r-1", state: "done" } };
+  const { area } = server.draft.parts;
+  const parts = area.state === "pinned" ? { ...filled, area } : filled;
+  server.draft = { ...server.draft, parts, ready: true, run: { id: "r-1", state: "done" } };
   await act(async () => FakeStream.all[0]!.emit("done", { ready: true }));
   await settle();
 }
@@ -244,18 +268,54 @@ async function release() {
   await settle();
 }
 
+/** The reply to the person's answer or change, held until now. */
+async function releaseReplies() {
+  holdReplies = false;
+  await act(async () => {
+    for (const go of replies.splice(0)) go();
+  });
+  await settle();
+}
+
 const text = () => host.textContent ?? "";
+/** "Move to Review": a link once it can be pressed, a greyed button while something is building. */
+const canMove = () =>
+  [...host.querySelectorAll("a, button")].some(
+    (b) => b.tagName === "A" && (b.textContent ?? "").includes("Move to Review"),
+  );
 const button = (name: string) =>
   [...host.querySelectorAll("button")].find(
     (b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").trim() === name,
   );
 
-async function answer(words: string) {
-  const box = host.querySelector(".iv input") as HTMLInputElement;
+function type(box: HTMLInputElement, words: string) {
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, words);
     box.dispatchEvent(new Event("input", { bubbles: true }));
   });
+}
+
+/** A part that has landed, changed by hand in the panel while the others may still be building. */
+async function changeArea(value: string) {
+  act(() => button("Change Area")!.click());
+  type(host.querySelector(".ed input") as HTMLInputElement, value);
+  await act(async () => button("Done")!.click());
+  await settle();
+}
+
+/** A message of the person's own, which starts a new run. */
+async function send(words: string) {
+  const box = host.querySelector("textarea")!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, words);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => button("Add to your draft")!.click());
+  await settle();
+}
+
+async function answer(words: string) {
+  type(host.querySelector(".iv input") as HTMLInputElement, words);
   await act(async () => button("Next question")!.click());
   await settle();
 }
@@ -298,24 +358,31 @@ describe("S-04B: an older read of the draft never replaces a newer one (BLD-C260
     expect(text()).toContain(TITLE);
   });
 
-  it("Hide it: the older read does not say the detail still shows", async () => {
+  it.each([
+    ["Hide it", "shown", "Show it"],
+    ["Show it", "hidden", "Hide it"],
+  ] as const)("%s: the older read does not put the detail back", async (press, state, after) => {
     server.draft = {
       ...server.draft,
-      hidden: [
-        { id: "h-1", kind: "folio", masked: "Folio ••••89", state: "shown", reason: "made_up_example" },
-      ],
+      hidden: [{ id: "h-1", kind: "folio", masked: "Folio ••••89", state }],
     };
     await mount(false);
     act(() => (host.querySelector(".hidb") as HTMLButtonElement).click());
     holdReads = true;
     await runDone();
-    await act(async () => button("Hide it")!.click());
+    await act(async () => button(press)!.click());
+    if (press === "Show it") {
+      // it asks why first; the second "Show it" sends it
+      act(() => (host.querySelector(".hopt input") as HTMLInputElement).click());
+      await act(async () => button("Show it")!.click());
+    }
     await settle();
-    expect(button("Hide it")).toBeUndefined();
-    expect(button("Show it")).toBeTruthy();
+    expect(server.draft.hidden[0]!.state).toBe(press === "Hide it" ? "hidden" : "shown");
+    expect(button(after)).toBeTruthy();
+    expect(button(press)).toBeUndefined();
     await release();
-    expect(button("Hide it")).toBeUndefined();
-    expect(button("Show it")).toBeTruthy();
+    expect(button(after)).toBeTruthy();
+    expect(button(press)).toBeUndefined();
   });
 
   it("opening a draft: a message queued offline goes while the first read is out, and stays on screen", async () => {
@@ -336,13 +403,7 @@ describe("S-04B: an older read of the draft never replaces a newer one (BLD-C260
     await mount(false);
     holdReads = true;
     await runDone();
-    const box = host.querySelector("textarea")!;
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, ANSWER);
-      box.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await act(async () => button("Add to your draft")!.click());
-    await settle();
+    await send(ANSWER);
     expect(FakeStream.all.at(-1)!.url).toContain("run=r-2");
     const before = reads;
     await release();
@@ -356,8 +417,7 @@ describe("S-04B: an older read of the draft never replaces a newer one (BLD-C260
       server.draft = { ...server.draft, parts: filled, ready: true, run: { id: "r-1", state: "done" } };
       await mount(true);
       holdReads = true;
-      const sent = { kind: "teamup", id: "t-1", ideaId: "IDEA-2026-001412", note: "", brought: [] };
-      await act(async () => (sheet.options as TeamUp)[told]!(sent as unknown as TeamUpSent));
+      await act(async () => (sheet.options as TeamUp)[told]!(SENT));
       expect(waiting).toHaveLength(1);
       await answer(ANSWER);
       expect(text()).toContain(ANSWER);
@@ -365,4 +425,118 @@ describe("S-04B: an older read of the draft never replaces a newer one (BLD-C260
       expect(text()).toContain(ANSWER);
     },
   );
+
+  // ── how long it goes on asking ──────────────────────────────────────────────────────────────────────────────
+  it("has a limit: something newer landing during every read cannot keep it reading", async () => {
+    await mount(false);
+    const before = reads;
+    holdReads = true;
+    await runDone();
+    let last = "";
+    for (let n = 1; n <= 40 && waiting.length; n += 1) {
+      last = `Investor service ${n}`;
+      await changeArea(last);
+      await act(async () => waiting.shift()!());
+      await settle();
+    }
+    expect(waiting).toHaveLength(0);
+    expect(reads - before).toBeLessThanOrEqual(5);
+    await settle(120_000);
+    expect(reads - before).toBeLessThanOrEqual(5);
+    expect(text()).toContain(last); // what the person did last stays, and so does the finished draft
+    expect(text()).toContain(TITLE);
+    expect(canMove()).toBe(true);
+  });
+
+  it("stops when the screen closes", async () => {
+    server.draft = { ...server.draft, parts: filled, ready: true, run: { id: "r-1", state: "done" } };
+    await mount(false);
+    holdReads = true;
+    await act(async () => (sheet.options as TeamUp).onSent!(SENT));
+    await changeArea("Operations");
+    const before = reads;
+    act(() => root.unmount());
+    await release();
+    await settle(120_000);
+    expect(reads).toBe(before);
+  });
+
+  it("stops when a newer run starts: that run's own end reads the draft", async () => {
+    server.draft = { ...server.draft, parts: filled, ready: true, run: { id: "r-1", state: "done" } };
+    await mount(false);
+    holdReads = true;
+    await act(async () => (sheet.options as TeamUp).onSent!(SENT));
+    await send(ANSWER);
+    expect(FakeStream.all.at(-1)!.url).toContain("run=r-2");
+    const before = reads;
+    await release();
+    expect(reads).toBe(before);
+    expect(text()).toContain(ANSWER);
+  });
+});
+
+describe("S-04B, DEC-118: a reply that left while the draft was building never greys Move to Review again (BLD-C260)", () => {
+  it("S1: an answer's reply lands after the finished read", async () => {
+    await mount(true);
+    holdReplies = true;
+    await answer(ANSWER);
+    await runDone();
+    expect(canMove()).toBe(true);
+    holdReads = true;
+    await releaseReplies();
+    expect(canMove()).toBe(true); // at once, not only when the draft has been read again
+    expect(text()).toContain(ANSWER);
+    expect(waiting).toHaveLength(1);
+    await release();
+    expect(canMove()).toBe(true);
+    expect(text()).toContain(ANSWER);
+  });
+
+  it("a part changed by hand: its reply lands after the finished read", async () => {
+    await mount(false);
+    expect(canMove()).toBe(false);
+    holdReplies = true;
+    await changeArea("Operations");
+    await runDone();
+    expect(canMove()).toBe(true);
+    holdReads = true;
+    await releaseReplies();
+    for (const step of ["at once", "once the draft has been read again"]) {
+      expect(canMove(), step).toBe(true);
+      expect(text(), step).toContain("Operations");
+      expect(text(), step).toContain(TITLE); // the title that landed, not a skeleton
+      await release();
+    }
+  });
+
+  it("with a newer run already building, the older reply does not turn Move to Review on early", async () => {
+    await mount(false);
+    holdReplies = true;
+    await changeArea("Operations");
+    await runDone();
+    await send(ANSWER);
+    expect(canMove()).toBe(false);
+    holdReads = true;
+    await releaseReplies();
+    expect(canMove()).toBe(false);
+    await release();
+    expect(canMove()).toBe(false);
+    expect(text()).toContain(ANSWER);
+    server.draft = { ...server.draft, run: { id: "r-2", state: "done" } };
+    await act(async () => FakeStream.all.at(-1)!.emit("done", { ready: true }));
+    await settle();
+    expect(canMove()).toBe(true);
+  });
+
+  it("a part changed by hand after the stream was lost, while the server still builds", async () => {
+    await mount(false);
+    await act(async () => FakeStream.all[0]!.emit("error", { message: "lost" }));
+    await settle();
+    expect(canMove()).toBe(true); // a lost run has stopped building here (DEC-118, J-RECOVER)
+    await changeArea("Operations");
+    expect(canMove()).toBe(true);
+    expect(text()).toContain("Operations");
+    await settle(120_000);
+    expect(canMove()).toBe(true);
+  });
 });
