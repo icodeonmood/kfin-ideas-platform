@@ -166,13 +166,13 @@ export async function expectHeld(page: Page, list: string, at: Gliding): Promise
       })}`,
     );
   }
-  expect(held!.states.length, "the row has its glide").toBeGreaterThan(0);
-  expect(held!.states, "the press pauses the glide; it does not finish it").toEqual(
+  expect.soft(held!.states.length, "the row has its glide").toBeGreaterThan(0);
+  expect.soft(held!.states, "the press pauses the glide; it does not finish it").toEqual(
     held!.states.map(() => "paused"),
   );
-  expect(held!.rates, "the press gave the glide its own rate back").toEqual(held!.rates.map(() => 1));
-  expect(held!.moved, "the held link stays where it is drawn").toBeLessThan(0.5);
-  expect(held!.under, "the link is still under the pointer").toBe(true);
+  expect.soft(held!.rates, "the press gave the glide its own rate back").toEqual(held!.rates.map(() => 1));
+  expect.soft(held!.moved, "the held link stays where it is drawn").toBeLessThan(0.5);
+  expect.soft(held!.under, "the link is still under the pointer").toBe(true);
 }
 
 /** On the next frame no row of `list` has a glide still running. */
