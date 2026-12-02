@@ -9,25 +9,39 @@ import { expect, type Page } from "@playwright/test";
 /** A row gliding now: its key (data-flip, the idea's reference) and the centre of its link where it is drawn. */
 export type Gliding = { id: string; x: number; y: number };
 
+/** The playback rate of a glide that waits for the test's press: all but still (BLD-D043). */
+const WAITING = 0.001;
+
 /**
  * Slows every animation on the page tenfold, as DevTools' animation speed does, so a step taken while a glide runs
- * lands where the test read the row. Both projects are Chrome.
+ * finds it still running. Both projects are Chrome. Call it before the sort: a press gives the glides `glidingRow`
+ * left waiting their own rate back, and this listener must hear that press before the page's own, which is added when
+ * a glide starts. So from the press on, the page and the checks meet the glide as it was before BLD-D043.
  */
 export async function slowGlides(page: Page): Promise<void> {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Animation.enable");
   await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
+  await page.evaluate((waiting) => {
+    const onPress = () => {
+      for (const a of document.getAnimations()) if (a.playbackRate === waiting) a.playbackRate = 1;
+    };
+    window.addEventListener("pointerdown", onPress, { capture: true });
+  }, WAITING);
 }
 
 /**
  * Waits until a row of `list` glides at least 20 px from its place and says which one moves furthest. With `hit`, only
- * a row whose link is the element under its own centre counts, so a press there lands on the link.
+ * a row whose link is the element under its own centre counts, and from the frame it is read in the list's glides wait
+ * for the press: the press comes a few round trips later, and on a busy machine the row had left the pointer by then,
+ * even slowed tenfold (BLD-D043). So a press there lands on the link, however late it comes.
  */
 export async function glidingRow(page: Page, list: string, { hit = true } = {}): Promise<Gliding> {
   const found = await page.waitForFunction(
-    ({ list, hit }) => {
+    ({ list, hit, waiting }) => {
+      const rows = Array.from(document.querySelectorAll<HTMLElement>(`${list} [data-flip]`));
       let best: { id: string; x: number; y: number; d: number } | null = null;
-      for (const row of Array.from(document.querySelectorAll<HTMLElement>(`${list} [data-flip]`))) {
+      for (const row of rows) {
         const gliding = row
           .getAnimations()
           .some(
@@ -44,9 +58,14 @@ export async function glidingRow(page: Page, list: string, { hit = true } = {}):
         if (d < 20 || (hit && !(under && link.contains(under))) || (best && best.d >= d)) continue;
         best = { id: row.dataset.flip ?? "", x, y, d };
       }
+      if (best && hit) {
+        for (const a of rows.flatMap((r) => r.getAnimations())) {
+          if (!(a instanceof CSSTransition) && !(a instanceof CSSAnimation)) a.playbackRate = waiting;
+        }
+      }
       return best;
     },
-    { list, hit },
+    { list, hit, waiting: WAITING },
     { timeout: 15_000 },
   );
   const row = await found.jsonValue();
@@ -55,8 +74,9 @@ export async function glidingRow(page: Page, list: string, { hit = true } = {}):
 }
 
 /**
- * The press holds: once the pause has taken hold, over three frames the row's glide stays "paused", its link moves
- * less than 0.5 px and is still the element under the pointer.
+ * The press holds: the row's glide is "paused" as soon as a pause can have taken hold, and over the next ten frames it
+ * stays so at its own rate, and its link moves less than 0.5 px and is still the element under the pointer. Ten frames,
+ * not three (BLD-D043): the press now comes nearer the start of the glide, where a row that is not held moves slowest.
  */
 export async function expectHeld(page: Page, list: string, at: Gliding): Promise<void> {
   const held = await page.evaluate(
@@ -71,16 +91,24 @@ export async function expectHeld(page: Page, list: string, at: Gliding): Promise
           .filter((a) => !(a instanceof CSSTransition) && !(a instanceof CSSAnimation))
           .map((a) => a.ready),
       );
+      const states = () =>
+        row
+          .getAnimations()
+          .filter((a) => !(a instanceof CSSTransition) && !(a instanceof CSSAnimation))
+          .map((a) => a.playState);
+      const atOnce = states(); // before the frames: a hold that comes late is "paused" by the end of them
       const box = () => link.getClientRects()[0]!;
       const was = box();
-      for (let i = 0; i < 3; i += 1) await new Promise((r) => requestAnimationFrame(r));
+      for (let i = 0; i < 10; i += 1) await new Promise((r) => requestAnimationFrame(r));
       const now = box();
       const under = document.elementFromPoint(at.x, at.y);
       return {
-        states: row
+        atOnce,
+        states: states(),
+        rates: row
           .getAnimations()
           .filter((a) => !(a instanceof CSSTransition) && !(a instanceof CSSAnimation))
-          .map((a) => a.playState),
+          .map((a) => a.playbackRate),
         moved: Math.hypot(now.left - was.left, now.top - was.top),
         under: !!under && link.contains(under),
       };
@@ -89,9 +117,11 @@ export async function expectHeld(page: Page, list: string, at: Gliding): Promise
   );
   expect(held, `the row ${at.id} is in ${list}`).not.toBeNull();
   expect(held!.states.length, "the row has its glide").toBeGreaterThan(0);
+  expect(held!.atOnce, "the press pauses the glide at once").toEqual(held!.atOnce.map(() => "paused"));
   expect(held!.states, "the press pauses the glide; it does not finish it").toEqual(
     held!.states.map(() => "paused"),
   );
+  expect(held!.rates, "the press gave the glide its own rate back").toEqual(held!.rates.map(() => 1));
   expect(held!.moved, "the held link stays where it is drawn").toBeLessThan(0.5);
   expect(held!.under, "the link is still under the pointer").toBe(true);
 }
