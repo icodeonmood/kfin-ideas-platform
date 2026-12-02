@@ -136,6 +136,9 @@ let waiting: (() => void)[];
 /** The same for the reply to an answer or a change by hand. */
 let holdReplies: boolean;
 let replies: (() => void)[];
+/** True while another device is the draft's editor: a change from here is refused until this one opens it again. */
+let onAnotherDevice: boolean;
+const ELSEWHERE = "This draft is open on your phone. Carry on here?";
 
 async function reply(body: unknown) {
   const asItWas = JSON.stringify(body);
@@ -152,6 +155,7 @@ beforeEach(() => {
   waiting = [];
   holdReplies = false;
   replies = [];
+  onAnotherDevice = false;
   const mem = new Map<string, string>();
   const store = {
     getItem: (k: string) => mem.get(k) ?? null,
@@ -175,10 +179,15 @@ beforeEach(() => {
       const body = typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
       if (method === "GET" && url.startsWith(`/api/drafts/${DRAFT}`)) {
         reads += 1;
+        if (url.endsWith("?open=1")) onAnotherDevice = false;
         const asItWas = JSON.stringify(server.draft);
         if (holdReads) await new Promise<void>((go) => waiting.push(go));
         return new Response(asItWas, { status: 200 });
       }
+      if (onAnotherDevice)
+        return new Response(JSON.stringify({ error: { code: "open_elsewhere", message: ELSEWHERE } }), {
+          status: 409,
+        });
       if (method === "POST" && url === `/api/drafts/${DRAFT}/interview` && body.action === "answer") {
         tell(String(body.text));
         server.place = { started: true, done: { [String(body.question)]: "answered" }, ended: null };
@@ -538,5 +547,78 @@ describe("S-04B, DEC-118: a reply that left while the draft was building never g
     expect(text()).toContain("Operations");
     await settle(120_000);
     expect(canMove()).toBe(true);
+  });
+});
+
+describe("S-04B: Continue that draft, when the draft is open on another device (BLD-C260)", () => {
+  const MORE = "The branch calls the back office to ask.";
+  /** Finished here; then the other device took the draft over, and told it more. */
+  async function takenOver(run: Draft["run"]) {
+    server.draft = { ...server.draft, parts: filled, ready: true, run: { id: "r-1", state: "done" } };
+    await mount(false);
+    expect(FakeStream.all).toHaveLength(0);
+    tell(ANSWER);
+    const title = { state: "updating" as const, value: TITLE };
+    server.draft = {
+      ...server.draft,
+      parts: run?.state === "running" ? { ...filled, title } : filled,
+      run,
+    };
+    onAnotherDevice = true;
+    await send(MORE); // refused, and back in the box
+    expect(text()).toContain(ELSEWHERE);
+  }
+  const carryOn = async () => {
+    await act(async () => button("Continue that draft")!.click());
+    await settle();
+  };
+
+  it("its run is still building: this screen follows it, and Move to Review comes on when it ends", async () => {
+    await takenOver({ id: "r-2", state: "running" });
+    await carryOn();
+    expect(text()).not.toContain(ELSEWHERE);
+    expect(text()).toContain(ANSWER);
+    expect(canMove()).toBe(false);
+    expect(FakeStream.all.map((es) => es.url)).toEqual([`/api/drafts/${DRAFT}/stream?run=r-2`]);
+
+    server.draft = { ...server.draft, parts: filled, run: { id: "r-2", state: "done" } };
+    await act(async () => FakeStream.all[0]!.emit("done", { ready: true }));
+    await settle();
+    expect(canMove()).toBe(true);
+  });
+
+  it.each([
+    ["finished", { id: "r-2", state: "done" }],
+    ["never built", null],
+  ] as const)("a draft that is %s opens no stream", async (_, run) => {
+    await takenOver(run);
+    const before = reads;
+    await carryOn();
+    expect(text()).not.toContain(ELSEWHERE);
+    expect(text()).toContain(ANSWER);
+    expect(canMove()).toBe(true);
+    await settle(120_000);
+    expect(FakeStream.all).toHaveLength(0);
+    expect(reads).toBe(before + 1);
+  });
+
+  it("the run this screen follows ends while it is being opened: it stays over, and is read once more", async () => {
+    await mount(false);
+    onAnotherDevice = true;
+    await send(MORE); // refused, and back in the box
+    holdReads = true;
+    await act(async () => button("Continue that draft")!.click());
+    expect(waiting).toHaveLength(1); // the draft as it was, still building
+    const [opened] = waiting.splice(0);
+    holdReads = false;
+    await runDone();
+    expect(canMove()).toBe(true);
+    const before = reads;
+    await act(async () => opened!());
+    await settle();
+    expect(canMove()).toBe(true);
+    expect(text()).toContain(TITLE);
+    expect(reads).toBe(before + 1);
+    expect(FakeStream.all).toHaveLength(1);
   });
 });

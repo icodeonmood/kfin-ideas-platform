@@ -353,7 +353,7 @@ export function Compose({
 
   const adopt = useCallback(
     (d: Draft, runId?: string | null) => {
-      const late = !runId && d.run?.state === "running" && d.run.id === over.current;
+      const late = d.run?.state === "running" && d.run.id === over.current;
       put(d);
       if (d.saved_at) {
         setSavedAt(d.saved_at);
@@ -1259,7 +1259,7 @@ export function Compose({
                 client
                   .get(id, true)
                   .then((d) => {
-                    adopt(d);
+                    adopt(d, d.run?.state === "running" ? d.run.id : null); // followed here too (BLD-C260)
                     setElsewhere(null);
                     setSave(savedText.current === boxTyped ? "saved" : "changed");
                     setNetTick((n) => n + 1); // S-04's box saves again now that this device is the editor
