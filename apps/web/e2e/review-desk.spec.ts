@@ -992,6 +992,25 @@ test("BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a press holds the gliding row; th
   await r.waitForURL(new RegExp(`/desk/ideas/${esc(row.id)}$`), { timeout: 10_000 });
 });
 
+test("BLD-D044, F-MOTION.rules/5 (J-BROWSE/4): a press at full speed holds the row; the click opens it", async ({
+  browser,
+}, testInfo) => {
+  test.setTimeout(120_000);
+  const title = `Accounts slips ask for the PAN twice (${testInfo.project.name} ${uniqueWord()})`;
+  const r = await deskByArea(browser, title);
+  const speed = await slowGlides(r);
+
+  // 30 ms into the glide a row moves more than its link's height in one frame at a person's speed
+  await deskSort(r, "Decide by");
+  const row = await glidingRow(r, DESK_ROWS, { from: 30 });
+  await speed(1);
+  await r.mouse.move(row.x, row.y);
+  await r.mouse.down();
+  await expectHeld(r, DESK_ROWS, row);
+  await r.mouse.up();
+  await r.waitForURL(new RegExp(`/desk/ideas/${esc(row.id)}$`), { timeout: 10_000 });
+});
+
 test("BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a key or the wheel ends the desk's glide at once", async ({
   browser,
 }, testInfo) => {
