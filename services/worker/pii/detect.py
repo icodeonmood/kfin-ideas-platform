@@ -301,8 +301,9 @@ _DEVA = "\u0900-\u0963\u0970-\u097f\u200c\u200d"
 _DEVA_WORD = re.compile(f"[{_DEVA}]+")
 # डॉक्टर is not one: it is an everyday word ("मैं डॉक्टर बनना चाहता था"), and stays a stop word.
 _DEVA_HONORIFIC = re.compile(f"(?<![{_DEVA}])(?:श्रीमती|श्रीमान|सुश्री|श्री|कुमारी|डॉ[.\u0970]?)(?=[ \u00a0])")
-# Folded out of every lookup key: the nukta (इरफ़ान, typed इरफान), the joiners and the abbreviation sign (डॉ॰).
-_DEVA_FOLD = str.maketrans("", "", "\u093c\u200c\u200d\u0970")
+# Folded out of every lookup key: the nukta (इरफ़ान, typed इरफान), the joiners and the abbreviation sign (डॉ॰). NFC
+# composes न, र and ळ with the nukta into one letter each (ऩ, ऱ, ऴ), so those three map back (BLD-C256).
+_DEVA_FOLD = str.maketrans("\u0929\u0931\u0934", "\u0928\u0930\u0933", "\u093c\u200c\u200d\u0970")
 _JI = "जी"  # joined to a name it is respect, not part of the name: शर्माजी
 
 

@@ -751,7 +751,7 @@ def _sorting(row: dict[str, Any], wire: dict[str, Any], part_rows: list[dict[str
     return {
         "affects": choice("affects", list(row["affects"] or []), "who"),
         "kind": {
-            "value": parts.kind_now(row["kind"], sources, row["area"], shown.get("title"), shown.get("area")),
+            "value": runs.kind_for(row, shown.get("title"), shown.get("area")),
             "source": kind_src or "suggested",
         },
         "area": choice("area", row["area"] or "", "area"),
@@ -949,10 +949,10 @@ def view(conn: Conn, owner: Owner, idea_uuid: str, device: Device, *, open_: boo
         # The next prompts follow the parts and the kind the sorting shows now (BLD-C203), not as they were when the
         # run ended: New business picked by hand on Check it brings its own prompts to the draft page at once, with
         # the assistant on or off (the product lead's 14:30 note of 26 Nov; the run's stored list is the same until
-        # something changes).
-        now_parts = runs.current(conn, idea_uuid)
+        # something changes). The parts and the kind are this read's own (BLD-C257): the rows read above and the kind
+        # the sorting shows, not two more queries for the same.
         out["suggestions"] = parts.suggestions(
-            {k: v for k, (_, v) in now_parts.items()}, kind=runs.kind_now(conn, idea_uuid, now_parts)
+            {str(p["key"]): p["value"] for p in part_rows}, kind=out["sorting"]["kind"]["value"]
         )
     origin = open_text("ideas", "origin_encrypted", idea_uuid, row["origin_encrypted"])
     if origin:

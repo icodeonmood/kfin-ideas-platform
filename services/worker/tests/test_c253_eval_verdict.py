@@ -7,6 +7,7 @@ switched the agent off), while a count that rose passed. No database: the report
 
 from __future__ import annotations
 
+import importlib
 import json
 from pathlib import Path
 from typing import Any
@@ -111,9 +112,13 @@ def test_bld_c253_gatekeeper_false_block_rate_still_reads_lower_as_better(report
 
 def test_bld_c253_the_runners_lists_match_the_gates_that_compare_with_at_most() -> None:
     """One more check that the lists stay right: the paste block's GATES (BLD-C249) writes each gate's comparison,
-    and the gates compared with "<=" are exactly the ones each runner names as lower-is-better."""
-    for agent, runner in (("draft-part", draft_part), ("gatekeeper", gatekeeper)):
+    and the gates compared with "<=" are exactly the ones each runner names as lower-is-better. BLD-C258: every agent
+    GATES names is checked, so a "<=" gate added for a new agent (or the judge) cannot read backwards unnoticed."""
+    agents = sorted({a for a, _gate in paste.GATES})
+    assert {"draft-part", "gatekeeper", "judge"} <= set(agents)
+    for agent in agents:
+        runner = importlib.import_module(f"evalrunner.{agent.replace('-', '_')}")
         at_most = {
             gate for (a, gate), (_key, op, _default) in paste.GATES.items() if a == agent and op == "<="
         }
-        assert at_most == set(runner.LOWER_IS_BETTER), agent
+        assert at_most == set(getattr(runner, "LOWER_IS_BETTER", ())), agent

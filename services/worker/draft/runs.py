@@ -333,6 +333,7 @@ def _run_part(run_id: str, idea_uuid: str, key: str, said: list[dict[str, Any]])
     started = time.monotonic()
     with _open() as conn:
         state, value, why, quote, code = "keep", None, None, None, None
+        kind_dropped = False
         try:
             if key == "similar":
                 title = (values(conn, idea_uuid).get("title") or {}) or {}
@@ -351,11 +352,14 @@ def _run_part(run_id: str, idea_uuid: str, key: str, said: list[dict[str, Any]])
                 out = run_agent(AGENT, inputs, scope(idea_uuid), conn=conn)
                 prior, prior_quote = _prior(conn, idea_uuid, key)
                 value, why, quote, _ = result_of(key, _restored(conn, idea_uuid, out.data), said, prior)
-                if out.dropped:
-                    code = DROPPED  # the gateway's own code, on llm_calls as on this line
                 texts = [str(w["text"]) for w in said]
-                # A title that lost only its kind still lands; the kind falls back as `result_of` says (BLD-C201).
+                # A title that lost only its kind still lands; the kind falls back as `result_of` says (BLD-C201). Its
+                # time counts in the loader's means like any answer used (BLD-C257): llm_calls keeps the gateway's
+                # DROPPED, and this line says `kind_dropped`.
                 dropped = bool(set(out.dropped) - set(KIND_FIELDS))
+                kind_dropped = bool(out.dropped) and not dropped
+                if dropped:
+                    code = DROPPED  # the gateway's own code, on llm_calls as on this line
                 state = parts.landing(key, value, prior, prior_quote, texts, dropped=dropped)
                 if state == "failed" and key != "title":
                     value = None  # emptied: what it showed is no longer in the words
@@ -367,7 +371,7 @@ def _run_part(run_id: str, idea_uuid: str, key: str, said: list[dict[str, Any]])
         landed = _write(conn, run_id, idea_uuid, key, state, value, why, quote, took, timed=code is None)
         log.info(
             "draft.part_done", run_id=run_id, part=key, state_code=state, error_code=code, latency_ms=took,
-            landed=landed,
+            landed=landed, kind_dropped=kind_dropped,
         )  # fmt: skip
 
 
@@ -442,7 +446,29 @@ def kind_now(conn: Conn, idea_uuid: str, now: dict[str, tuple[str, Any]] | None 
         state, value = now.get(key, ("waiting", None))
         return value if state in ("filled", "pinned") else None
 
-    return parts.kind_now(row["kind"], row["sorting_sources"], row["area"], shown("title"), shown("area"))
+    return kind_for(row, shown("title"), shown("area"))
+
+
+def kind_for(row: Any, title: Any, area: Any) -> str:
+    """`parts.kind_now` from the idea's `kind`, `area` and `sorting_sources` and the title and area parts as shown.
+    The suggested area is read the way `submit.sorting.suggestions` reads it (BLD-C257): the area part, else the
+    idea's own column, in the configured spelling, and none when it is not on the list."""
+    raw = area if area is not None else row["area"]
+    return parts.kind_now(
+        row["kind"], row["sorting_sources"], row["area"], title, area_label(raw) if raw else None
+    )
+
+
+def area_label(value: object) -> str | None:
+    """`submit.config.Lists.area_label` on the sorting rule's areas. An unreadable rules file must not stop a run
+    finishing or a draft opening: the value is used as it stands, as before BLD-C257."""
+    from submit.config import lists  # submit.sorting imports draft.parts, so the list is read when needed
+
+    try:
+        return lists().area_label(value)
+    except Exception:
+        log.warning("draft.area_list_unreadable")
+        return value if isinstance(value, str) else None
 
 
 def finish(conn: Conn, run_id: str, *, before: dict[str, Any] | None) -> None:
