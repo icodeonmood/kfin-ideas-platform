@@ -18,6 +18,15 @@ import { events, isPhone, personWithFlag, removeFlagRows, sql } from "./variants
  * Synthetic words only.
  */
 
+// Every example the interview's answer box can show: QUESTIONS and BUSINESS_QUESTIONS in
+// src/components/compose/interview.tsx (BLD-C255 measures them all on a phone).
+const INTERVIEW_EXAMPLES = [
+  "For example, about 20 times a week",
+  "For example, 70 to 150",
+  "For example, about 300 distributors",
+  "For example, 10 to 20 lakh a year",
+];
+
 const WORDS =
   "Synthetic: the redemption SMS only gives a code, so investors call the branch to ask what it means.";
 
@@ -58,12 +67,14 @@ test.describe("S1 Interview (P-DECISIONS.experiments, L-DRAFT.parts/10, V-ACC.sh
       ).toBeVisible();
     await expectNoSeriousAxeIssues(page);
     if (isPhone(page)) {
-      // BLD-C254 (S-04B at 360): the whole example shows in the answer box. Below 390 it gets smaller to fit, never
-      // under 12px. Neither button's label breaks across two lines.
+      // BLD-C254 (S-04B at 360): the whole example shows in the answer box. Below 390 it gets smaller to
+      // fit, never under 12px. BLD-C255: every example the interview can show (the business idea's too,
+      // which this flow does not reach) is measured in this box at its placeholder size. Neither button's
+      // label breaks across two lines.
       await page.evaluate(() => document.fonts.ready);
       const fit = await card
         .getByRole("textbox", { name: "How often does it happen, roughly?" })
-        .evaluate((el) => {
+        .evaluate((el, examples) => {
           const input = el as HTMLInputElement;
           const ph = getComputedStyle(input, "::placeholder");
           const cs = getComputedStyle(input);
@@ -72,19 +83,26 @@ test.describe("S1 Interview (P-DECISIONS.experiments, L-DRAFT.parts/10, V-ACC.sh
           const ctx = document.createElement("canvas").getContext("2d");
           if (!ctx) throw new Error("no canvas");
           ctx.font = `${ph.fontWeight} ${ph.fontSize} ${ph.fontFamily}`;
-          const width = ctx.measureText(input.placeholder).width;
-          return { example: input.placeholder, size: parseFloat(ph.fontSize), width, room };
-        });
+          const widths = examples.map((text) => ({ text, width: ctx.measureText(text).width }));
+          return { example: input.placeholder, size: parseFloat(ph.fontSize), widths, room };
+        }, INTERVIEW_EXAMPLES);
       expect(fit.example).toBe("For example, about 20 times a week");
       expect(fit.size).toBeGreaterThanOrEqual(12);
       expect(fit.size).toBeLessThan(16);
-      expect(fit.width).toBeLessThanOrEqual(fit.room);
+      for (const { text, width } of fit.widths) expect(width, text).toBeLessThanOrEqual(fit.room);
       for (const name of ["Next question", "Skip this one"]) {
+        // BLD-C255: the label's own text only, one rect per line it takes; tops within 2px are one line.
         const lines = await card.getByRole("button", { name }).evaluate((button) => {
-          const range = document.createRange();
-          range.selectNodeContents(button);
-          const tops = [...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top));
-          return new Set(tops).size;
+          const walker = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+          const tops: number[] = [];
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            if (!node.textContent?.trim()) continue;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            for (const r of [...range.getClientRects()]) if (r.width > 0) tops.push(r.top);
+          }
+          tops.sort((a, b) => a - b);
+          return tops.filter((top, i) => i === 0 || top - (tops[i - 1] ?? top) > 2).length;
         });
         expect(lines, name).toBe(1);
       }
