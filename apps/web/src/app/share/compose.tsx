@@ -299,7 +299,9 @@ export function Compose({
   /** The run followed now, and the last one whose building is over on this screen: done, lost or given up. */
   const following = useRef<string | null>(null);
   const over = useRef<string | null>(null);
-  const reading = useRef(0);
+  /** The runs this screen has met, oldest first, and the run followed by each read that is out. */
+  const runs = useRef<string[]>([]);
+  const reading = useRef<(string | null)[]>([]);
   const closed = useRef(false);
   useEffect(() => {
     closed.current = false;
@@ -308,24 +310,32 @@ export function Compose({
     };
   }, []);
 
-  const follow = useCallback((runId: string) => {
-    following.current = runId;
-    setStreamRun(runId);
+  const meet = useCallback((runId: string) => {
+    if (!runs.current.includes(runId)) runs.current.push(runId);
   }, []);
+  const follow = useCallback(
+    (runId: string) => {
+      meet(runId);
+      following.current = runId;
+      setStreamRun(runId);
+    },
+    [meet],
+  );
 
-  const put = useCallback((d: Draft) => {
-    shown.current += 1;
-    const run = d.run;
-    if (run && run.state !== "running") over.current = run.id;
-    const ended = Boolean(run) && run?.id === over.current;
-    setDraft(d);
-    // A draft that left before its run was over here still says it is building. Nothing would end that again, so "Move
-    // to Review" would stay grey (DEC-118): what has landed stays, and the run stays over. A newer run still building
-    // keeps its place.
-    setLive((l) =>
-      ended && !(l.running && l.runId !== run?.id) ? withDraftAfterLoss(l, d) : withDraft(l, d),
-    );
-  }, []);
+  const put = useCallback(
+    (d: Draft) => {
+      shown.current += 1;
+      const run = d.run;
+      if (run) meet(run.id);
+      if (run && run.state !== "running") over.current = run.id;
+      const ended = Boolean(run) && run?.id === over.current;
+      setDraft(d);
+      // A draft that left before its run was over here still says it is building. Nothing would end that again, so "Move
+      // to Review" would stay grey (DEC-118): what has landed stays, and the run stays over.
+      setLive((l) => (ended ? withDraftAfterLoss(l, d) : withDraft(l, d)));
+    },
+    [meet],
+  );
 
   /** Reads the draft and shows it, unless something newer was shown while the read was out: that read can be older (an
    * S1 answer starts no run, so nothing else would bring its words back). It is asked again, not dropped, because it
@@ -334,7 +344,7 @@ export function Compose({
   const readDraft = useCallback(
     async (id: string, show: (d: Draft) => void): Promise<void> => {
       const run = following.current;
-      reading.current += 1;
+      reading.current.push(run);
       try {
         for (let left = READ_TRIES; left > 0; left -= 1) {
           const before = shown.current;
@@ -345,7 +355,7 @@ export function Compose({
           return;
         }
       } finally {
-        reading.current -= 1;
+        reading.current.splice(reading.current.indexOf(run), 1);
       }
     },
     [client],
@@ -353,6 +363,21 @@ export function Compose({
 
   const adopt = useCallback(
     (d: Draft, runId?: string | null) => {
+      // The draft as it is now, unless a read of it is already out: that one asks again itself.
+      const readAgain = () => {
+        if (!reading.current.includes(following.current)) readDraft(d.id, put).catch(() => undefined);
+      };
+      // From before the newest run this screen has met: not shown at all. It has neither that run's message nor its
+      // building, and would turn "Move to Review" on early, or grey it for a run nothing here follows any more. A reply
+      // that starts a run is never one of these.
+      const known = runs.current;
+      const starts = Boolean(runId) && !known.includes(runId!);
+      const before = d.run?.id !== known.at(-1) && (!d.run || known.includes(d.run.id));
+      if (known.length && !starts && before) {
+        shown.current += 1; // it carries a change the read that is out may not have
+        readAgain();
+        return;
+      }
       const late = d.run?.state === "running" && d.run.id === over.current;
       put(d);
       if (d.saved_at) {
@@ -360,8 +385,7 @@ export function Compose({
         setSavedLabel(d.saved_labels?.status ?? null);
       }
       if (runId) follow(runId);
-      // It left before the run was over: the draft as it is now is read once more. A read already out asks again itself.
-      if (late && !reading.current) readDraft(d.id, put).catch(() => undefined);
+      if (late) readAgain(); // it left before the run was over
     },
     [put, follow, readDraft],
   );

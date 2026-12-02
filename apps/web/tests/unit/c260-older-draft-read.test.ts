@@ -537,6 +537,96 @@ describe("S-04B, DEC-118: a reply that left while the draft was building never g
     expect(canMove()).toBe(true);
   });
 
+  it.each([
+    ["says its own run is done", { id: "r-1", state: "done" }],
+    ["left before the first run", null],
+  ] as const)("the same when the older reply %s: the newer one is still building", async (_, run) => {
+    server.draft = { ...server.draft, parts: filled, ready: true, run };
+    await mount(false);
+    holdReplies = true;
+    await changeArea("Operations");
+    await send(ANSWER);
+    expect(canMove()).toBe(false);
+    holdReads = true;
+    await releaseReplies();
+    expect(canMove()).toBe(false);
+    expect(text()).toContain(ANSWER);
+    await release();
+    expect(canMove()).toBe(false);
+    expect(text()).toContain(ANSWER);
+    expect(text()).toContain("Operations"); // the change itself comes with the read
+    server.draft = { ...server.draft, run: { id: "r-2", state: "done" } };
+    await act(async () => FakeStream.all.at(-1)!.emit("done", { ready: true }));
+    await settle();
+    expect(canMove()).toBe(true);
+  });
+
+  it("a part's reply from the run before, landing after the newer run has finished", async () => {
+    await mount(false);
+    holdReplies = true;
+    await changeArea("Operations");
+    await send(ANSWER);
+    const { area } = server.draft.parts;
+    server.draft = {
+      ...server.draft,
+      parts: { ...filled, area },
+      ready: true,
+      run: { id: "r-2", state: "done" },
+    };
+    await act(async () => FakeStream.all.at(-1)!.emit("done", { ready: true }));
+    await settle();
+    expect(canMove()).toBe(true);
+    holdReads = true;
+    await releaseReplies();
+    for (const step of ["at once", "once the draft has been read again"]) {
+      expect(canMove(), step).toBe(true);
+      expect(text(), step).toContain(ANSWER);
+      expect(text(), step).toContain("Operations");
+      await release();
+    }
+  });
+
+  it("the same reply while the newer run's own last read is out: that read is asked again, once", async () => {
+    await mount(false);
+    holdReplies = true;
+    await changeArea("Operations");
+    await send(ANSWER);
+    const { area } = server.draft.parts;
+    server.draft = {
+      ...server.draft,
+      parts: { ...filled, area },
+      ready: true,
+      run: { id: "r-2", state: "done" },
+    };
+    holdReads = true;
+    await act(async () => FakeStream.all.at(-1)!.emit("done", { ready: true }));
+    await releaseReplies();
+    expect(waiting).toHaveLength(1);
+    const before = reads;
+    await release();
+    await settle(120_000);
+    expect(reads).toBe(before + 1);
+    expect(canMove()).toBe(true);
+    expect(text()).toContain(ANSWER);
+    expect(text()).toContain("Operations");
+  });
+
+  it("the same reply while a read for the run before is out: that one is dropped, so a new one is made", async () => {
+    await mount(false);
+    holdReplies = true;
+    await changeArea("Operations");
+    holdReads = true;
+    await runDone();
+    await send(ANSWER);
+    expect(waiting).toHaveLength(1);
+    await releaseReplies();
+    expect(waiting).toHaveLength(2);
+    await release();
+    expect(text()).toContain("Operations");
+    expect(text()).toContain(ANSWER);
+    expect(canMove()).toBe(false); // the newer run is still building
+  });
+
   it("a part changed by hand after the stream was lost, while the server still builds", async () => {
     await mount(false);
     await act(async () => FakeStream.all[0]!.emit("error", { message: "lost" }));
@@ -554,7 +644,8 @@ describe("S-04B: Continue that draft, when the draft is open on another device (
   const MORE = "The branch calls the back office to ask.";
   /** Finished here; then the other device took the draft over, and told it more. */
   async function takenOver(run: Draft["run"]) {
-    server.draft = { ...server.draft, parts: filled, ready: true, run: { id: "r-1", state: "done" } };
+    const before = run ? { id: "r-1", state: "done" as const } : null;
+    server.draft = { ...server.draft, parts: filled, ready: true, run: before };
     await mount(false);
     expect(FakeStream.all).toHaveLength(0);
     tell(ANSWER);
