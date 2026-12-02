@@ -41,8 +41,10 @@ CONTEXT_CHARS = 40
 _SENTENCE_END = re.compile(r"[.!?\u0964\u0965]+(?=\s|$)|\n")
 # BLD-C256: the full stop after a title or an initial just before a name ("Dr. ", "डॉ. ", "A. K. ", "के. ") does not
 # end the name's sentence. A one-letter word ("है.") counts too: that can only hide more, never less.
-_TITLES = "dr|mr|mrs|ms|mx|prof|shri|sri|smt|kum|capt|col|maj|lt"
-_DEVA_TITLES = "डॉ|श्रीमती|सुश्री|श्री|कु|प्रो"
+# BLD-C259: "Sh.", "Er.", "Adv.", "Km." and "स्व." too. "km." and "adv." can also mean kilometre and advance
+# ("12 km. Ramesh Verma called"): the name then reaches back a sentence too far, which again only hides more.
+_TITLES = "dr|mr|mrs|ms|mx|prof|shri|sri|smt|kum|capt|col|maj|lt|sh|er|adv|km"
+_DEVA_TITLES = "डॉ|श्रीमती|सुश्री|श्री|कु|प्रो|स्व"
 # One letter with its signs: a consonant or a vowel, the nukta, a vowel sign, then the nasal signs.
 _DEVA_LETTER = "[\u0904-\u0939\u0958-\u0961\u0972-\u097f]\u093c?[\u093e-\u094c\u0955-\u0957\u0962\u0963]?[\u0900-\u0903]?"
 # English letters said in Hindi in two letters (एम, आर); one-letter ones (ए, के) are _DEVA_LETTER.
