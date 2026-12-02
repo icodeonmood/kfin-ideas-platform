@@ -17,7 +17,7 @@ import {
   signIn,
 } from "./helpers";
 import { esc } from "./club";
-import { expectHeld, expectNoGlideRunning, glidingRow, slowGlides } from "./glide";
+import { expectHeld, expectNoGlideRunning, glidingRow, pressAtFullSpeed, slowGlides } from "./glide";
 import { carrying, storageCarries, storageNames, watchRequestUrls } from "./search-words";
 import { uniqueWord } from "./unique-word";
 
@@ -990,6 +990,15 @@ test("BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a press holds the gliding row; th
   await expectHeld(r, DESK_ROWS, row);
   await r.mouse.up();
   await r.waitForURL(new RegExp(`/desk/ideas/${esc(row.id)}$`), { timeout: 10_000 });
+});
+
+for (const at of [0, 15, 30, 60, 100, 150, 210, 300]) test(`BLD-D044: a press at full speed, ${at} ms into the glide, opens the row`, async ({ browser }, testInfo) => {
+  test.setTimeout(120_000);
+  const r = await deskByArea(browser, `Accounts slips ask for the folio twice (${testInfo.project.name} ${uniqueWord()})`);
+  const speed = await slowGlides(r);
+  await deskSort(r, "Decide by");
+  const row = await glidingRow(r, DESK_ROWS, { from: at });
+  await pressAtFullSpeed(r, row, speed, at, new RegExp(`/desk/ideas/${esc(row.id)}$`));
 });
 
 test("BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a key or the wheel ends the desk's glide at once", async ({

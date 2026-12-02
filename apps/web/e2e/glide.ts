@@ -18,7 +18,7 @@ const WAITING = 0.001;
  * left waiting their own rate back, and this listener must hear that press before the page's own, which is added when
  * a glide starts. So from the press on, the page and the checks meet the glide as it was before BLD-D043.
  */
-export async function slowGlides(page: Page): Promise<void> {
+export async function slowGlides(page: Page): Promise<(rate: number) => Promise<void>> {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Animation.enable");
   await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
@@ -27,7 +27,24 @@ export async function slowGlides(page: Page): Promise<void> {
       for (const a of document.getAnimations()) if (a.playbackRate === waiting) a.playbackRate = 1;
     };
     window.addEventListener("pointerdown", onPress, { capture: true });
+    // Throwaway probe, heard after the rates are back and before the page's own listener
+    const w = window as any;
+    const name = (t: EventTarget | null) =>
+      t instanceof Element ? `${t.tagName}.${t.className} in ${t.closest("[data-flip]")?.getAttribute("data-flip") ?? "-"}` : "none";
+    const snap = () => {
+      const at = w.__at;
+      const row = document.querySelector<HTMLElement>(`${at.list} [data-flip="${CSS.escape(at.id)}"]`);
+      const link = row?.querySelector("a");
+      const b = link?.getClientRects()[0];
+      const u = document.elementFromPoint(at.x, at.y);
+      const a = row?.getAnimations().filter((x) => !(x instanceof CSSTransition) && !(x instanceof CSSAnimation))[0];
+      return { t: performance.now(), y: b ? b.top + b.height / 2 : null, hit: !!u && !!link?.contains(u), cur: a ? Number(a.currentTime) : null, state: a?.playState ?? "none", rate: a?.playbackRate };
+    };
+    w.__log = {};
+    for (const ev of ["pointerdown", "pointerup", "click"])
+      window.addEventListener(ev, (e) => void (w.__at && (w.__log[ev] = { ...snap(), target: name(e.target) })), { capture: true });
   }, WAITING);
+  return async (rate) => void (await cdp.send("Animation.setPlaybackRate", { playbackRate: rate }));
 }
 
 /**
@@ -36,16 +53,20 @@ export async function slowGlides(page: Page): Promise<void> {
  * for the press: the press comes a few round trips later, and on a busy machine the row had left the pointer by then,
  * even slowed tenfold (BLD-D043). So a press there lands on the link, however late it comes.
  */
-export async function glidingRow(page: Page, list: string, { hit = true } = {}): Promise<Gliding> {
+export async function glidingRow(page: Page, list: string, { hit = true, from = 0 } = {}): Promise<Gliding> {
   const found = await page.waitForFunction(
-    ({ list, hit, waiting }) => {
+    ({ list, hit, waiting, from }) => {
       const rows = Array.from(document.querySelectorAll<HTMLElement>(`${list} [data-flip]`));
       let best: { id: string; x: number; y: number; d: number } | null = null;
       for (const row of rows) {
         const gliding = row
           .getAnimations()
           .some(
-            (a) => !(a instanceof CSSTransition) && !(a instanceof CSSAnimation) && a.playState === "running",
+            (a) =>
+              !(a instanceof CSSTransition) &&
+              !(a instanceof CSSAnimation) &&
+              a.playState === "running" &&
+              Number(a.currentTime) >= from,
           );
         const link = row.querySelector("a");
         const box = link?.getClientRects()[0];
@@ -63,9 +84,13 @@ export async function glidingRow(page: Page, list: string, { hit = true } = {}):
           if (!(a instanceof CSSTransition) && !(a instanceof CSSAnimation)) a.playbackRate = waiting;
         }
       }
+      if (best) {
+        const el = document.querySelector<HTMLElement>(`${list} [data-flip="${CSS.escape(best.id)}"] a`)!;
+        (window as any).__at = { ...best, list, h: el.getClientRects()[0]!.height };
+      }
       return best;
     },
-    { list, hit, waiting: WAITING },
+    { list, hit, waiting: WAITING, from },
     { timeout: 15_000 },
   );
   const row = await found.jsonValue();
@@ -137,4 +162,24 @@ export async function expectNoGlideRunning(page: Page, list: string): Promise<vo
       ).length;
   }, list);
   expect(running, "a key or the wheel ends the glide at once").toBe(0);
+}
+
+/** Throwaway: presses `row` at full speed for 80 ms, as a person's click, and says what the click reached. */
+export async function pressAtFullSpeed(page: Page, row: Gliding, speed: (rate: number) => Promise<void>, at: number, opens: RegExp) {
+  await speed(1);
+  await page.mouse.move(row.x, row.y);
+  await page.mouse.down();
+  await page.waitForTimeout(80);
+  await page.mouse.up();
+  const opened = await page.waitForURL(opens, { timeout: 4_000 }).then(
+    () => true,
+    () => false,
+  );
+  const got = (await page.evaluate(() => ({ at: (window as any).__at, log: (window as any).__log }))) as any;
+  const n = (v: number) => Math.round(v * 10) / 10;
+  const { pointerdown: d, pointerup: u, click: c } = got.log;
+  console.log(
+    `GLIDE-FULL ${JSON.stringify({ at, list: got.at.list, left: n(got.at.d), halfH: n(got.at.h / 2), glideMsAtPress: n(d.cur), hitAtPress: d.hit, pressOn: d.target, glideMsHeld: u.cur === null ? null : n(u.cur), movedAfterPress: u.y === null ? null : n(u.y - d.y), hitAtRelease: u.hit, stateAtRelease: u.state, clickOn: c?.target ?? "no click", opened })}`,
+  );
+  expect(opened, "the click opens the row").toBe(true);
 }
