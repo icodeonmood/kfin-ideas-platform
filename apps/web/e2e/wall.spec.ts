@@ -454,7 +454,7 @@ test.describe("S-WALL", () => {
     await expect(page.locator(".wl-stage").first().getByRole("link").first()).toBeFocused();
   });
 
-  test("BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a press holds the gliding row; the click opens it", async ({
+  for (const gap of [0, 100, 250, 1000]) test(`BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a press holds the gliding row; the click opens it (gap ${gap} ms)`, async ({
     page,
   }, info) => {
     const phone = isPhone(info.project.name);
@@ -477,6 +477,7 @@ test.describe("S-WALL", () => {
     await page.getByRole("button", { name: phone ? "Sorted by newest" : "Popular", exact: true }).click();
     await sorted;
     const row = await glidingRow(page, list);
+    if (gap) await page.waitForTimeout(gap);
     await page.mouse.move(row.x, row.y);
     await page.mouse.down();
     await expectHeld(page, list, row);
