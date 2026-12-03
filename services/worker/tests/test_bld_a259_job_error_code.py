@@ -110,9 +110,8 @@ def test_bld_a259_the_job_fails_with_a_code_and_the_runner_goes_on(
 ) -> None:
     job = queued(fn)
 
-    assert runner.run_one(
-        db, "test-a259"
-    )  # it raised here: the worker's job thread, and so the worker, ended
+    # Before the fix the refused write was raised from here, and so ended the job thread and the worker.
+    assert runner.run_one(db, "test-a259")
 
     assert _row(db, job) == ("queued", 1, code, None)  # one try used, tried again later
     failed = [x for x in lines() if x["event"] == "jobs.failed"]
@@ -120,14 +119,40 @@ def test_bld_a259_the_job_fails_with_a_code_and_the_runner_goes_on(
     assert "Kavya" not in json.dumps(lines(), ensure_ascii=False)
 
 
+@pytest.mark.parametrize(("fn", "code"), CASES[:2])
 def test_bld_a259_its_last_try_makes_it_dead_and_runs_its_dead_handler(
-    db: Conn, queued: Callable[..., int], monkeypatch: pytest.MonkeyPatch
+    db: Conn,
+    queued: Callable[..., int],
+    monkeypatch: pytest.MonkeyPatch,
+    fn: runner.Handler,
+    code: str,
 ) -> None:
     told: list[dict[str, Any]] = []
     monkeypatch.setitem(runner.DEAD_HANDLERS, TYPE, lambda conn, payload: told.append(payload))
-    job = queued(_key, last_try=True)
+    job = queued(fn, last_try=True)
 
     assert runner.run_one(db, "test-a259")
 
-    assert _row(db, job) == ("dead", 5, "KeyError", None)
+    assert _row(db, job) == ("dead", 5, code, None)
     assert told == [{}]
+
+
+@pytest.mark.parametrize(("fn", "code"), CASES[:2])
+def test_bld_a259_the_next_job_still_runs(
+    db: Conn, queued: Callable[..., int], fn: runner.Handler, code: str
+) -> None:
+    ran: list[str] = []
+
+    def both(conn: Conn, payload: dict[str, Any]) -> None:
+        ran.append("first" if not ran else "next")
+        if len(ran) == 1:
+            fn(conn, payload)
+
+    first, after = queued(both), queued(both)
+
+    assert runner.run_one(db, "test-a259")
+    assert runner.run_one(db, "test-a259")
+
+    assert ran == ["first", "next"]
+    assert _row(db, first) == ("queued", 1, code, None)
+    assert _row(db, after) == ("done", 1, None, None)
