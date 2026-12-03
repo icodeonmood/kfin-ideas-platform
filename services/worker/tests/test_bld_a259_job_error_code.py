@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -61,6 +62,14 @@ CASES = [
     pytest.param(_code, "ember_issue_missing", id="a-code-of-our-own"),
     pytest.param(_value, "ValueError", id="any-other-error"),
 ]
+
+
+@pytest.mark.parametrize(("fn", "code"), CASES)
+def test_bld_a259_an_error_becomes_a_code_the_column_takes(fn: runner.Handler, code: str) -> None:
+    with pytest.raises(Exception) as caught:
+        fn(None, {})  # type: ignore[arg-type]
+    assert runner._error_code(caught.value) == code
+    assert re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", code)  # the CHECK in 20261108000500_platform.sql
 
 
 @pytest.fixture
