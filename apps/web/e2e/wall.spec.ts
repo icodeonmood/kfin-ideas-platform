@@ -19,7 +19,7 @@ import {
   showNameOnWall,
   type IdeaKey,
 } from "./club";
-import { expectHeld, glidingRow, slowGlides } from "./glide";
+import { expectHeld, glidingRow, naturalPresses, pressAtFullSpeed, slowGlides } from "./glide";
 import { expectNoSeriousAxeIssues, PERSONAS, signIn } from "./helpers";
 
 type Kind = "problem" | "fix" | "business_idea";
@@ -454,6 +454,34 @@ test.describe("S-WALL", () => {
     await expect(page.locator(".wl-stage").first().getByRole("link").first()).toBeFocused();
   });
 
+  for (const at of [0, 15, 30, 60, 100, 150, 210, 300]) test(`BLD-D044: a press at full speed, ${at} ms into the glide, opens the row`, async ({ page }, info) => {
+    const phone = isPhone(info.project.name);
+    const list = phone ? ".wl-jp" : ".wl-jt";
+    await openWall(page);
+    await mockWall(page, "twelve");
+    await pickKind(page, "Problems");
+    await expect(page.locator(`${list} [data-row]`)).toHaveCount(phone ? 3 : 5);
+    await page.locator(".wl-jin").scrollIntoViewIfNeeded();
+    const speed = await slowGlides(page);
+    const sorted = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/wall/just-in" && new URL(r.url()).searchParams.get("sort") === "popular");
+    await page.getByRole("button", { name: phone ? "Sorted by newest" : "Popular", exact: true }).click();
+    await sorted;
+    const row = await glidingRow(page, list, { from: at });
+    await pressAtFullSpeed(page, row, speed, at, new RegExp(`/ideas/${esc(row.id)}\\?`));
+  });
+
+  for (const fix of [false, true]) test(`BLD-D044: natural presses at full speed, fix ${fix}`, async ({ page }, info) => {
+    test.setTimeout(400_000);
+    const phone = isPhone(info.project.name);
+    const list = phone ? ".wl-jp" : ".wl-jt";
+    await openWall(page);
+    await mockWall(page, "twelve");
+    await pickKind(page, "Problems");
+    await expect(page.locator(`${list} [data-row]`)).toHaveCount(phone ? 3 : 5);
+    await page.locator(".wl-jin").scrollIntoViewIfNeeded();
+    await naturalPresses(page, list, fix, ["Popular", "Newest"]);
+  });
+
   test("BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a press holds the gliding row; the click opens it", async ({
     page,
   }, info) => {
@@ -477,36 +505,6 @@ test.describe("S-WALL", () => {
     await page.getByRole("button", { name: phone ? "Sorted by newest" : "Popular", exact: true }).click();
     await sorted;
     const row = await glidingRow(page, list);
-    await page.mouse.move(row.x, row.y);
-    await page.mouse.down();
-    await expectHeld(page, list, row);
-    await page.mouse.up();
-    await page.waitForURL(new RegExp(`/ideas/${esc(row.id)}\\?`), { timeout: 10_000 });
-  });
-
-  test("BLD-D044, F-MOTION.rules/5 (J-BROWSE/4): a press at full speed holds the row; the click opens it", async ({
-    page,
-  }, info) => {
-    const phone = isPhone(info.project.name);
-    const list = phone ? ".wl-jp" : ".wl-jt";
-    await openWall(page);
-    await mockWall(page, "twelve");
-    await pickKind(page, "Problems");
-    await expect(page.locator(`${list} [data-row]`)).toHaveCount(phone ? 3 : 5);
-    await page.locator(".wl-jin").scrollIntoViewIfNeeded();
-    const speed = await slowGlides(page);
-
-    // 60 ms into the glide the desktop's row moves more than its link's height in one frame at a person's speed. The
-    // phone's link is taller than its row's whole way, so there the click opened the idea before BLD-D044 too
-    const sorted = page.waitForResponse(
-      (r) =>
-        new URL(r.url()).pathname === "/api/wall/just-in" &&
-        new URL(r.url()).searchParams.get("sort") === "popular",
-    );
-    await page.getByRole("button", { name: phone ? "Sorted by newest" : "Popular", exact: true }).click();
-    await sorted;
-    const row = await glidingRow(page, list, { from: 60 });
-    await speed(1);
     await page.mouse.move(row.x, row.y);
     await page.mouse.down();
     await expectHeld(page, list, row);

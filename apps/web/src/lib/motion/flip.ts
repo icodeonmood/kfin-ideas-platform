@@ -91,7 +91,8 @@ export function yieldToInput(running: readonly Animation[]): Promise<void> {
       if (a.playState !== "running") return;
       const at = a.currentTime;
       a.pause();
-      a.currentTime = at;
+      // Throwaway: the probe can take the fix away
+      if (!(window as unknown as { __glideOff?: boolean }).__glideOff) a.currentTime = at;
     });
     hold = window.setTimeout(finishAll, HOLD_MAX_MS);
   };

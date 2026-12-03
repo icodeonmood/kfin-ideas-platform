@@ -5,6 +5,7 @@
  * state needs no seed: a new synthetic person signs in and is removed afterwards. Lane G's J-BROWSE walks the same
  * hand-offs on main.
  */
+import { glidingRow, naturalPresses, pressAtFullSpeed, slowGlides } from "./glide";
 import { expect, test, type Page } from "@playwright/test";
 
 import { CLUB, clubLoaded, esc, IDEAS, NO_SEED, removePerson, seededIdea } from "./club";
@@ -232,6 +233,23 @@ test.describe("S-07 on the 1% Club seed", () => {
       .poll(() => link.evaluate((el) => Math.round(el.getBoundingClientRect().top)))
       .toBeLessThan(top + 40);
   });
+
+  for (const fix of [false, true]) {
+    for (const at of [0, 15, 30, 60, 100, 150, 210, 300]) test(`BLD-D044: My ideas, fix ${fix}, a press at full speed, ${at} ms into the glide, opens the row`, async ({ page }, info) => {
+      await open(page);
+      await page.locator(".mi-list li").first().scrollIntoViewIfNeeded();
+      const speed = await slowGlides(page);
+      await page.getByRole("button", { name: isPhone(info.project.name) ? "Sorted by latest activity" : "Stage", exact: true }).click();
+      const row = await glidingRow(page, ".mi-list", { from: at });
+      await pressAtFullSpeed(page, row, speed, at, /^https?:\/\/[^/]+\/(?!my-ideas)/, fix);
+    });
+    test(`BLD-D044: natural presses at full speed, fix ${fix}`, async ({ page }) => {
+      test.setTimeout(400_000);
+      await open(page);
+      await page.locator(".mi-list li").first().scrollIntoViewIfNeeded();
+      await naturalPresses(page, ".mi-list", fix);
+    });
+  }
 
   test("V-ACC.browse/2: a new sort re-orders the rows and is in the URL", async ({ page }, info) => {
     await open(page);

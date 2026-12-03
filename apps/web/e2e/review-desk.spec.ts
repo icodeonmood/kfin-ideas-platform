@@ -17,7 +17,7 @@ import {
   signIn,
 } from "./helpers";
 import { esc } from "./club";
-import { expectHeld, expectNoGlideRunning, glidingRow, slowGlides } from "./glide";
+import { expectHeld, expectNoGlideRunning, glidingRow, naturalPresses, pressAtFullSpeed, slowGlides } from "./glide";
 import { carrying, storageCarries, storageNames, watchRequestUrls } from "./search-words";
 import { uniqueWord } from "./unique-word";
 
@@ -992,23 +992,19 @@ test("BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a press holds the gliding row; th
   await r.waitForURL(new RegExp(`/desk/ideas/${esc(row.id)}$`), { timeout: 10_000 });
 });
 
-test("BLD-D044, F-MOTION.rules/5 (J-BROWSE/4): a press at full speed holds the row; the click opens it", async ({
-  browser,
-}, testInfo) => {
+for (const at of [0, 15, 30, 60, 100, 150, 210, 300]) test(`BLD-D044: a press at full speed, ${at} ms into the glide, opens the row`, async ({ browser }, testInfo) => {
   test.setTimeout(120_000);
-  const title = `Accounts slips ask for the PAN twice (${testInfo.project.name} ${uniqueWord()})`;
-  const r = await deskByArea(browser, title);
+  const r = await deskByArea(browser, `Accounts slips ask for the folio twice (${testInfo.project.name} ${uniqueWord()})`);
   const speed = await slowGlides(r);
-
-  // 30 ms into the glide a row moves more than its link's height in one frame at a person's speed
   await deskSort(r, "Decide by");
-  const row = await glidingRow(r, DESK_ROWS, { from: 30 });
-  await speed(1);
-  await r.mouse.move(row.x, row.y);
-  await r.mouse.down();
-  await expectHeld(r, DESK_ROWS, row);
-  await r.mouse.up();
-  await r.waitForURL(new RegExp(`/desk/ideas/${esc(row.id)}$`), { timeout: 10_000 });
+  const row = await glidingRow(r, DESK_ROWS, { from: at });
+  await pressAtFullSpeed(r, row, speed, at, new RegExp(`/desk/ideas/${esc(row.id)}$`));
+});
+
+for (const fix of [false, true]) test(`BLD-D044: natural presses at full speed, fix ${fix}`, async ({ browser }, testInfo) => {
+  test.setTimeout(400_000);
+  const r = await deskByArea(browser, `Accounts slips ask for the folio twice (${testInfo.project.name} ${uniqueWord()})`);
+  await naturalPresses(r, DESK_ROWS, fix, ["Decide by", "Area"]);
 });
 
 test("BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a key or the wheel ends the desk's glide at once", async ({
