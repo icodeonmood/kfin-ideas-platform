@@ -10,6 +10,7 @@ way, while the gatekeeper is switched off (`attachments.files`, BLD-C107 amended
 
 from __future__ import annotations
 
+import re
 import socket
 import time
 from collections.abc import Callable
@@ -26,6 +27,7 @@ Handler = Callable[[Conn, dict[str, Any]], None]
 HANDLERS: dict[str, Handler] = {}
 DEAD_HANDLERS: dict[str, Handler] = {}  # run once when a job of that type goes dead, to tell people
 BACKOFF_MINUTES = (1, 5, 15, 60)
+_CODE = re.compile(r"[A-Za-z0-9_.:-]{1,120}")  # what the CHECK on `jobs.last_error` takes
 
 
 class JobWaits(Exception):
@@ -63,6 +65,14 @@ def enqueue(
     return int(row["id"]) if row else None
 
 
+def _error_code(exc: Exception) -> str:
+    """What a failed job records, in `last_error` and in the log: the text of a LookupError raised with a code of our
+    own, otherwise the error's type name. A KeyError or an IndexError is a LookupError too, but its text is not a code
+    and can carry data (non-negotiable 3): the column refused it, and that stopped the worker (BLD-A259)."""
+    text = str(exc) if type(exc) is LookupError else ""
+    return text if _CODE.fullmatch(text) else type(exc).__name__[:120]
+
+
 def run_one(conn: Conn, worker_id: str) -> bool:
     """Claim the next due job and run it. Returns False when nothing is due."""
     with conn.transaction():
@@ -96,13 +106,13 @@ def run_one(conn: Conn, worker_id: str) -> bool:
         attempts = job["attempts"] + 1
         dead = attempts >= job["max_attempts"]
         delay = BACKOFF_MINUTES[min(attempts - 1, len(BACKOFF_MINUTES) - 1)]
-        code = str(exc) if isinstance(exc, LookupError) else type(exc).__name__
+        code = _error_code(exc)
         conn.execute(
             "UPDATE jobs SET state = %s, run_at = now() + make_interval(mins => %s), last_error = %s, locked_by = NULL "
             "WHERE id = %s",
-            ("dead" if dead else "queued", delay, code[:120], job["id"]),
+            ("dead" if dead else "queued", delay, code, job["id"]),
         )
-        log.error("jobs.failed", job_id=job["id"], job_type=job["type"], error_code=code[:120], dead=dead)
+        log.error("jobs.failed", job_id=job["id"], job_type=job["type"], error_code=code, dead=dead)
         if dead and job["type"] in DEAD_HANDLERS:
             try:
                 DEAD_HANDLERS[job["type"]](conn, job["payload"])
