@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  TO: "81296bfded876b2065bde81938800866bce2ff68"
+  TO: "d7de0d77e494bcacf1d504aa827bba2c6de5b6dc"
   OUTCOMES: db/migrations/20261122300900_suggestion_outcomes.sql
 
 jobs:
