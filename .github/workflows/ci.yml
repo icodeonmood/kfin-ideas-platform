@@ -287,6 +287,17 @@ jobs:
           echo "names written before r8 (kept r7 job): $([[ $rc -eq 0 ]] && echo PASS || echo FAILED)" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
 
+      - name: "The IT pack's two reads for step 5d, exactly as IT runs them (names, a time, counts and codes only)"
+        if: ${{ !cancelled() && matrix.keep == 1 }}
+        run: |
+          PG=kfin-ideas-uat-rehearsal-postgres-1
+          date -u '+now, UTC: %d %b %H:%M'; TZ=Asia/Kolkata date '+now, IST: %d %b %H:%M'
+          docker exec $PG psql -U ideas -d ideas -c "SHOW timezone"
+          docker exec $PG psql -U ideas -d ideas -c "SELECT entity, to_char(at AT TIME ZONE 'Asia/Kolkata', 'DD Mon HH24:MI') AS at_ist, after FROM audit_log WHERE action = 'hide.names_backfilled' ORDER BY at" | tee "$RUNNER_TEMP/5d.txt"
+          docker exec $PG psql -U ideas -d ideas -c "SELECT state, attempts, last_error FROM jobs WHERE type = 'hide.names_backfill' ORDER BY id DESC LIMIT 2"
+          [[ "$(grep -c 'job:hide.names_backfill:r8 ' "$RUNNER_TEMP/5d.txt")" == 1 ]] && echo "check ok: step 5d prints one r8 row" \
+            || { echo "check FAILED: step 5d does not print one r8 row"; exit 1; }
+
       - name: "The worker's start lines, for every start, and when the names pass ran"
         if: ${{ !cancelled() }}
         run: |
