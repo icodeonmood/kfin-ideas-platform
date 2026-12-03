@@ -1,12 +1,19 @@
-"""The names backfill (BLD-C252; DEC-142, the product lead's choice of 27 Nov, option B): a one-off pass, with no model
-call, that hides in texts written before r7 the names r7's rules now find, a known given name and surname typed in
-lower case (BLD-C251) and a name written in Devanagari (BLD-C247), each beside another hidden detail in its sentence
-(L-HIDE.detect, DEC-103).
+"""The names backfill (BLD-C252; DEC-142, the product lead's choice of 27 Nov, option B): a pass, with no model call,
+that hides in texts already stored the names today's rules find and the rules of their day did not, each beside
+another hidden detail in its sentence (L-HIDE.detect, DEC-103). It runs once for each set of rules (`RULES`,
+BLD-C263):
 
-- Queued once when the worker starts (`queue_once`, from `service/__main__.py`), under the dedupe key
-  `hide.names_backfill`, and never again once a full run has finished: its audit row `hide.names_backfilled` on
-  `job:hide.names_backfill`. A run limited to some ideas (`payload["ideas"]`, for tests) audits on
-  `job:hide.names_backfill:ideas` and does not count.
+- r7: a known given name and surname typed in lower case (BLD-C251), and a name written in Devanagari (BLD-C247).
+- r8: a name after a title or initials, "Dr. Ramesh Verma" (BLD-C256, BLD-C259), and one written with ऩ, ऱ or ऴ.
+
+How it runs:
+
+- Queued when the worker starts (`queue_once`, from `service/__main__.py`), under the dedupe key
+  `hide.names_backfill`, until a full run with this set of rules has finished: its audit row `hide.names_backfilled` on
+  `job:hide.names_backfill:<RULES>`. r7's row has no rule set in its name, so it does not count for r8. The job's type
+  and dedupe key stay the same for every set: a job left over from the release before is run by this code and counts.
+  A run limited to some ideas (`payload["ideas"]`, for tests) audits on `job:hide.names_backfill:<RULES>:ideas` and
+  does not count.
 - Runs `core._hide` on every sealed text (`idea_words_sealed`, the person's own words, worker only) with the
   gatekeeper left out and without sealing again: no model call, whatever `ai.all` says, and `gatekeeper_done_at` stays
   as it was, so the gatekeeper's re-check of the texts written while the assistant was off (BLD-C231) still runs once
@@ -21,6 +28,8 @@ lower case (BLD-C251) and a name written in Devanagari (BLD-C247), each beside a
   re-check sweep does: a team-up decline reason or a draft's ask is kept under the idea's uuid.
 - Logs and audits counts only: texts read, new details, other copies changed. Safe to run again: a detail hidden
   before is found again with its own vault tag and is not new, so a second run changes nothing.
+- It reads sealed words only. The review desk's own texts, file names and link addresses are kept only as their masked
+  copy, so it never reads them again; a name it finds in an idea's sealed words is still swept into the desk's texts.
 """
 
 from __future__ import annotations
@@ -39,13 +48,16 @@ log = get_logger("hide")
 JOB = "hide.names_backfill"
 DONE = "hide.names_backfilled"  # the audit row that says it has finished
 ACTOR = "system:hide"
-ENTITY = f"job:{JOB}"  # a full run's audit row; a run limited to some ideas audits on SOME
+# The set of name rules the pass applies. Change it whenever the rules in `hide/detect.py` or `pii/detect.py` come to
+# find more names: the pass then runs once more, on the worker's next start (BLD-C263).
+RULES = "r8"
+ENTITY = f"job:{JOB}:{RULES}"  # a full run's audit row; a run limited to some ideas audits on SOME
 SOME = f"{ENTITY}:ideas"
 
 
 def queue_once(conn: Conn) -> int | None:
-    """Queue the backfill unless a full run has finished before, or it is queued or running already (the jobs'
-    dedupe index). Returns the job's id, or None when nothing was queued."""
+    """Queue the backfill unless a full run with this set of rules has finished before, or it is queued or running
+    already (the jobs' dedupe index). Returns the job's id, or None when nothing was queued."""
     if conn.execute(
         "SELECT 1 FROM audit_log WHERE action = %s AND entity = %s LIMIT 1", (DONE, ENTITY)
     ).fetchone():

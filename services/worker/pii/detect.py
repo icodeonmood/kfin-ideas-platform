@@ -188,6 +188,8 @@ def clear_cache() -> None:
 # ---- person names: Presidio + KFin recognisers ---------------------------------------------------------------
 
 
+# Widening what finds a name, here or in the tables under `names/`? Change `RULES` in `hide/backfill.py` too, or the
+# texts already stored keep showing the names only the new rules find (BLD-C263).
 @lru_cache(maxsize=1)
 def _lexicon() -> tuple[frozenset[str], frozenset[str]]:
     def read(name: str) -> frozenset[str]:

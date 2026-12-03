@@ -39,6 +39,8 @@ CONTEXT_CHARS = 40
 # The danda and double danda end a Hindi sentence (BLD-C247): without them a Hindi text is one sentence, and every
 # name in it would hide beside a detail in any other.
 _SENTENCE_END = re.compile(r"[.!?\u0964\u0965]+(?=\s|$)|\n")
+# Widening the rules that find names, here or in `pii/detect.py`? Change `RULES` in `hide/backfill.py` too, or the texts
+# already stored keep showing the names only the new rules find (BLD-C263).
 # BLD-C256: the full stop after a title or an initial just before a name ("Dr. ", "डॉ. ", "A. K. ", "के. ") does not
 # end the name's sentence. A one-letter word ("है.") counts too: that can only hide more, never less.
 # BLD-C259: "Sh.", "Er.", "Adv.", "Km." and "स्व." too. "km." and "adv." can also mean kilometre and advance

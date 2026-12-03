@@ -388,9 +388,9 @@ def hide_recheck(conn: Conn, payload: dict[str, Any]) -> None:
 
 @handler("hide.names_backfill")
 def hide_names_backfill(conn: Conn, payload: dict[str, Any]) -> None:
-    """BLD-C252 (DEC-142): once, with no model call, hide in the texts written before r7 the names r7's rules find
-    (lower case, BLD-C251; Devanagari, BLD-C247) and sweep them into the idea's other copies. Queued at worker start
-    until it has finished once (`hide.backfill.queue_once`); a failure is tried again by the runner, safely."""
+    """BLD-C252 (DEC-142): once for each set of name rules (BLD-C263), with no model call, hide in the texts already
+    stored the names today's rules find and sweep them into the idea's other copies. Queued at worker start until a run
+    with this set has finished (`hide.backfill.queue_once`); a failure is tried again by the runner, safely."""
     from hide import backfill
 
     backfill.run(conn, payload)
