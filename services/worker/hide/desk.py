@@ -19,7 +19,9 @@ the desk reads "Shown, because …" from `hidden_details`. A detail the review d
 the desk hid, cannot be shown: the desk's hide wins (BLD-C066).
 
 `hidden_now` is what is hidden on an idea at this moment. A writer that read the idea earlier (a draft's build, a match)
-masks by it, under hide's lock, before it stores what it made (BLD-C264).
+masks by it, under hide's lock, before it stores what it made (BLD-C264). What a person or the desk chose to hide is
+always masked. What only the rules or the gatekeeper found is masked unless the texts it was made from still show it: the
+rules take some words beside a folio for a name, and only the sentence they were found in has a "Show it".
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ import datetime as dt
 import importlib
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, NamedTuple
 
@@ -355,7 +357,8 @@ def _has_column(conn: Conn, table: str, column: str) -> bool:
 
 @dataclass
 class Swept:
-    copies: int = 0  # texts changed
+    copies: int = 0  # texts changed, the lists among them
+    lists: list[str] = field(default_factory=list)  # the ideas whose stored list of similar ideas changed
     rehidden: int = 0  # the owner's "Show it" undone because the desk hid the same value
 
 
@@ -404,16 +407,18 @@ def mask_preview(match: dict[str, Any], fn: Callable[[str], str]) -> dict[str, A
     return out
 
 
-def _sweep_previews(conn: Conn, idea_uuid: str, fn: Callable[[str], str], *, on: str | None = None) -> int:
+def _sweep_previews(
+    conn: Conn, idea_uuid: str, fn: Callable[[str], str], *, on: str | None = None
+) -> list[str]:
     """The previews of this idea that others keep: a draft's similar part holds each match's title, a sentence of its
     summary and what its sharer looks for, and the part stays after Send. `on`: that one idea's list only. Locked in
     uuid order, this idea's own list among them, so two sweeps over the same lists wait for each other rather than
-    deadlock. Returns how many lists changed. Runs under hide's lock on `idea_uuid`."""
+    deadlock. Returns the ideas whose list changed. Runs under hide's lock on `idea_uuid`."""
     row = conn.execute("SELECT idea_id FROM ideas WHERE id = %s", (idea_uuid,)).fetchone()
     if row is None or not row["idea_id"]:
-        return 0  # never shared: nobody has a preview of it
+        return []  # never shared: nobody has a preview of it
     ref = str(row["idea_id"])
-    changed = 0
+    changed: list[str] = []
     for kept in conn.execute(
         "SELECT idea_uuid, value FROM idea_parts WHERE key = 'similar' AND (idea_uuid = %(own)s OR value @> %(has)s) "
         "AND (%(on)s::uuid IS NULL OR idea_uuid = %(on)s::uuid) ORDER BY idea_uuid FOR UPDATE",
@@ -426,8 +431,24 @@ def _sweep_previews(conn: Conn, idea_uuid: str, fn: Callable[[str], str], *, on:
                 "UPDATE idea_parts SET value = %s WHERE idea_uuid = %s AND key = 'similar'",
                 (_jsonb(new), kept["idea_uuid"]),
             )
-            changed += 1
+            changed.append(str(kept["idea_uuid"]))
     return changed
+
+
+def own_lines(conn: Conn, idea_uuid: str) -> str:
+    """What everyone can read of an idea, as it is now: its title, its summary and the line about what its sharer looks
+    for. A draft's title and summary are in its panel. Its previews and the reasons of its matches are made from these."""
+    row = conn.execute(
+        "SELECT i.title, coalesce(i.summary, i.canvas->>'neutral_summary') AS summary, i.helper_text, "
+        "CASE WHEN i.status = 'draft' THEN p.value END AS panel FROM ideas i "
+        "LEFT JOIN idea_parts p ON p.idea_uuid = i.id AND p.key = 'title' WHERE i.id = %s",
+        (idea_uuid,),
+    ).fetchone()
+    if row is None:
+        return ""
+    panel = row["panel"] if isinstance(row["panel"], dict) else {}
+    lines = (panel.get("title") or row["title"], panel.get("summary") or row["summary"], row["helper_text"])
+    return "\n".join(str(t) for t in lines if t)
 
 
 def settle_preview(conn: Conn, idea_uuid: str, kept_on: str) -> None:
@@ -438,7 +459,7 @@ def settle_preview(conn: Conn, idea_uuid: str, kept_on: str) -> None:
         lock(conn, idea_uuid)
         now = hidden_now(conn, idea_uuid)
         if now.values:
-            _sweep_previews(conn, idea_uuid, now.mask, on=kept_on)
+            _sweep_previews(conn, idea_uuid, now.masker(partial(own_lines, conn, idea_uuid)), on=kept_on)
 
 
 # ---- team-up texts: a note, the lead's reason, a draft's ask (lane F's, BLD-F097) -----------------------------
@@ -521,7 +542,8 @@ def _sweep(
         return detect.mask_in(t, value, masked)[0]
 
     # 0. The previews of this idea that others keep. First, because it locks rows of several ideas, in uuid order.
-    out.copies += _sweep_previews(conn, idea_uuid, masker)
+    out.lists = _sweep_previews(conn, idea_uuid, masker)
+    out.copies += len(out.lists)
 
     def plain(source: str, source_id: str) -> None:
         if not again:
@@ -982,17 +1004,28 @@ class HiddenValue(NamedTuple):
     kind: str
     value: str
     found_by: str
+    chosen: bool  # a person or the review desk chose to hide it; the rest was only found
 
 
 @dataclass(frozen=True)
 class HiddenNow:
     values: tuple[HiddenValue, ...]  # the longest first, so a full name is masked before a part of it
-    still_shown: int  # hidden in one place and shown by the sharer in another: left as the sharer chose
+    still_shown: (
+        int  # chosen to be hidden in one place and shown by the sharer in another: left as the sharer chose
+    )
 
-    def mask(self, text: str) -> str:
-        for v in self.values:
-            text = detect.mask_in(text, v.value, detect.mask(v.kind, v.value))[0]
-        return text
+    def masker(self, source: Callable[[], str]) -> Callable[[str], str]:
+        """Masks these values in a text made from `source` (read only when needed): always what was chosen, and what
+        was only found unless `source` itself still shows it."""
+        said = source() if any(not v.chosen for v in self.values) else ""
+        values = [v for v in self.values if v.chosen or not detect.value_places(said, v.value)]
+
+        def mask(text: str) -> str:
+            for v in values:
+                text = detect.mask_in(text, v.value, detect.mask(v.kind, v.value))[0]
+            return text
+
+        return mask
 
 
 def _sharer(idea: dict[str, Any]) -> str | None:
@@ -1016,32 +1049,58 @@ def _shown(conn: Conn, idea: dict[str, Any], by: str | None) -> list[tuple[dict[
     ]
 
 
+def _hidden_rows(conn: Conn, idea_uuid: str) -> list[tuple[str, HiddenValue]]:
+    """Every hidden detail on the idea with a value, by its vault tag, the desk's first for a tag. `chosen`: the desk hid
+    it, or someone pressed "Hide it" on it (a `hide.rehidden` audit row names it)."""
+    rows = conn.execute(
+        "SELECT d.vault_tag, d.kind, d.found_by, d.found_by = 'reviewer' OR EXISTS (SELECT 1 FROM audit_log a "
+        "WHERE a.entity = 'idea:' || d.idea_uuid::text AND a.action = 'hide.rehidden' "
+        "AND a.after->>'hidden_id' = d.id::text) AS chosen FROM hidden_details d "
+        "WHERE d.idea_uuid = %s AND d.state = 'hidden' AND d.vault_tag IS NOT NULL "
+        "ORDER BY d.vault_tag, d.found_by <> 'reviewer', d.kind, d.found_by",
+        (idea_uuid,),
+    ).fetchall()
+    if not rows:
+        return []
+    real = vault.mapping(conn, scope_for(idea_uuid))
+    return [
+        (tag, HiddenValue(str(r["kind"]), real[tag][1], str(r["found_by"]), bool(r["chosen"])))
+        for r in rows
+        if (tag := str(r["vault_tag"])) in real
+    ]
+
+
+def _sharer_shows(conn: Conn, idea: dict[str, Any], hidden: list[tuple[str, HiddenValue]]) -> list[str]:
+    """The values the sharer shows on the idea, without those the review desk hid: its hide wins (BLD-C066)."""
+    desks = [v.value for _, v in hidden if v.found_by == "reviewer"]
+    return [
+        value
+        for _, value in _shown(conn, idea, _sharer(idea))
+        if not any(detect.same_value(d, value) for d in desks)
+    ]
+
+
 def hidden_now(conn: Conn, idea_uuid: str) -> HiddenNow:
     """Every value with a hidden detail on the idea and none its sharer still shows: a title, a part or a reason made
     from the sharer's words must not hold it. The same value found as two kinds has two vault tags, so values are
     compared, not tags. Empty when the idea is gone. Never leaves the worker."""
-    rows = conn.execute(
-        "SELECT DISTINCT vault_tag, kind, found_by FROM hidden_details WHERE idea_uuid = %s AND state = 'hidden' "
-        "AND vault_tag IS NOT NULL ORDER BY vault_tag, kind, found_by",
-        (idea_uuid,),
-    ).fetchall()
+    rows = _hidden_rows(conn, idea_uuid)
     if not rows:
         return HiddenNow((), 0)
-    idea = idea_row(conn, idea_uuid)
-    shown = [value for _, value in _shown(conn, idea, _sharer(idea))]
-    real = vault.mapping(conn, scope_for(idea_uuid))
-    hidden: dict[str, HiddenValue] = {}
+    chosen = [v.value for _, v in rows if v.chosen]
+    shown = _sharer_shows(conn, idea_row(conn, idea_uuid), rows)
+    by_tag: dict[str, HiddenValue] = {}
+    for tag, v in rows:
+        by_tag.setdefault(tag, v)
+    hidden: list[HiddenValue] = []
     still_shown = 0
-    for r in rows:
-        tag = str(r["vault_tag"])
-        if tag not in real or tag in hidden:
-            continue
-        value = real[tag][1]
-        if any(detect.same_value(value, s) for s in shown):
-            still_shown += 1
-            continue
-        hidden[tag] = HiddenValue(str(r["kind"]), value, str(r["found_by"]))
-    return HiddenNow(tuple(sorted(hidden.values(), key=lambda v: -len(v.value))), still_shown)
+    for v in by_tag.values():
+        was_chosen = any(detect.same_value(v.value, c) for c in chosen)
+        if any(detect.same_value(v.value, s) for s in shown):
+            still_shown += was_chosen
+        else:
+            hidden.append(v._replace(chosen=was_chosen))
+    return HiddenNow(tuple(sorted(hidden, key=lambda v: -len(v.value))), still_shown)
 
 
 def lock_copies(conn: Conn, idea_uuid: str) -> None:
@@ -1085,9 +1144,8 @@ def hide_again(conn: Conn, idea_uuid: str, hid: str, *, by: str) -> dict[str, An
             done.append(now)
         updated, others = done[0], done[1:]
         copies = 0
-        if value is not None and not any(
-            detect.same_value(value, s) for _, s in _shown(conn, idea, _sharer(idea))
-        ):
+        shown_by_sharer = _sharer_shows(conn, idea, _hidden_rows(conn, idea_uuid))
+        if value is not None and not any(detect.same_value(value, s) for s in shown_by_sharer):
             copies = _sweep(
                 conn, idea_uuid, value, str(updated["kind"]), found_by=str(updated["found_by"]), again=True
             ).copies

@@ -25,6 +25,7 @@ import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Literal
 
 from core import killswitch
@@ -407,12 +408,15 @@ def plain_reason(strength: Strength) -> str:
 
 def _hide_now(conn: Conn, idea_uuid: str) -> Callable[[str], str] | None:
     """Masks what is hidden on the idea at this moment, with hide's lock on it held until this transaction ends; None
-    when someone else holds that lock. Only tried, never waited for: by the time a match saves it holds rows of the
+    when someone else holds that lock. What was only found stays where the idea's own lines, which the reason is made
+    from, still show it (`HiddenNow.masker`). Only tried, never waited for: by the time a match saves it holds rows of the
     search index, and the check after Send takes hide's lock first and those rows second (BLD-C264)."""
     from hide import core, desk  # hide is not loaded for the preview's users
 
     key = str(uuid.UUID(str(idea_uuid)))
-    return desk.hidden_now(conn, key).mask if core.try_lock(conn, key) else None
+    if not core.try_lock(conn, key):
+        return None
+    return desk.hidden_now(conn, key).masker(partial(desk.own_lines, conn, key))
 
 
 def _reasons_now(conn: Conn, idea_uuid: str, found: list[Found]) -> None:

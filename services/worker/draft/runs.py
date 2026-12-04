@@ -19,6 +19,7 @@ from __future__ import annotations
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, wait
+from functools import partial
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -407,14 +408,22 @@ def _settle_previews(conn: Conn, idea_uuid: str, matches: Any) -> None:
                 )  # fmt: skip
 
 
+def _said_now(conn: Conn, idea_uuid: str) -> str:
+    """The person's masked messages as they are now, with their English copies: what a part is built from."""
+    return "\n".join(t for w in words(conn, idea_uuid) for t in (w["text"], w.get("english")) if t)
+
+
 def _as_hidden_now(
     conn: Conn, idea_uuid: str, key: str, value: Any, why: str | None, quote: str | None
 ) -> tuple[Any, str | None, str | None]:
     """One part's result with every value hidden on the idea at this moment masked in it, for the caller to write in
     the same transaction, under hide's lock. Only free text: who, area and value hold labels of our own lists. A title
     or summary the person set is theirs: it is taken from the row as it is now, where "Hide it" may have masked it
-    since this run read it. The previews of other ideas are masked by what is hidden on each of those."""
-    hide = hide_desk.hidden_now(conn, idea_uuid).mask
+    since this run read it. The previews of other ideas are masked by what is hidden on each of those. A value that was
+    only found, not chosen, stays where its source still shows it (`HiddenNow.masker`): the person's masked messages for
+    what was built from them, an idea's own lines for its preview and its reason."""
+    hidden = hide_desk.hidden_now(conn, idea_uuid)
+    hide = hidden.masker(lambda: _said_now(conn, idea_uuid))
     if key == "title" and isinstance(value, dict):
         theirs = parts.pinned_fields(value)
         if theirs:
@@ -428,8 +437,10 @@ def _as_hidden_now(
     elif key == "often" and isinstance(value, str):
         value = hide(value)
     elif key == "similar" and isinstance(value, list):
+        hide = hidden.masker(partial(hide_desk.own_lines, conn, idea_uuid))
         hides = {
-            ref: hide_desk.hidden_now(conn, other).mask for ref, other in _preview_ideas(conn, value).items()
+            ref: hide_desk.hidden_now(conn, other).masker(partial(hide_desk.own_lines, conn, other))
+            for ref, other in _preview_ideas(conn, value).items()
         }
         value = [
             hide_desk.mask_preview(m, hides.get(str((m.get("idea") or {}).get("id")), lambda t: t))
