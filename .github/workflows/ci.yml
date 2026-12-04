@@ -73,26 +73,26 @@ jobs:
           make migrate
           cd services/worker
           go() {
-            for seed in 34 35 36 37 38 39; do
+            for seed in 41 42 43 44 45 46; do
               SEQ_SEED=$seed SEQ_N=300 SEQ_OUT=/tmp/$1-$seed.jsonl uv run --frozen pytest -q -x tests/test_a_c265_sequences.py > /tmp/$1-$seed.log 2>&1 &
             done
             wait
             tail -n 25 /tmp/$1-*.log
           }
           go new
-          # before: train 62's hiding code (eff107c9), then r8's hiding rules (e839a4ee)
+          # before: train 64's hiding code (8599b4c2), then r8's hiding rules (e839a4ee)
           git rm -rq --cached hide pii > /dev/null; rm -rf hide pii
-          git fetch -q --depth=1 origin eff107c9d92ea3c5fd65f8eefe29a06c38985da5
+          git fetch -q --depth=1 origin 8599b4c29115a7d135895822f8b015c478b65c15
           git checkout -q FETCH_HEAD -- .
           git status --short | head -40
-          go t62
+          go t64
           git rm -rq --cached hide pii > /dev/null; rm -rf hide pii
           git fetch -q --depth=1 origin e839a4ee4aec284018c5400416840134990db28a
           git checkout -q FETCH_HEAD -- .
           git status --short | head -40
           go r8
-          for seed in 34 35 36 37 38 39; do
-            echo "######## seed $seed, train 62 against C277"; uv run --frozen python tests/a_c265_compare.py /tmp/t62-$seed.jsonl /tmp/new-$seed.jsonl
+          for seed in 41 42 43 44 45 46; do
+            echo "######## seed $seed, train 64 against C277"; uv run --frozen python tests/a_c265_compare.py /tmp/t64-$seed.jsonl /tmp/new-$seed.jsonl
             echo "######## seed $seed, r8's rules against C277"; uv run --frozen python tests/a_c265_compare.py /tmp/r8-$seed.jsonl /tmp/new-$seed.jsonl
           done
 
