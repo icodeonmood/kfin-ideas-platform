@@ -276,9 +276,12 @@ def execute(run_id: str) -> None:
             k for k in run["parts"] if k in waiting and (k == "similar" or (ai and k in parts.AGENT_PARTS))
         ]
         futures = [_PART_POOL.submit(_run_part, run_id, idea_uuid, k, said) for k in todo]
-        _, pending = wait(futures, timeout=RUN_TIMEOUT_S)
+        done, pending = wait(futures, timeout=RUN_TIMEOUT_S)
         for f in pending:
             f.cancel()
+        for f in done:
+            if (failed := f.exception()) is not None:
+                log.error("draft.part_error", run_id=run_id, error_type=type(failed).__name__)
         for k in todo:  # a part that never answered is settled, not left spinning
             _settle(conn, idea_uuid, k, run_id)
         finish(conn, run_id, before=before)
@@ -393,7 +396,15 @@ def _settle_previews(conn: Conn, idea_uuid: str, matches: Any) -> None:
     """The stored list checked once more against each idea in it, one at a time under that idea's hide lock, with no
     other lock held: that idea's own check after Send can hold it for seconds, and nobody else may wait for it."""
     for other in sorted(_preview_ideas(conn, matches).values()):
-        hide_desk.settle_preview(conn, other, idea_uuid)
+        for attempt in (1, 2):
+            try:
+                hide_desk.settle_preview(conn, other, idea_uuid)
+                break
+            except Exception as exc:  # the other ideas in the list are still checked
+                log.error(
+                    "draft.preview_not_settled", idea_id=idea_uuid, other_idea_id=other,
+                    error_type=type(exc).__name__, attempt=attempt,
+                )  # fmt: skip
 
 
 def _as_hidden_now(

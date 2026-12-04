@@ -12,6 +12,7 @@ Synthetic values, made up for each test (non-negotiable 11). What each test make
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 import threading
 import time
@@ -838,3 +839,21 @@ def test_bld_c264_a_draft_keeps_no_note_and_no_comparison_in_its_similar_list(
     # Check it and the review desk ask for their own list, and still get both.
     (asked,) = matches_for(db, p["near"], Viewer.of(db, p["near_uid"])) or []
     assert asked["my_request"]["note"] == note and value in str(asked["idea"]["compare"])
+
+
+def test_bld_c264_a_part_that_breaks_is_in_the_log_without_its_words(
+    hdb: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    db = hdb
+    caplog.set_level(logging.DEBUG)
+    value, _ = _value("name")
+    run_id = _similar_run(db, _pair(db, value)["near"])
+
+    def breaks(*_a: Any) -> None:
+        raise RuntimeError(value)
+
+    monkeypatch.setattr(runs, "_run_part", breaks)
+    runs.execute(run_id)
+    broke = [str(r.__dict__) for r in caplog.records if "draft.part_error" in str(r.__dict__)]
+    assert len(broke) == 1 and run_id in broke[0] and "RuntimeError" in broke[0]
+    assert all(value not in str(r.__dict__) for r in caplog.records)
