@@ -122,6 +122,9 @@ export interface FileItem {
    * that failed has no `view_url` (non-negotiables 4 and 8). Null for an old file whose personal-data check never
    * ran (DEC-127), read as "Checked" as before. */
   check?: FileCheck | null;
+  /** DEC-107, BLD-B297: the checks found a customer detail. In the conversation only the review desk, the Ones Committee
+   * and the person who added the file get such a row; the last of them gets C-FILE.row's line as `problem` too. */
+  customer_detail?: boolean;
 }
 
 /** DEC-144 (2), BLD-B286: the worker's `attachments.files.file_check` for a listed file. */

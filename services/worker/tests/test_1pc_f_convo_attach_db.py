@@ -253,7 +253,8 @@ def test_dec_129_bld_f062_the_crew_reads_and_opens_the_conversations_checked_fil
         {"text": "The call log.", "file_ids": [att, old, later]},
         at=fx.at(21, 10),
     )
-    # A later check finds a customer detail in a file already sent (DEC-127 (1)): it leaves every reader's message.
+    # A later check finds a customer detail in a file already sent (DEC-127 (1)): only the person who added it, the desk
+    # and the committee keep its row (BLD-B297).
     db.execute("UPDATE attachments SET file_state = 'personal_data_found' WHERE id = %s", (later,))
     set_id = fx.question_set(db, idea, meera, ("evidence",), fx.at(21, 9))
     fx.answer_all(db, set_id, kavya, fx.at(21, 9, 30))
@@ -283,11 +284,14 @@ def test_dec_129_bld_f062_the_crew_reads_and_opens_the_conversations_checked_fil
             err = refused(fn, db, fid, meghna["id"])
             assert (err.status, err.code) == (404, "not_found"), (fn.__name__, fid)
 
-    # The sharer still gets the file from before the cut-over; the build team gets no file at all.
+    # The sharer still gets the file from before the cut-over, and their own found file, marked (BLD-B297); the build
+    # team gets no file at all.
     [mine] = [
         e for e in conversation(db, idea["idea_id"], kavya["id"], at=NOW)["entries"] if e["type"] == "message"
     ]
-    assert [f["id"] for f in mine["files"]] == [att, old]
+    assert [(f["id"], "customer_detail" in f) for f in mine["files"]] == [
+        (att, False), (old, False), (later, True),
+    ]  # fmt: skip
     built = conversation(db, idea["idea_id"], arjun["id"], at=NOW)
     assert all(e.get("files", []) == [] for e in built["entries"] if e["type"] == "message")
     for e in built["entries"]:
