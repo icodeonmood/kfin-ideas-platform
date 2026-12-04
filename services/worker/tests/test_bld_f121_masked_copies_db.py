@@ -173,7 +173,7 @@ def test_bld_f121_a_merges_note_waits_for_the_locks_of_both_its_ideas(
 ) -> None:
     """It is read on both, and a sweep of either one writes it."""
     merging.desk_merge(db, cast["idea"]["idea_id"], cast["meera"]["id"],
-                       {"other_idea_id": cast["ravis"]["idea_id"], "lead": "this", "note": "You both found it."},
+                       {"other_idea_id": cast["ravis"]["idea_id"], "lead": "this", "note": "You both found the same gap."},
                        T)  # fmt: skip
     lead, joined = str(cast["idea"]["id"]), str(cast["ravis"]["id"])
     (t,) = [t for t in tr.stored(db, [lead]) if t.table == "merges"]
