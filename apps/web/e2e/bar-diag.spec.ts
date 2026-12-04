@@ -1,78 +1,100 @@
-/** BLD-D047 side measurement (throwaway, never lands): which pages scroll sideways between 641 and 1024 px, and what
- * sticks out. Class names and numbers only. Synthetic words only. */
-import { expect, test, type Page } from "@playwright/test";
+/** Side measurement for BLD-D048 (throwaway, never lands): which staff and Ones pages scroll sideways between 600 and
+ * 1280 px on main's own code, and what sticks out. Class names and numbers only; the CI stack's synthetic demo people. */
+import { test, type Browser, type Page } from "@playwright/test";
 
-import { PERSONAS, signIn } from "./helpers";
+import { signIn } from "./helpers";
 
-const WIDTHS = [600, 641, 680, 720, 768, 800, 840, 860, 880, 900, 960, 1024, 1280];
-const WORDS = "Synthetic: the redemption SMS only gives a code, so investors call the branch to ask what it means.";
+const WIDTHS = [600, 641, 680, 720, 768, 800, 844, 880, 960, 1024, 1280];
 
 test.skip(({ viewport }) => viewport?.width !== 1280, "the tests set their own widths");
+test.describe.configure({ timeout: 300_000 });
 
-async function measure(page: Page, name: string) {
+async function measure(page: Page, who: string, asked: string) {
+  await page.waitForTimeout(1_500);
+  const at = new URL(page.url()).pathname.replace(/IDEA-[0-9-]+|[0-9a-f-]{36}/, ":id");
+  const wide: string[] = [];
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 740 });
     await page.waitForFunction((w) => window.innerWidth === w, width);
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(300);
     const r = await page.evaluate(() => {
       const root = document.documentElement;
       const over = root.scrollWidth - root.clientWidth;
-      if (over <= 0) return { over, out: [] as string[] };
+      if (over <= 0) return null;
+      // What widens the page: it ends past the window, and no box around it clips or scrolls it.
+      const clipped = (el: HTMLElement) => {
+        for (let p = el.parentElement; p && p !== document.body; p = p.parentElement)
+          if (getComputedStyle(p).overflowX !== "visible") return true;
+        return false;
+      };
       const out = Array.from(document.querySelectorAll<HTMLElement>("body *"))
-        .filter((el) => el.getBoundingClientRect().right > root.clientWidth + 1 && el.offsetWidth > 1)
-        .slice(0, 8)
-        .map((el) => `${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]}@${Math.round(el.getBoundingClientRect().right)}`);
-      return { over, out };
+        .filter((el) => el.getBoundingClientRect().right > root.clientWidth + 1 && !clipped(el))
+        .filter((el) => getComputedStyle(el).position !== "fixed")
+        .slice(0, 6)
+        .map(
+          (el) =>
+            `${el.tagName.toLowerCase()}.${String(el.className).split(" ")[0]}@${Math.round(el.getBoundingClientRect().right)}`,
+        );
+      return `over=${over} ${out.join(" ")}`;
     });
-    console.log(`BAR ${name} ${width} over=${r.over} ${r.out.join(" ")}`);
+    if (r) wide.push(`${width}: ${r}`);
   }
   await page.setViewportSize({ width: 1280, height: 740 });
+  const name = `PAGE ${who} asked=${asked} at=${at}`;
+  console.log(wide.length ? `${name} WIDE\n${wide.map((w) => `  WIDE ${w}`).join("\n")}` : `${name} fits at all ${WIDTHS.length}`);
 }
 
-test("which pages scroll sideways", async ({ page }) => {
-  test.setTimeout(400_000);
-  const id = `SYN-BD${Date.now().toString(36).toUpperCase()}`;
-  await signIn(page, id, { employeeId: id, email: `${id.toLowerCase()}@kfintech.example`, name: "Synthetic Bar" });
-  for (const path of ["/home", "/share?new=1", "/wall", "/my-ideas", "/inbox", "/crew", "/journey", "/profile", "/how-it-works"]) {
-    await page.goto(path);
-    await page.waitForLoadState("networkidle").catch(() => undefined);
-    await measure(page, path);
+async function walk(browser: Browser, who: string, paths: string[], follow: [string, string][] = []) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 740 } });
+  const page = await ctx.newPage();
+  try {
+    await signIn(page, who);
+    for (const path of paths) {
+      await page.goto(path);
+      await measure(page, who, path);
+    }
+    for (const [from, link] of follow) {
+      await page.goto(from);
+      await page.waitForTimeout(1_500);
+      const href = await page.evaluate((s) => document.querySelector(s)?.getAttribute("href") ?? null, link);
+      if (!href) {
+        console.log(`PAGE ${who} from=${from} no link ${link}`);
+        continue;
+      }
+      await page.goto(href);
+      await measure(page, who, `${from} > ${link}`);
+    }
+  } finally {
+    await ctx.close();
   }
-  await page.goto("/share?new=1");
-  const box = page.getByRole("textbox", { name: /^(Describe the problem|For example: )/ });
-  await box.fill(WORDS);
-  await expect(page.getByText("Enter starts your draft. Shift and Enter for a new line.")).toBeVisible();
-  await box.press("Enter");
-  await page.waitForURL(/\/share\/[0-9a-f-]{36}$/);
-  const draft = new URL(page.url()).pathname.split("/").pop()!;
-  await page.waitForTimeout(8_000);
-  await measure(page, "/share/:id");
-  await page.goto(`/share/${draft}/check`);
-  await page.getByRole("button", { name: "Change the title", exact: true }).waitFor();
-  await measure(page, "/share/:id/check");
-  const sorted = await page.request.patch(`/api/drafts/${draft}/sorting`, {
-    data: { affects: ["Investors"], kind: "problem", area: "Investor service", brings: ["saves_time"], confirm: true },
-  });
-  console.log("BAR sorted", sorted.status());
-  await page.reload();
-  await page.getByRole("button", { name: /^(?:\d )?Send it\b/ }).click();
-  await page.getByRole("button", { name: "Submit" }).click();
-  await page.waitForURL(/\/ideas\/IDEA-/);
-  const idea = new URL(page.url()).pathname;
-  await page.waitForTimeout(2_000);
-  await measure(page, "/ideas/:id");
-  await page.goto(`${idea}/edit`);
-  await page.waitForTimeout(2_000);
-  await measure(page, "/ideas/:id/edit");
-  await page.goto(`${idea}/conversation`);
-  await page.waitForTimeout(2_000);
-  await measure(page, "/ideas/:id/conversation");
+}
+
+test("review desk and admin", async ({ browser }) => {
+  await walk(
+    browser,
+    "SYN-10002",
+    ["/desk?tab=to_review", "/desk?tab=waiting", "/desk?tab=decided"],
+    [["/desk?tab=to_review", "a.rd-title"], ["/desk?tab=decided", "a.rd-title"]],
+  );
+  await walk(browser, "SYN-10006", ["/admin", "/launch", "/delivery", "/ember/compose"]);
 });
 
-test("the desk", async ({ page }) => {
-  test.setTimeout(200_000);
-  await signIn(page, PERSONAS.reviewer);
-  await page.goto("/review");
-  await page.waitForTimeout(2_000);
-  await measure(page, "/review");
+test("committee and delivery", async ({ browser }) => {
+  await walk(
+    browser,
+    "SYN-10004",
+    ["/committee", "/committee?tab=decided", "/delivery"],
+    [["/committee", "a.rd-title"], ["/delivery", 'a[href^="/delivery/"]']],
+  );
+  await walk(browser, "SYN-10008", ["/delivery", "/one"], [["/delivery", 'a[href^="/delivery/"]']]);
+});
+
+test("Ones", async ({ browser }) => {
+  await walk(
+    browser,
+    "SYN-10010",
+    ["/one", "/profile", "/constellation", "/ember"],
+    [["/one", 'a[href^="/ones/"]'], ["/ember", 'a[href^="/ember/"]']],
+  );
+  await walk(browser, "SYN-10004", ["/constellation"], [["/constellation", 'a[href^="/ones/"]']]);
 });
