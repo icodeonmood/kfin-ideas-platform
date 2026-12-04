@@ -14,7 +14,17 @@ import pytest
 from hide import backfill, show
 from hide import detect as hide_detect
 from hide.core import scope_for
-from tests.test_hide_store import count, hdb, idea, made_up, masked_message, message, person, sealed_done
+from tests.test_hide_store import (
+    count,
+    hdb,
+    idea,
+    made_up,
+    masked_message,
+    message,
+    pass_counts,
+    person,
+    sealed_done,
+)
 
 pytestmark = pytest.mark.stack
 
@@ -71,12 +81,12 @@ def test_bld_c252_dec142_the_backfill_hides_a_name_r6_left_visible_with_no_model
         ).fetchone()
         # A run limited to some ideas audits apart from a full one, so it never stops the worker's run.
         assert audit["actor"] == "system:hide" and audit["entity"] == backfill.SOME
-        assert set(audit["after"]) == {"texts", "details", "other_copies"}  # counts only, never a value
+        assert set(audit["after"]) == set(pass_counts())  # counts only, never a value
 
         # Safe to run again: the same details, the same masked copies.
         details, masked = _details(db, iid), (masked_message(db, first), masked_message(db, second))
         again = backfill.run(db, {"ideas": [iid]})
-        assert again == {"texts": 2, "details": 0, "other_copies": 0}
+        assert again == pass_counts(texts=2)
         assert (
             _details(db, iid) == details and (masked_message(db, first), masked_message(db, second)) == masked
         )
@@ -120,7 +130,7 @@ def test_bld_c252_a_detail_the_person_chose_to_show_stays_shown(
     assert (kept["state"], kept["reason"], kept["found_by"]) == ("shown", "internal_reference", "gatekeeper")
     seen = masked_message(db, mid)
     assert ref in seen and "ravi kumar" not in seen and pan not in seen
-    assert backfill.run(db, {"ideas": [iid]}) == {"texts": 1, "details": 0, "other_copies": 0}
+    assert backfill.run(db, {"ideas": [iid]}) == pass_counts(texts=1)
     assert masked_message(db, mid) == seen
 
 
@@ -145,7 +155,7 @@ def test_bld_c252_queued_once_until_a_full_run_has_finished(
         assert backfill.queue_once(db) is not None
         db.execute("DELETE FROM jobs WHERE type = %s AND state = 'queued'", (backfill.JOB,))
         # A full run, every text stood in for (the test database holds other tests' texts): it finishes, and says so.
-        monkeypatch.setattr(backfill, "_one", lambda *_a, **_k: None)
-        assert backfill.run(db, {}) == {"texts": 0, "details": 0, "other_copies": 0}
+        monkeypatch.setattr(backfill, "_tried", lambda *_a, **_k: None)  # reads no text
+        assert backfill.run(db, {}) == pass_counts()
     assert backfill.queue_once(db) is None
     assert count(db, "SELECT count(*) AS n FROM jobs WHERE type = %s AND state = 'queued'", backfill.JOB) == 0

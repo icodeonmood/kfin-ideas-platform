@@ -180,6 +180,13 @@ def masked_in(conn: Any, table: str, row_id: str) -> str:
     return text
 
 
+def pass_counts(**some: int) -> dict[str, int]:
+    """What the stored-words pass (`hide.backfill.run`) returns when these are its only counts above 0."""
+    from hide.backfill import COUNTS
+
+    return dict.fromkeys(COUNTS, 0) | some
+
+
 def test_l_hide_rules_3_4_the_masked_copy_is_all_others_get_and_no_value_is_stored_in_clear(hdb: Any) -> None:
     db = hdb
     FOLIO, PAN, PHONE, WORDS = made_up()

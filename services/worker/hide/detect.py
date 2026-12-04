@@ -143,7 +143,8 @@ def _masks_in(text: str) -> list[Found]:
 
 def _clear_of(text: str, start: int, end: int, masks: list[Found]) -> list[tuple[int, int]]:
     """The pieces of a name's place outside the masks: the rules can read "Kiran Rao Phone ••••10" as one name. Not a piece
-    with only the words people say beside a number: "Folio 12345678/89" is stored as "Folio Folio ••••89"."""
+    with only the words people say beside a number ("Folio 12345678/89" is stored as "Folio Folio ••••89"), or with no
+    letter and fewer than five digits ("4/7"): a longer number may be a customer's, after a mask someone typed."""
     from pii.detect import _ordinary
 
     pieces = [(start, end)]
@@ -155,7 +156,12 @@ def _clear_of(text: str, start: int, end: int, masks: list[Found]) -> list[tuple
     trimmed = [
         (s + len(p) - len(p.lstrip()), e - len(p) + len(p.rstrip())) for s, e in pieces if (p := text[s:e])
     ]
-    return [(s, e) for s, e in trimmed if {w.casefold() for w in word.findall(text[s:e])} - ordinary]
+    words = [(s, e, {w.casefold() for w in word.findall(text[s:e])} - ordinary) for s, e in trimmed]
+    return [
+        (s, e)
+        for s, e, said in words
+        if said and (any(ch.isalpha() for ch in text[s:e]) or sum(ch.isdigit() for ch in text[s:e]) > 4)
+    ]
 
 
 def noun(kind: str, *, article: bool = False) -> str:
@@ -361,6 +367,33 @@ def in_name_tables(value: str) -> bool:
     return False
 
 
+def _full_names(text: str) -> list[tuple[int, int]]:
+    """The places of the given names with their surnames that our tables know."""
+    from pii.detect import _devanagari_people, _name_pairs
+
+    hindi = [(s, e) for s, e, _ in _devanagari_people(text) if in_name_tables(text[s:e])]
+    return sorted({*_name_pairs(text), *hindi})
+
+
+def names_in(value: str, shown: Iterable[str] = ()) -> list[str]:
+    """The full names inside a longer one the rules found. The name model reads "Jaipur Sunita Joshi 62…21" as one name, and
+    the idea's other texts say "Sunita Joshi" (BLD-C272). They are looked for there beside the value itself, never "Jaipur"
+    or a first name alone. "Asha Farhan Qureshi" can be two people, so the name from its last given name on is looked for as
+    well. Not a name inside one of `shown`, what the person shows: that one would be hidden in part."""
+    from pii.detect import _deva_lexicon, _deva_tokens, _latin_words, _lexicon
+
+    names: list[str] = []
+    for s, e in _full_names(value):
+        name = value[s:e]
+        words = ((_latin_words(name), _lexicon()[0]), (_deva_tokens(name), _deva_lexicon()[0]))
+        last = name[max((at for said, given in words for at, _, w in said[:-1] if w in given), default=0) :]
+        names += [name, last] if in_name_tables(last) else [name]
+    keep = list(shown)
+    return [
+        n for n in dict.fromkeys(names) if n != value.strip() and not any(value_places(k, n) for k in keep)
+    ]
+
+
 def carried_finds(text: str, carried: Mapping[str, tuple[str, str]]) -> list[Found]:
     """Every place of a carried value, as whole words in any case. One exception: a name of one word hidden with a capital
     ("Asha") is found only where it has one, because the same word in lower case can be an ordinary one ("mujhe asha
@@ -472,15 +505,26 @@ def _initials(text: str, f: Found, over: list[Found]) -> list[Found]:
     ]
 
 
-def _named(f: Found) -> list[Found]:
+def _named(f: Found, *, read: bool = False) -> list[Found]:
     """`f` without the everyday words at its ends: the name model reads "Sunita Joshi rang" as one name. An everyday word has
-    no capital and is no name in our tables; in a script with no capitals, only one or two characters long ("ने")."""
-    from pii.detect import _lexicon, _ordinary
+    no capital and is no name in our tables; in Hindi, it is one of the words that end a name there ("ने") or shorter than
+    three characters. With `read`, the rules read `f` as part of a name, and two characters are one too: "जय" of "जय जोशी"
+    (BLD-C273)."""
+    from pii.detect import _deva_key, _deva_lexicon, _deva_stop, _lexicon, _ordinary
 
     def everyday(w: str) -> bool:
-        if w != w.lower() or any(w in table for table in _lexicon()):
+        key = _deva_key(w)
+        if key in _deva_stop():
+            return True
+        if (
+            w != w.lower()
+            or any(w in table for table in _lexicon())
+            or any(key in table for table in _deva_lexicon())
+        ):
             return False
-        return w != w.upper() or (len(w) < 3 and not w.isdigit())
+        if w != w.upper():
+            return True
+        return len(w) < 3 and not w.isdigit() and not (read and re.fullmatch(_INITIAL, w) is None)
 
     word, _ = _ordinary()
     kept = [w for w in word.finditer(f.value) if not everyday(w.group())]
@@ -499,7 +543,7 @@ def _outside(text: str, people: Iterable[Found], finds: list[Found]) -> list[Fou
         if not over:
             out.append(name)
             continue
-        out += [named for part in _parts(name, over, person=True) for named in _named(part)]
+        out += [named for part in _parts(name, over, person=True) for named in _named(part, read=True)]
         out += _initials(text, name, over)
     return out
 
@@ -560,11 +604,24 @@ def people_in(conn: Conn | None, text: str, d: Any = None) -> list[tuple[int, in
 
     if d is None:
         d = directory(conn) if conn is not None else Directory().compile()
-    return [
+    people = [
         (f.start, f.end)
         for f in detect(text, d, kfin_domains=get_settings().kfin_domains, births=False)
         if f.type == "PERSON"
     ]
+    out: list[tuple[int, int]] = []
+    for s, e in sorted(people):
+        # A longer find of the name model can end inside a full name our tables know: "Kiran Raxqzv Ravi Kumar", "Sharma".
+        # The two are then one, or no value would hold "Ravi Kumar Sharma" (BLD-C272).
+        if (
+            out
+            and not text[out[-1][1] : s].strip()
+            and any(a < out[-1][1] and s < b for a, b in _full_names(text))
+        ):
+            out[-1] = (out[-1][0], e)
+        else:
+            out.append((s, e))
+    return out
 
 
 def _threshold() -> float:
