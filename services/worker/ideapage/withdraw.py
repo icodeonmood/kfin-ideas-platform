@@ -62,13 +62,12 @@ class Refused(Exception):
 def masked_reason(text: str) -> str:
     """Customer details in the optional reason are masked before it is stored (non-negotiable 4): the person's own
     reason is read only by them, but no other copy of a detail is kept."""
-    out = text
-    for m in sorted(scan(text), key=lambda m: m.start, reverse=True):
-        if m.action != "block":
-            continue
-        value = text[m.start : m.end]
-        out = out[: m.start] + f"{m.label} ••••{value[-2:]}" + out[m.end :]
-    return out
+    out, last = "", 0
+    for m in sorted(scan(text), key=lambda m: (m.start, -m.end)):
+        if m.action == "block" and m.start >= last:  # one inside another is hidden with it
+            out += text[last : m.start] + f"{m.label} ••••{text[m.start : m.end][-2:]}"
+            last = m.end
+    return out + text[last:]
 
 
 def _load_own(conn: Conn, key: str, me: read.Viewer) -> dict[str, Any]:

@@ -138,6 +138,29 @@ function hasContext(text: string, start: number, end: number, context: RegExp): 
 }
 
 /**
+ * Finds that run into each other, none covering the rest, hide as one: the longest, then the first, takes the whole run.
+ * Otherwise whoever reads them keeps one of two that overlap, and a piece of the other shows (BLD-F119).
+ */
+function join(finds: PatternMatch[]): void {
+  const order = finds
+    .map((find, at) => ({ find, at, length: find.end - find.start }))
+    .sort((a, b) => a.find.start - b.find.start || a.find.end - b.find.end);
+  for (let i = 0, next = 0; i < order.length; i = next) {
+    const start = order[i]!.find.start;
+    let longest = order[i]!;
+    let end = longest.find.end;
+    for (next = i + 1; next < order.length && order[next]!.find.start < end; next += 1) {
+      const one = order[next]!;
+      end = Math.max(end, one.find.end);
+      if (one.length > longest.length || (one.length === longest.length && one.at < longest.at))
+        longest = one;
+    }
+    longest.find.start = start;
+    longest.find.end = end;
+  }
+}
+
+/**
  * Every match, with positions in `text` as typed. With digits of an Indian script in it, its copy in 0-9 is read, then
  * the text as typed: a number only the second finds is kept, a piece of one the first found is not (BLD-F119).
  */
@@ -181,10 +204,16 @@ export function scan(text: string, kfinDomains: string[] = []): PatternMatch[] {
     }
   }
   const ids = new Set(found.map((f) => f.patternId));
-  return found.map((f) => {
+  const own = found.filter((f) => f.action === "block" && f.patternId !== "dob");
+  for (const f of found) {
     const raw = compiled.find((c) => c.raw.id === f.patternId)!.raw;
-    return (raw.block_if_also ?? []).some((other) => ids.has(other)) ? { ...f, action: "block" } : f;
-  });
+    if ((raw.block_if_also ?? []).some((other) => ids.has(other))) f.action = "block";
+  }
+  // Joined among the kinds every mask hides, then among all that block, then among all: each reader takes one of these.
+  join(own);
+  join(found.filter((f) => f.action === "block"));
+  join(found);
+  return found;
 }
 
 /** Pattern IDs in a value that may not appear in a log line (business identifiers marked log_ok are allowed). */
