@@ -426,6 +426,33 @@ def _full_names(text: str) -> list[tuple[int, int]]:
     return sorted({*_name_pairs(text), *_name_pairs(text, core=True), *hindi})
 
 
+def _names_in_a_row(text: str) -> list[str]:
+    """Customers can be typed one after another with no comma, and the next text says one of them alone. So every name of
+    two to four words side by side: first names and a last name, or a last name and first names ("Mehta Abhinav" of "Salma
+    Kamaldeep Mehta Abhinav Anupam Shah", BLD-C274, lane F). Two people can give one ("Joshi Asha" of "Sunita Joshi Asha"):
+    better that than a customer left out. Not a piece of a name the first tables knew ("Ravi Kumar" of "Ravi Kumar Sharma",
+    mostly somebody else)."""
+    from pii.detect import _latin_words, _lexicon, _name_pairs, _spaced
+
+    given, surnames = _lexicon()
+    words = _latin_words(text)
+    known = iter([*_name_pairs(text, core=True), (len(text), len(text))])
+    s, e = next(known)
+    out: list[str] = []
+    for i, (start, _, first) in enumerate(words):
+        while e <= start:
+            s, e = next(known)
+        for before, word in zip(words[i : i + 3], words[i + 1 : i + 4], strict=False):
+            if not _spaced(text, before, word):
+                break
+            whole = (first in given and word[2] in surnames) or (first in surnames and word[2] in given)
+            if whole and not (s <= start and word[1] <= e):
+                out.append(text[start : word[1]])
+            if word[2] not in given:
+                break
+    return out
+
+
 def names_in(value: str, shown: Iterable[str] = ()) -> list[str]:
     """The full names inside a longer one the rules found. The name model reads "Jaipur Sunita Joshi 62…21" as one name, and
     the idea's other texts say "Sunita Joshi" (BLD-C272). They are looked for there beside the value itself, never "Jaipur"
@@ -447,6 +474,7 @@ def names_in(value: str, shown: Iterable[str] = ()) -> list[str]:
         given_at = (at for said, given, _ in _table_words(name) for at, _, w in said[:-1] if w in given)
         last = name[max(given_at, default=0) :]
         names += [name, last] if in_name_tables(last) else [name]
+    names += _names_in_a_row(value)
     keep = [(k, k.casefold()) for k in shown]
     return [
         n
@@ -515,6 +543,7 @@ def _with_carried(
     grown: set[Found] = set()  # they can reach into the next sentence, and to the name in it
     while places:
         rest: list[Found] = []
+        inner: list[Found] = []
         for f in non_overlapping(places):
             over = [c for c in chosen if c.start < f.end and f.start < c.end]
             inside = all(f.start <= c.start and c.end <= f.end and c.found_by == "patterns" for c in over)
@@ -523,10 +552,16 @@ def _with_carried(
                 grown |= {replace(f, carried=False)} if over else set()
             elif f.kind == "name":
                 rest += _left_words(f, over)
+                # Inside a longer name the rules found, it hides the names beside it as it does alone (BLD-C274).
+                around = (
+                    c for c in over if c.kind == "name" and c.found_by == "patterns" and c.value != f.value
+                )
+                if any(c.start <= f.start and f.end <= c.end for c in around):
+                    inner.append(f)
             else:
                 rest += _parts(f, over)
         chosen = non_overlapping(chosen + rest)
-        added = [f for f in chosen if f.carried or f in grown]
+        added = [f for f in chosen if f.carried or f in grown] + inner
         # A folio or a phone is a detail whoever found it, and hides the names in its sentence. A carried name hides only
         # another name in our tables: the rules would also take "Groww" beside it, which is readable today.
         near = _outside(text, names_near(text, people(), [f for f in added if f.kind != "name"]), chosen)
