@@ -1154,7 +1154,7 @@ test("BLD-B294, V-ACC.visual (S-R1.rules/6, S-R4): the desk and the committee fi
   await r.getByRole("main").getByRole("link", { name: waiting, exact: true }).focus();
   await r.keyboard.press("Tab");
   await expect(remind).toBeFocused();
-  await expect(remind).toBeInViewport({ ratio: 0.95 }); // a part of a pixel is rounded away
+  await expect.soft(remind).toBeInViewport({ ratio: 0.95 }); // a part of a pixel is rounded away
 
   // The side bar opened by hand stays open at these widths and takes 180 px more of them
   await r.setViewportSize({ width: 1000, height: 800 });
