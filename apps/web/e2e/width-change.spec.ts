@@ -6,7 +6,14 @@
  */
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 
-import { expectNoSeriousAxeIssues, openAccountMenu, resizeTo, signIn } from "./helpers";
+import {
+  expectNoSeriousAxeIssues,
+  expectNoSidewaysScroll,
+  openAccountMenu,
+  PERSONAS,
+  resizeTo,
+  signIn,
+} from "./helpers";
 import { uniqueWord } from "./unique-word";
 import { personWithFlag, removeFlagRows, sql } from "./variants-lib";
 
@@ -47,12 +54,11 @@ async function staysThrough(page: Page, box: () => Locator, words: () => string)
   expect(sent, "nothing is saved or sent by a change of width").toEqual([]);
 }
 
-/** The open box at every width the suite checks: no serious accessibility fault, and no sideways scroll but at 720 px,
- * where Tell it and Check it scroll without any box open: their task bar needs 872 px (on main too; BLD-D048 mends it). */
+/** The open box at every width the suite checks: no serious accessibility fault and no sideways scroll. */
 async function axeAtEachWidth(page: Page) {
   for (const width of WIDTHS) {
     await resizeTo(page, { width, height: 740 });
-    await expectNoSeriousAxeIssues(page, { sideways: width !== 720 });
+    await expectNoSeriousAxeIssues(page);
   }
 }
 
@@ -130,6 +136,59 @@ async function asAnother<T>(browser: Browser, go: (page: Page) => Promise<T>): P
     await ctx.close();
   }
 }
+
+/** Between the phone's layout and a full desk: a tablet held upright, a phone on its side, a laptop at 200% zoom. */
+const BETWEEN = [641, 720, 768, 844, 880];
+
+test.describe("WCAG 1.4.10: the page fits between the phone's layout and a full desk (BLD-D048)", () => {
+  test("C-TASKBAR on Tell it and Check it: no sideways scroll, and Save and close is whole on screen", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await newPerson(page);
+    const id = await tell(page);
+    const bar = page.locator(".tbar-in");
+    const heightAt = async (width: number) => {
+      await resizeTo(page, { width, height: 740 });
+      return (await bar.boundingBox())!.height;
+    };
+    for (const path of [`/share/${id}`, `/share/${id}/check`]) {
+      await page.goto(path);
+      const close = page.getByRole("link", { name: "Save and close" });
+      await expect(close).toBeVisible();
+      for (const width of BETWEEN) {
+        await resizeTo(page, { width, height: 740 });
+        await expect(close, `${path} at ${width} px`).toBeInViewport({ ratio: 1 });
+        await expect(page.locator(".saved"), `${path} at ${width} px`).toBeInViewport({ ratio: 1 });
+        await expectNoSidewaysScroll(page);
+      }
+      // One line wherever it fits, a phone on its side included, and always from 880 px up, as before.
+      for (const width of [844, 880, 1280]) expect(await heightAt(width), `${path} at ${width} px`).toBe(64);
+      // The longest words the bar can hold.
+      await page.locator(".saved").evaluate((el) => el.lastChild!.replaceWith("Saved Wednesday, 10:59 pm"));
+      for (const width of [...BETWEEN, 900, 940]) {
+        await resizeTo(page, { width, height: 740 });
+        await expect(close, `${path} at ${width} px, saved on an earlier day`).toBeInViewport({ ratio: 1 });
+        await expectNoSidewaysScroll(page);
+      }
+    }
+  });
+
+  test("Admin: no sideways scroll, and every row's action is whole on screen; axe", async ({ page }) => {
+    await signIn(page, PERSONAS.admin);
+    await page.goto("/admin");
+    const actions = page.locator(".table").getByRole("button");
+    await expect(actions.first()).toBeVisible();
+    for (const width of BETWEEN) {
+      await resizeTo(page, { width, height: 740 });
+      const past = await actions.evaluateAll(
+        (all) => all.filter((b) => b.getBoundingClientRect().right > document.documentElement.clientWidth).length,
+      );
+      expect(past, `actions past the edge at ${width} px`).toBe(0);
+      await expectNoSeriousAxeIssues(page);
+    }
+  });
+});
 
 test.describe("typed words stay when the window crosses a width where the layout changes (BLD-D047)", () => {
   test.beforeEach(() => test.setTimeout(120_000));
