@@ -317,3 +317,64 @@ def test_l_hide_bld_c067_bld_c235_hides_lock_comes_before_the_first_row_lock(
         adapters.decline_id(w["rid"]),
         adapters.ask_id(w["mrid"]),
     }
+
+
+# ---- BLD-C264: the sharer's "Hide it" reaches the same texts --------------------------------------------------
+
+
+def _shown_again(db: Conn, idea_uuid: str, uid: str, name: str) -> str:
+    """The name beside a folio in a message of the idea, hidden by the rules and then shown by its typer. Returns the
+    detail's id."""
+    from hide import show
+    from tests.test_hide_store import made_up, message
+
+    mid, _ = message(
+        db, idea_uuid, uid, f"Folio {made_up()[0]} belongs to {name}. It came back twice.", seq=9
+    )
+    row = db.execute(
+        "SELECT id FROM hidden_details WHERE idea_uuid = %s AND source_id = %s AND kind = 'name'",
+        (idea_uuid, mid),
+    ).fetchone()
+    assert row is not None
+    show(db, idea_uuid, str(row["id"]), reason="made_up_example", by=uid)
+    return str(row["id"])
+
+
+def test_l_hide_rules_6_bld_c264_hide_it_masks_the_note_the_reason_and_the_ask(
+    db: Conn, cast: dict[str, Any], inbox: f.Inbox, name: str
+) -> None:
+    from hide import hide_again
+
+    w = _world(db, cast, name)
+    hid = _shown_again(db, w["lead"], cast["ravi"]["id"], name)
+    hide_again(db, w["lead"], hid, by=cast["ravi"]["id"])
+    for key, text in _copies(db, cast, w).items():
+        assert text is not None and name.lower() not in text.lower(), key
+    # Found by the rules, not by the desk, and each typer still reads their own words.
+    assert {r["found_by"] for r in _teamup_rows(db, w["lead"]) + _teamup_rows(db, w["draft"])} == {"patterns"}
+    assert requests.read(db, w["rid"], cast["kavya"]["id"])["note"] == w["note"]
+    assert requests.read(db, w["rid"], cast["ravi"]["id"])["lead_reason"] == w["reason"]
+
+
+def test_l_hide_bld_c239_bld_c264_a_drafts_hide_it_locks_the_idea_its_ask_is_read_on(
+    db: Conn, cast: dict[str, Any], inbox: f.Inbox, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An open draft's ask is kept under the draft and swept by the desk under the other idea's lock, so the draft's
+    "Hide it" takes both, in uuid order, before any row."""
+    from hide import hide_again
+
+    draft = str(f.draft(db, cast["asha"])["id"])
+    ask = f"{name} wrote to our Pune desk about the same SMS and the code it gives."
+    mrid = drafts.ask(db, draft, cast["asha"]["id"], {"other_idea_id": cast["lead"]["idea_id"], "note": ask})[
+        "id"
+    ]
+    hid = _shown_again(db, draft, cast["asha"]["id"], name)
+    calls = _spy(db, monkeypatch)
+    hide_again(db, draft, hid, by=cast["asha"]["id"])
+
+    assert name not in str(_stored(db, "merge_requests", "note_encrypted", mrid))
+    assert own_words(db, "teamup", adapters.ask_id(mrid), idea_uuid=draft) == ask
+    first_row = next(i for i, c in enumerate(calls) if c[0] == "row")
+    both = sorted([draft, str(cast["lead"]["id"])])
+    assert [u for kind, u in calls[:first_row] if kind == "hide"][:2] == both
+    assert {u for kind, u in calls if kind == "hide"} == set(both)

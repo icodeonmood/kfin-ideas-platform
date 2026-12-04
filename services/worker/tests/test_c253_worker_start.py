@@ -39,6 +39,7 @@ def _start(monkeypatch: pytest.MonkeyPatch, roles: set[str]) -> list[str]:
     monkeypatch.setattr(svc, "_speech_route_guard", lambda: steps.append("speech_guard"))
     monkeypatch.setattr(svc, "_file_start_sweep", lambda: steps.append("file_sweep"))
     monkeypatch.setattr(svc, "_names_backfill", lambda: steps.append("names_backfill"))
+    monkeypatch.setattr(svc, "_rehidden_sweep", lambda: steps.append("rehidden_sweep"))
     monkeypatch.setattr(svc, "_guard", lambda name, _target: steps.append(f"role:{name}"))
     monkeypatch.setattr(svc, "_serve_api", lambda _settings: steps.append("api"))
     detect = types.ModuleType("pii.detect")  # the name model is never loaded here
@@ -56,6 +57,7 @@ def test_bld_c253_with_the_jobs_role_the_backfill_is_queued_once_after_the_sweep
         "speech_guard",
         "file_sweep",
         "names_backfill",
+        "rehidden_sweep",
         "name_model",
         "role:jobs",
         "api",
