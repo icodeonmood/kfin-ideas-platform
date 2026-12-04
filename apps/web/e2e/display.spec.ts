@@ -70,6 +70,9 @@ test.describe("S-LAUNCH: the launch screen", () => {
   }) => {
     await signIn(page, PERSONAS.admin);
     await page.goto("/display/launch");
+    // Start takes the focus in an effect, so a focused Start means the page has hydrated. An Enter before that does
+    // nothing (BLD-G016).
+    await expect(page.getByRole("button", { name: "Start" })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { level: 1, name: "1% Club" })).toBeVisible();
     await expect(page.getByText("1% spark. 99% sweat.", { exact: true })).toBeVisible();
@@ -97,6 +100,7 @@ test.describe("S-LAUNCH: the launch screen", () => {
       await signIn(page, PERSONAS.admin);
       await page.clock.install();
       await page.goto("/display/launch");
+      await expect(page.getByRole("button", { name: "Start" })).toBeFocused(); // hydrated, as above (BLD-G016)
       await page.getByRole("button", { name: "Start" }).click();
 
       // Nothing is in the reading order before its moment.
@@ -206,6 +210,9 @@ test.describe("S-OFFICE: the office screen", () => {
     await page.route("**/api/display/office", (route) => route.fulfill({ json: SYNTHETIC }));
     await page.clock.install();
     await page.goto("/display/office?seconds=20");
+    // The display makes the rest of the page inert in the same pass of effects that sets its timers. Wind the clock on
+    // before that and there is no refresh to come due (BLD-G016).
+    await expect(page.locator(".skip-link")).toHaveAttribute("inert", "");
     await page.evaluate(() => ((window as unknown as { __sameLoad: boolean }).__sameLoad = true));
 
     await page.clock.runFor(180_000); // the data refreshes every three minutes

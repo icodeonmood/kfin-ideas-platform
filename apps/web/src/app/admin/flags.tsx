@@ -168,7 +168,7 @@ function People({ flag, onDone }: { flag: Flag; onDone: (m: string) => Promise<v
   return (
     <>
       {flag.people.length > 0 ? (
-        <table className="table">
+        <table className="table admin-table">
           <caption>People put on a version of {name} by hand</caption>
           <thead>
             <tr>
