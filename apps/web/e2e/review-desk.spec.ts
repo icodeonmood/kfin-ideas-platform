@@ -1039,13 +1039,22 @@ test("BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a key or the wheel ends the desk'
 /** Between a phone and a wide window: a laptop at 200% zoom, a tablet held upright, a phone on its side. */
 const BETWEEN = [641, 720, 768, 800, 844, 879, 880];
 
+/** The window at a new width, once the page is drawn at it: `setViewportSize` can return before that. */
+async function atWidth(p: Page, width: number): Promise<void> {
+  await p.setViewportSize({ width, height: p.viewportSize()!.height });
+  await p.waitForFunction((w) => window.innerWidth === w, width);
+  await p.evaluate(
+    () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
+}
+
 /** Each width at which the page moves sideways when it is pushed, or a cell, link or button of the list is past the
  * page's edge. Motion is off in these tests: the side bar's width glides when the window changes. */
 async function offTheSide(p: Page, list: string, widths = BETWEEN): Promise<string[]> {
   const off: string[] = [];
   const size = p.viewportSize()!;
   for (const width of widths) {
-    await p.setViewportSize({ width, height: size.height });
+    await atWidth(p, width);
     const { moved, past } = await p.evaluate(() => {
       window.scrollTo({ left: 10_000, behavior: "instant" });
       const x = window.scrollX;
@@ -1069,7 +1078,7 @@ async function offTheSide(p: Page, list: string, widths = BETWEEN): Promise<stri
 /** The list's rows as they stand: side by side in a table, or a card each. */
 async function shapeAt(p: Page, width: number): Promise<string> {
   const size = p.viewportSize()!;
-  await p.setViewportSize({ width, height: size.height });
+  await atWidth(p, width);
   const row = p.locator(`${DESK_ROWS} tr`).first();
   const display = await row.evaluate((el) => getComputedStyle(el).display);
   await p.setViewportSize(size);
@@ -1150,14 +1159,14 @@ test("BLD-B294, V-ACC.visual (S-R1.rules/6, S-R4): the desk and the committee fi
   await expect(remind).toBeVisible();
 
   // WCAG 2.1.1, 2.4.3: from the row's title the next stop is its button, whole on the screen
-  await r.setViewportSize({ width: 720, height: 800 });
+  await atWidth(r, 720);
   await r.getByRole("main").getByRole("link", { name: waiting, exact: true }).focus();
   await r.keyboard.press("Tab");
   await expect(remind).toBeFocused();
   await expect.soft(remind).toBeInViewport({ ratio: 0.95 }); // a part of a pixel is rounded away
 
   // The side bar opened by hand stays open at these widths and takes 180 px more of them
-  await r.setViewportSize({ width: 1000, height: 800 });
+  await atWidth(r, 1000);
   await r.getByRole("button", { name: "Open the side bar" }).click();
   await expect(r.getByRole("button", { name: "Fold the side bar" })).toBeVisible();
   off.push(...(await offTheSide(r, "desk waiting, side bar open", [641, 768, 900, 1000, 1059, 1060, 1101])));
@@ -1184,7 +1193,7 @@ test("BLD-B294, V-ACC.visual (S-R1.rules/6, S-R4): the desk and the committee fi
     await row.getByRole("button", { name: "Reverse the decision" }).click();
     await expect(m.getByRole("dialog", { name: "Reverse the decision" })).toBeVisible();
     off.push(...(await offTheSide(m, "committee, the Reverse form open")));
-    await m.setViewportSize({ width: 720, height: 800 });
+    await atWidth(m, 720);
     await expectNoSeriousAxeIssues(m);
   } finally {
     await db((c) =>
@@ -1207,7 +1216,7 @@ test("BLD-B294, V-ACC.visual (S-R1.rules/6, S-R4): the desk and the committee fi
     );
   // The waiting list's cards beside the open side bar, then in the window of a 200% zoom
   for (const width of [1000, 720]) {
-    await r.setViewportSize({ width, height: 800 });
+    await atWidth(r, width);
     await expectNoSeriousAxeIssues(r);
   }
 });
