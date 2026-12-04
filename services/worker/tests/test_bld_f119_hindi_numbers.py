@@ -126,6 +126,76 @@ def test_bld_f119_checksums_read_the_digits_in_any_script() -> None:
         assert pattern not in {m.pattern_id for m in scan(f"फॉर्म में {in_script(value[:-1])}{last} था")}
 
 
+# ---- an account or a folio typed in groups of four ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ("account <1234 5678 9012> is frozen", "account"),
+        ("My Account: <1234-5678-9012> is frozen", "account"),
+        ("a/c no. <1234 5678 901> was closed", "account"),
+        ("The account number is <1234 5678 9012 34>", "account"),
+        ("bank acc <1234 5678 9012 3456 78> bounced", "account"),
+        ("खाता <१२३४ ५६७८ ९०१२> बंद है", "account"),
+        ("खाता नंबर <1234 5678 9012> बंद है", "account"),
+        ("khata <1234 5678 9012> band hai", "account"),
+        ("folio <1234 5678> is stuck", "folio"),
+        ("Folio no <1234-5678> is stuck", "folio"),
+        ("folio: <1234 5678 901> is stuck", "folio"),
+        ("Folio number <1234 5678/89> is stuck", "folio"),
+        ("फोलियो <१२३४ ५६७८> अटका है", "folio"),
+        # Beside something else, only the number itself.
+        ("account <1234 5678 9012> 15-03-2026", "account"),
+        ("account <1234 5678 9012> 15/03/2026 11:30", "account"),
+        ("account <1234 5678 9012> 12:45", "account"),
+        ("account <1234 5678 9012>, 5000 and 6000 rupees", "account"),
+        ("folio <1234 5678>, 15-03-2026", "folio"),
+        ("folio <1234 5678> 15-03-2026", "folio"),
+    ],
+)
+def test_bld_f119_an_account_or_folio_typed_in_fours_is_one_number(text: str, kind: str) -> None:
+    value = text[text.index("<") + 1 : text.index(">")]
+    assert hidden(text.replace("<", "").replace(">", "")) == [(kind, value)]
+
+
+@pytest.mark.parametrize("before", ["account 1234 5678 9012", "Folio 1234 5678"])
+@pytest.mark.parametrize("between", [" ", ", ", " and "])
+def test_bld_f119_a_phone_beside_one_typed_in_fours_is_its_own(before: str, between: str) -> None:
+    kind, value = before.split(" ", 1)
+    for gap in ("", " "):
+        while True:
+            phone = digits(5, "6789") + gap + digits(5)
+            text = f"{before}{between}{phone} is wrong"
+            # One run in ten of 13 digits or more passes a card's check digit, and hid whole before BLD-F119 too.
+            if "card" not in {m.pattern_id for m in scan(text)}:
+                break
+        assert hidden(text) == [(kind.lower(), value), ("phone", phone)]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "We get 5000-6000 folios a month",  # a range
+        "1000-1500 folio updates come daily",
+        "We charge per folio 5000-6000 rupees",
+        "Folio 2023-2024 statements are late",  # years
+        "In the folio 2024 5000 rows failed",
+        "Account 2022 2023 2024 statements are missing",
+        "Bank charged the account 5000 6000 7000 rupees",  # amounts
+        "Bank branches 1001 1002 1003 are slow",  # a list
+        "The last four of both accounts 1234 5678 9012",
+        "Folios 1234 5678 2345 were the last four digits",
+        "The account opened 15-03-2026 1130",  # a date and a time
+        "account 2026-03-15 1130",
+        "Bank account 15 03 2026 1130",
+        "The bank list 1234 5678 9012",  # no word just before it
+    ],
+)
+def test_bld_f119_two_numbers_are_not_joined(text: str) -> None:
+    assert scan(text) == []
+
+
 # ---- what stays as typed ---------------------------------------------------------------------------------------
 
 

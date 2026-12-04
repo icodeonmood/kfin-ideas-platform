@@ -65,6 +65,28 @@ ENGLISH_CASES: list[tuple[str, str, Gen, str]] = [
     ("birthdate", "The birthdate {v} does not match", g.dob, "dob"),
 ]
 
+# An account or a folio typed in fours, straight after its word or "no" (BLD-F119); {d}: a date after it.
+GROUP_CASES: list[tuple[str, str, int, str]] = [
+    ("account", "The account {v} is frozen", 12, "bank_account"),
+    ("account_no", "Bank a/c no. {v} bounced", 14, "bank_account"),
+    ("account_date", "account {v} {d}", 12, "bank_account"),
+    ("account_hindi", "खाता नंबर {v} बंद है", 16, "bank_account"),
+    ("folio", "Folio {v} is stuck", 8, "folio"),
+    ("folio_no", "Folio no: {v} {d}", 12, "folio"),
+    ("folio_hindi", "फोलियो {v} अटका है", 11, "folio"),
+]
+# Two numbers or more that stay apart: ranges, years, amounts, lists, a date and a time.
+GROUP_NEAR_MISSES = [
+    "We get 5000-6000 folios a month",
+    "We charge per folio 5000-6000 rupees",
+    "Folio 2023-2024 statements are late",
+    "Account 2022 2023 2024 statements are missing",
+    "Bank charged the account 5000 6000 7000 rupees",
+    "Bank branches 1001 1002 1003 are slow",
+    "The account opened 15-03-2026 1130",
+    "The bank list 1234 5678 9012",
+]
+
 # The zero of each script people type in India (Unicode): Hindi and Marathi, Bengali and Assamese, Punjabi, Gujarati,
 # Odia, Tamil, Telugu, Kannada, Malayalam, Arabic, Urdu, Santali, Manipuri. Written out here, not read from the
 # rules, so a script the rules leave out fails.
@@ -165,6 +187,10 @@ NEAR_MISSES = [
 ]
 
 
+def _fours(number: str, gap: str) -> str:
+    return gap.join(number[i : i + 4] for i in range(0, len(number), 4))
+
+
 def build(n: int = 20, seed: int | None = None) -> dict[str, Any]:
     rng = g.default_rng(0) if seed is None else random.Random(seed)
     domains = get_settings().kfin_domains
@@ -219,6 +245,19 @@ def build(n: int = 20, seed: int | None = None) -> dict[str, Any]:
         for i in range(n):
             values = [gen(rng) for _ in range(1 + template.count("{w}"))]
             blocked(f"english_{vid}-{i}", template.format(v=values[0], w=values[-1]), pattern)
+    for vid, template, size, pattern in GROUP_CASES:
+        for i in range(n):
+            number = "1" + "".join(
+                rng.choice("1234567") for _ in range(size - 1)
+            )  # no year, no round hundred
+            for how, gap in (("space", " "), ("hyphen", "-")):
+                typed = _fours(number, gap)
+                text = template.format(v=typed, d=g.dob(rng))
+                blocked(f"fours_{vid}_{how}-{i}", text, pattern)
+                blocked(f"fours_{vid}_{how}_digits-{i}", in_script(text), pattern)
+    for i, text in enumerate(GROUP_NEAR_MISSES):
+        add(f"fours_near_miss-{i}", text, {"blocks": False, "warns": False, "patterns": []})
+        add(f"fours_near_miss_digits-{i}", in_script(text), {"blocks": False, "warns": False, "patterns": []})
     for vid, template, gen, pattern in HINDI_CASES:
         for i in range(n):
             value = gen(rng)
