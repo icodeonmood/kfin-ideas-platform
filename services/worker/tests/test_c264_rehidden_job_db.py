@@ -178,6 +178,74 @@ def test_bld_c264_the_job_reaches_the_stored_previews_hide_this_missed(hdb: Any)
     assert name not in json.dumps(kept, ensure_ascii=False) and kept[0]["idea"]["id"] == ref
 
 
+def test_bld_c264_the_job_takes_the_extras_out_of_every_stored_list(hdb: Any) -> None:
+    """The lists stored before kept the person's own team-up note, unmasked, and the review desk's comparison. They are
+    on drafts with no audit row of their own, so the job reads every list."""
+    db = hdb
+    phone = made_up()[2]
+    codes = [person(db)[1] for _ in range(3)]
+    old, clean, empty = (idea(db, code) for code in codes)
+    preview = {
+        "id": "IDEA-000000",
+        "title": "Refunds reach the investor late",
+        "in_their_words": "It is late.",
+    }
+    match = {
+        "idea": preview,
+        "strength": "close",
+        "reason": "Close match: the same problem",
+        "can_team_up": True,
+    }
+    extras = {"compare": {"often": "Each week"}, "compare_with": {"id": "IDEA-000001", "often": "Each day"}}
+    with_extras = {**match, "idea": {**preview, **extras}, "my_request": {"note": f"Call me on {phone}"}}
+    for iid, value in ((old, [match, with_extras]), (clean, [match]), (empty, None)):
+        db.execute(
+            "INSERT INTO idea_parts (idea_uuid, key, state, value) VALUES (%s, 'similar', 'filled', %s)",
+            (iid, Jsonb(value)),
+        )
+    assert helpers.tables_containing(db, phone) != []
+
+    out = rehidden.run(db, {"ideas": [old, clean, empty]})
+
+    assert out["lists"] == 1 and out["ideas"] == 0 and out["failed"] == 0
+    for iid, value in ((old, [match, match]), (clean, [match]), (empty, None)):
+        kept = db.execute("SELECT value FROM idea_parts WHERE idea_uuid = %s", (iid,)).fetchone()["value"]
+        assert kept == value
+    assert helpers.tables_containing(db, phone) == []
+    assert rehidden.run(db, {"ideas": [old, clean, empty]})["lists"] == 0  # safe twice
+
+
+def test_bld_c264_one_idea_that_fails_does_not_hold_up_the_others_or_count_as_done(
+    hdb: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    db = hdb
+    caplog.set_level(logging.DEBUG)
+    entity = f"job:{rehidden.JOB}:test-{uuid.uuid4().hex[:8]}"
+    monkeypatch.setattr(rehidden, "SOME", entity)
+    done = "SELECT count(*) AS n FROM audit_log WHERE entity = %s"
+    bad, good = sorted((_left_behind(db, shared=False) for _ in range(2)), key=lambda w: w["iid"])
+    real = desk.lock_copies
+
+    def breaks(conn: Any, idea_uuid: str) -> None:
+        real(conn, idea_uuid)
+        if idea_uuid == bad["iid"]:
+            conn.execute("SELECT %s::int", (bad["name"],))  # the database's own error text holds the value
+
+    monkeypatch.setattr(desk, "lock_copies", breaks)
+    ideas = {"ideas": [bad["iid"], good["iid"]]}
+    with pytest.raises(LookupError, match=r"^rehidden_sweep_incomplete$"):
+        rehidden.run(db, ideas)
+    assert helpers.tables_containing(db, good["name"]) == []
+    assert helpers.tables_containing(db, bad["name"]) != []
+    assert count(db, done, entity) == 0
+    logged = " ".join(str(r.__dict__) for r in caplog.records)
+    assert bad["iid"] in logged and "InvalidTextRepresentation" in logged and bad["name"] not in logged
+
+    monkeypatch.setattr(desk, "lock_copies", real)
+    assert rehidden.run(db, ideas)["failed"] == 0
+    assert helpers.tables_containing(db, bad["name"]) == [] and count(db, done, entity) == 1
+
+
 # ---- when it runs ------------------------------------------------------------------------------------------
 
 
@@ -193,6 +261,7 @@ def fresh(hdb: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     monkeypatch.setattr(rehidden, "ENTITY", entity)
     monkeypatch.setattr(rehidden, "SOME", f"{entity}:ideas")
     monkeypatch.setattr(rehidden, "_one", lambda *_a, **_k: None)
+    monkeypatch.setattr(rehidden, "_lists", lambda *_a, **_k: [], raising=False)
     clear()
     try:
         yield hdb

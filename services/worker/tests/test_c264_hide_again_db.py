@@ -28,12 +28,14 @@ from core.crypto import decrypt_json, encrypt_json
 from core.db import connect
 from draft import runs, store
 from draft.store import Device, Owner
-from hide import HideError, desk_hide, hide_again, show
+from hide import HideError, desk_hide, hide_again, hide_text, show
 from hide import core as hide_core
 from hide.core import own_words
 from hide.detect import mask
 from onepc.context import open_text, seal_text, sealed_context
 from similar import index, matching
+from similar.preview import Viewer
+from similar.views import matches_for
 from tests import helpers
 from tests.test_hide_store import (
     answer,
@@ -583,12 +585,15 @@ def test_bld_c264_a_receipt_written_as_hide_it_is_pressed_does_not_keep_the_valu
 def _pair(db: Any, value: str) -> dict[str, str]:
     """Ravi's shared idea with the name in its title, shown; and a colleague's draft about the same thing."""
     uid, code = person(db)
-    _, near_code = person(db)
+    near_uid, near_code = person(db)
     iid = idea(db, code, shared=True, title=f"Refunds for {value} are late")
     db.execute("UPDATE ideas SET shared_at = now() WHERE id = %s", (iid,))
     near = idea(db, near_code, title="Refunds reach the investor late")
     _, hid = _shown_in_message(db, iid, uid, value, "name")
-    return {"iid": iid, "uid": uid, "hid": hid, "near": near, "ref": _ref(db, iid)}
+    return {
+        "iid": iid, "uid": uid, "hid": hid, "near": near, "ref": _ref(db, iid),
+        "near_uid": near_uid, "near_code": near_code,
+    }  # fmt: skip
 
 
 def _listed(db: Any, near: str) -> Any:
@@ -799,3 +804,37 @@ def test_bld_c264_a_match_never_waits_for_hides_lock(
     finally:
         db.execute("RESET lock_timeout")
     assert _reason(db, p) == "Related: a similar problem"
+
+
+def test_bld_c264_a_draft_keeps_no_note_and_no_comparison_in_its_similar_list(
+    hdb: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane A's read: the stored list also held the person's own team-up note to that idea, unmasked, and for someone on
+    the review desk the other idea's "how often" in its sharer's words. No screen reads either from the draft."""
+    db = hdb
+    value, _ = _value("name")
+    phone = made_up()[2]
+    p = _pair(db, value)
+    db.execute("UPDATE ideas SET often = %s WHERE id = %s", (f"Each time {value} calls", p["iid"]))
+    db.execute("INSERT INTO role_grants (user_id, role) VALUES (%s, 'reviewer')", (p["near_uid"],))
+    rid = str(uuid.uuid4())
+    note = f"Call me on {phone} and I will help."
+    masked, hidden = hide_text(db, p["iid"], note, by=p["near_uid"], source="teamup", source_id=rid)
+    assert hidden == 1 and phone not in masked
+    db.execute(
+        "INSERT INTO teamup_requests (id, idea_uuid, from_code, note_encrypted, state, sent_at) "
+        "VALUES (%s, %s, %s, %s, 'sent', now())",
+        (rid, p["iid"], p["near_code"], seal_text("teamup_requests", "note_encrypted", rid, masked)),
+    )
+    monkeypatch.setattr(matching, "label", _labelled(p, value, lambda: None))
+
+    runs.execute(_similar_run(db, p["near"]))
+
+    (kept,) = _listed(db, p["near"])
+    assert kept["idea"]["id"] == p["ref"] and kept["idea"]["title"] == f"Refunds for {value} are late"
+    assert set(kept) == {"idea", "strength", "reason", "can_team_up", "team_up_why_not"}
+    assert not {"compare", "compare_with"} & set(kept["idea"])
+    assert _left(db, [phone]) == {}
+    # Check it and the review desk ask for their own list, and still get both.
+    (asked,) = matches_for(db, p["near"], Viewer.of(db, p["near_uid"])) or []
+    assert asked["my_request"]["note"] == note and value in str(asked["idea"]["compare"])
