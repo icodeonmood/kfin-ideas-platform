@@ -412,7 +412,10 @@ test.describe("S-04B, WCAG 1.4.3: the conversation never shows through the lines
       const dock = document.querySelector(".cdock")!;
       const bottom = dock.getBoundingClientRect().bottom;
       const sheet = document.querySelector(".dsheet")!.getBoundingClientRect().top;
-      return { room: sheet - bottom, open: sheet - bottom + parseFloat(getComputedStyle(dock, "::before").bottom) };
+      return {
+        room: sheet - bottom,
+        open: sheet - bottom + parseFloat(getComputedStyle(dock, "::before").bottom),
+      };
     });
     expect(room, "there is room between the lines and a lower sheet").toBeGreaterThan(0);
     expect(open, "none of it shows the conversation").toBeLessThanOrEqual(0);
