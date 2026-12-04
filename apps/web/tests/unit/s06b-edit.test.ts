@@ -823,6 +823,63 @@ describe("S-06B screen: after Hide it the page shows what the server hid with it
     expect(document.body.textContent).not.toContain("Kiran Rao");
     expect(shownCount()).toBe(0);
   });
+
+  it.each([
+    ["Hide it on another one", 1],
+    ["a save", 2],
+  ])("a detail shown while the page is read again after %s stays shown here too", async (after, shown) => {
+    const folio = (state: string) =>
+      ({
+        id: "h2",
+        kind: "folio",
+        masked: "Folio ••••89",
+        state,
+        ...(state === "shown" ? { reason: "made_up_example" } : {}),
+      }) as unknown as EditPageResponse["hidden"][number];
+    let now: EditPageResponse = { ...asShown(), hidden: [name("h1", "shown"), folio("hidden")] };
+    let land = () => undefined as void;
+    const out = new Promise<void>((go) => (land = go));
+    let hold = false;
+    let held = 0;
+    await mount([
+      (m, u) => {
+        if (m !== "POST" || !u.endsWith("/hidden/h1/hide")) return undefined;
+        now = { ...asHidden(), hidden: [name("h1", "hidden"), now.hidden[1]!] };
+        return { body: now.hidden[0] };
+      },
+      (m, u) => {
+        if (m !== "POST" || !u.endsWith("/hidden/h2/show")) return undefined;
+        now = { ...now, hidden: [now.hidden[0]!, folio("shown")] };
+        return { body: now.hidden[1] };
+      },
+      (m, u) => (m === "PATCH" && u === URL_EDIT ? { body: { message: "Saved." } } : undefined),
+      (m, u) => {
+        if (m !== "GET" || u !== URL_EDIT || !hold || held) return undefined;
+        held += 1;
+        return { body: now, hold: out }; // the page as it was before "Show it"
+      },
+      ...base(() => now),
+    ]);
+    hold = after !== "a save";
+    if (after === "a save") {
+      await retitle("Refunds take three weeks");
+      hold = true;
+      await click(button("Save changes"));
+    } else await hideIt();
+    expect(held).toBe(1);
+
+    const lastShowIt = () =>
+      all("button")
+        .filter((b) => nameOf(b) === "Show it")
+        .at(-1);
+    await click(lastShowIt()); // the folio's
+    await click(all('[role="radio"]').find((r) => /made up for the example/.test(text(r))));
+    await click(lastShowIt()); // its confirm
+    expect(shownCount()).toBe(shown);
+    await act(async () => land());
+    await settle();
+    expect(shownCount()).toBe(shown);
+  });
 });
 
 describe("S-06B screen: sorting and the fix wait for Save (L-SORT, S-05.fix)", () => {

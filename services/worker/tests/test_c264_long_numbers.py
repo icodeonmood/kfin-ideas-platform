@@ -162,6 +162,13 @@ def test_bld_c264_a_number_is_never_found_in_part_of_a_longer_one_written_with_g
         ("9876543210", "Call 98765 43210 98765 43211", "98765 43210"),  # two phones in a row
         ("9876543211", "Call 98765 43210 98765 43211", "98765 43211"),
         ("9876543210", "Phone ••••11 98765 43210 2 times", "98765 43210"),  # a mask before it is not a number
+        ("12345678", "Phone ••••21 1234 5678 2 times", "1234 5678"),
+        # A numbered list, or columns pasted from a sheet: a new line or a tab ends a number (lane A).
+        ("9876543210", "1 98765 43210\n2 98300 12345", "98765 43210"),
+        ("9830012345", "1 98765 43210\n2 98300 12345\n3 late", "98300 12345"),
+        ("9876543210", "1\t98765 43210\t98300 12345", "98765 43210"),
+        ("41255577", "4125 5577\n4125 5588\n4125 5599", "4125 5577"),
+        ("41255588", "4125 5577\t4125 5588\t4125 5599", "4125 5588"),
         ("234567890123", "Aadhaar 2345 6789 0123 came", "2345 6789 0123"),
         # Spelled as it was hidden, it is found wherever main finds it.
         ("98765432", "On 12 98765432 10 times", "98765432"),

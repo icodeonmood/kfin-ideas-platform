@@ -400,6 +400,23 @@ def test_bld_c264_a_preview_reads_as_the_idea_itself_does(hdb: Any) -> None:
     assert rehidden.run(db, {"ideas": [iid, near]})["copies"] == 0 and _kept(db, near) == match
 
 
+def test_bld_c264_a_preview_of_an_idea_with_an_empty_summary_reads_as_the_idea_does(hdb: Any) -> None:
+    """The preview then shows the neutral summary (`similar.preview`), so that is what the idea itself shows."""
+    db = hdb
+    uid, code = person(db)
+    iid = idea(db, code, shared=True)
+    _coded(db, uid, iid)
+    neutral = "The SMS only says R07."
+    db.execute(
+        "UPDATE ideas SET summary = '', canvas = jsonb_build_object('neutral_summary', %s::text) WHERE id = %s",
+        (neutral, iid),
+    )
+    near = idea(db, person(db)[1])
+    match = _match(_ref(db, iid), _title(db, iid))
+    match["idea"]["in_their_words"] = neutral
+    assert _written(db, near, "similar", [match]) == [match]
+
+
 def test_bld_c264_a_preview_masks_a_found_value_the_idea_no_longer_shows(hdb: Any) -> None:
     db = hdb
     name = made_up_name()
