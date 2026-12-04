@@ -73,7 +73,7 @@ jobs:
           make migrate
           cd services/worker
           go() {
-            for seed in 31 32 33; do
+            for seed in 34 35 36; do
               SEQ_SEED=$seed SEQ_N=300 SEQ_OUT=/tmp/$1-$seed.jsonl uv run --frozen pytest -q -x tests/test_a_c265_sequences.py > /tmp/$1-$seed.log 2>&1 &
             done
             wait
@@ -84,7 +84,7 @@ jobs:
           git checkout -q FETCH_HEAD -- .
           git status --short | head -40
           go old
-          for seed in 31 32 33; do echo "######## seed $seed"; uv run --frozen python tests/a_c265_compare.py /tmp/old-$seed.jsonl /tmp/new-$seed.jsonl; done
+          for seed in 34 35 36; do echo "######## seed $seed"; uv run --frozen python tests/a_c265_compare.py /tmp/old-$seed.jsonl /tmp/new-$seed.jsonl; done
 
       - name: End-to-end and accessibility (axe)
         run: echo skipped in the throwaway run
