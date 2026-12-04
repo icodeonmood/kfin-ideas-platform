@@ -3376,6 +3376,103 @@ describe("S-05 what is being typed when the window crosses 720 px (BLD-D047)", (
     expect(saves()).toHaveLength(before);
   });
 
+  describe("while a line is still being saved", () => {
+    const FIRST = "A shorter title";
+    const NEWER = "A shorter title for the SMS codes";
+    let land: () => void;
+    const press = (key: string) =>
+      act(async () => box("Title").dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+    const leave = () => act(async () => box("Title").blur());
+    const titles = () =>
+      saves()
+        .filter((c) => c.url.endsWith("/parts/title"))
+        .map((c) => (c.body as { value: string }).value);
+    async function done() {
+      await act(async () => land());
+      await settle();
+    }
+
+    beforeEach(async () => {
+      const out = new Promise<void>((go) => (land = go));
+      await open("desk", [
+        (m, u) => (m === "PATCH" && u.endsWith("/parts/title") ? { body: {}, hold: out } : undefined),
+        ...base(),
+      ]);
+      await click(button("Change the title"));
+      await type(box("Title"), FIRST);
+    });
+
+    it("words typed after the person went to another part and came back stay when the first save ends", async () => {
+      await leave();
+      await railTo("Proof");
+      await railTo("Your words");
+      await type(box("Title"), NEWER);
+      await done();
+      expect(box("Title").value).toBe(NEWER);
+      expect(document.activeElement).toBe(box("Title"));
+      await leave();
+      await settle();
+      expect(titles()).toEqual([FIRST, NEWER]);
+      expect(box("Title")).toBeNull();
+      expect(document.body.textContent).toContain(NEWER);
+    });
+
+    it("the old words put back meanwhile are saved too", async () => {
+      const OLD = "Investors call to ask why a redemption was rejected";
+      await press("Enter");
+      await type(box("Title"), OLD);
+      await leave();
+      await done();
+      expect(titles()).toEqual([FIRST, OLD]);
+      expect(box("Title")).toBeNull();
+      expect(document.body.textContent).toContain(OLD);
+    });
+
+    it("opened again after Escape and left alone, the line closes on the saved words and never puts the old ones back", async () => {
+      await press("Enter");
+      await press("Escape");
+      await click(button("Change the title"));
+      await done();
+      expect(box("Title")).toBeNull();
+      expect(document.body.textContent).toContain(FIRST);
+      expect(titles()).toEqual([FIRST]);
+    });
+  });
+
+  it("S-05 L-MERGE.request/5 (BLD-C155): a line whose save failed is only read once the draft is merged", async () => {
+    let merged = false;
+    const shown = { id: "h1", kind: "name", masked: "Name ••••ao", reason: "made_up_example" };
+    await open("desk", [
+      (m, u) =>
+        m === "PATCH" && u.endsWith("/parts/title") ? { status: 500, body: { error: {} } } : undefined,
+      (m, u) =>
+        m === "POST" && u.endsWith("/hidden/h1/hide") ? { body: { ...shown, state: "hidden" } } : undefined,
+      (m, u) =>
+        m === "GET" && u === `/api/drafts/${DRAFT_ID}`
+          ? {
+              body: merged
+                ? draft({ merged_into: REF, hidden: [{ ...shown, state: "hidden" }] })
+                : draft({ hidden: [{ ...shown, state: "shown" }] }),
+            }
+          : undefined,
+      ...base({ send: mergedSend() }),
+    ]);
+    await click(button("Change the title"));
+    await type(box("Title"), "A shorter title");
+    await act(async () =>
+      box("Title").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
+    );
+    await settle();
+    expect(document.querySelector(".ck-words")!.textContent).toContain(CHECK_COPY.failed);
+    merged = true; // its lead merged it; the page reads the draft again after "Hide it"
+    await click(button("Hide it"));
+    await settle();
+    expect(document.body.textContent).toContain(`Merged into ${REF}`);
+    expect(box("Title")).toBeNull();
+    expect(button("Change the title")).toBeUndefined();
+    expect(document.querySelector(".ck-words")!.textContent).not.toContain(CHECK_COPY.failed);
+  });
+
   it("leaving the page drops the words: opened again, no line is open and the link box is empty", async () => {
     await open("phone");
     await click(button("Change the title"));

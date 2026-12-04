@@ -74,9 +74,10 @@ export const PartFrame = forwardRef<
 type WordKey = "title" | "summary" | "often";
 
 /** A line being changed: what stands in its box, the line as it was when the person opened it ("Hide it" can mask it
- * meanwhile, BLD-C264), and why it was not saved. One thing, so all of it goes together. Check it keeps these above its
- * phone and desk layouts, so a width change loses nothing typed (BLD-D047). */
-export type LineEdit = { text: string; opened: string; error: string | null };
+ * meanwhile, BLD-C264), whether its words are on their way to the server, and why they were not saved. One thing, so all
+ * of it goes together. Check it keeps these above its phone and desk layouts, so a width change loses nothing typed
+ * (BLD-D047). */
+export type LineEdit = { text: string; opened: string; saving: boolean; error: string | null };
 export type LineEdits = Partial<Record<WordKey, LineEdit>>;
 type SetLineEdits = Dispatch<SetStateAction<LineEdits>>;
 
@@ -178,7 +179,7 @@ function EditLine({
   label,
   value,
   onSave,
-  edit,
+  edit: kept,
   setEdits,
   serverError,
   title,
@@ -196,15 +197,16 @@ function EditLine({
   phone?: boolean;
   readOnly?: boolean;
 }) {
+  // A line left open when its draft was merged into another idea is read like the rest (BLD-C155).
+  const edit = readOnly ? undefined : kept;
   const error = edit?.error ?? serverError ?? null;
-  const [busy, setBusy] = useState(false);
   /** "Change" was pressed here: only then does the box take the cursor as it opens. */
   const [pressed, setPressed] = useState(false);
   const id = useId();
 
   const open = () => {
     setPressed(true);
-    setEdits((all) => ({ ...all, [k]: { text: value, opened: value, error: null } }));
+    setEdits((all) => ({ ...all, [k]: { text: value, opened: value, saving: false, error: null } }));
   };
   const change = (next: Partial<LineEdit>) =>
     setEdits((all) => {
@@ -217,12 +219,20 @@ function EditLine({
     const v = edit.text.trim();
     if (k === "title" && (v.length < 1 || v.length > 70)) return change({ error: C.words.titleNeeded });
     if (k === "summary" && !v) return change({ error: C.words.summaryNeeded });
-    if (v === value.trim() || v === edit.opened.trim()) return close();
-    setBusy(true);
+    // Nothing new to save; but the old words put back while others are being saved are new to the server.
+    if (!edit.saving && (v === value.trim() || v === edit.opened.trim())) return close();
+    change({ saving: true, error: null });
     const ok = await onSave(k, v);
-    setBusy(false);
-    if (ok) close();
-    else change({ error: C.failed });
+    if (!ok) return change({ saving: false, error: C.failed });
+    setEdits((all) => {
+      const line = all[k];
+      if (!line) return all;
+      // The box may hold newer words by now: those stay. A line opened again since (Escape, then Change) and left alone
+      // closes, so it never puts the old words back over the saved ones.
+      const now = line.text.trim();
+      const done = now === v || (!line.saving && now === line.opened.trim());
+      return { ...all, [k]: done ? undefined : { ...line, opened: v, saving: false } };
+    });
   };
 
   return (
@@ -244,7 +254,7 @@ function EditLine({
             onSave={() => void save()}
             onCancel={close}
           />
-          {busy ? <span className="spin" aria-hidden="true" /> : null}
+          {edit.saving ? <span className="spin" aria-hidden="true" /> : null}
         </div>
       ) : (
         <div className="ck-w-v">
