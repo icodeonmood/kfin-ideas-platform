@@ -228,15 +228,52 @@ def test_bld_c277_show_it_on_the_name_itself_ends_it_and_hide_it_starts_it_again
     assert _shows(conversation(db, iid, other, f"{NAME} rang twice.")[1].masked) == []
 
 
+def test_bld_c277_show_it_brings_back_a_colleagues_last_name_and_the_word_beside_it(
+    hdb: Any, said: list[str]
+) -> None:
+    """The price, as with any last name the assistant finds (lane E, 4 Dec): the customer is Sunita Joshi and Meera Joshi is a
+    colleague. "Groww" goes because it then stands beside a customer's detail."""
+    db = hdb
+    iid, _, other, _ = _agreed(db, said, "Joshi")
+    colleague, _ = person(db)
+    db.execute("UPDATE users SET name = 'Meera Joshi' WHERE id = %s", (colleague,))
+    text = "Meera Joshi from ops has the list, and Groww wants a refund."
+    theirs, out = conversation(db, iid, other, text)
+    assert out.masked == text.replace("Joshi", mask("name", "Joshi")).replace("Groww", mask("name", "Groww"))
+    details = _names(db, iid, theirs, "conversation")
+    assert len(details) == 2
+    for d in details:
+        show(db, iid, str(d["id"]), reason=REASON, by=other)
+    assert masked_in(db, "conversation_entries", theirs) == text
+    _recheck(db, iid, other, theirs, "conversation")
+    assert masked_in(db, "conversation_entries", theirs) == text
+
+
 def test_bld_c277_a_line_made_from_the_words_does_not_hold_the_quoted_part(hdb: Any, said: list[str]) -> None:
     db = hdb
-    iid, uid, _, _ = _agreed(db, said, "Joshi")
+    iid, *_ = _agreed(db, said, "Joshi")
     assert desk.hidden_now(db, iid).masker(lambda: "")("Joshi waits for a refund") == (
         f"{mask('name', 'Joshi')} waits for a refund"
     )
+
+
+@pytest.mark.parametrize("quote", [NAME, "Joshi"])
+def test_bld_c277_a_line_made_from_a_text_that_shows_the_name_holds_it(
+    hdb: Any, said: list[str], quote: str
+) -> None:
+    db = hdb
+    iid, uid, _, _ = _agreed(db, said, quote)
     second, _ = message(db, iid, uid, _alone(NAME), seq=2)
     show(db, iid, str(_names(db, iid, second)[0]["id"]), reason=REASON, by=uid)
-    assert desk.hidden_now(db, iid).masker(lambda: "")(f"{NAME} waits") == f"{NAME} waits"
+    line = f"{NAME} waits"
+    # Carried into this text and shown there: that opens the lines made from this text, and no others (BLD-C265).
+    assert desk.hidden_now(db, iid).masker(lambda: masked_message(db, second))(line) == line
+    assert NAME not in desk.hidden_now(db, iid).masker(lambda: "")(line)
+    third, _ = message(db, iid, uid, f"{NAME} has folio {made_up()[0]} with us.", seq=3)
+    (found,) = _names(db, iid, third)
+    show(db, iid, str(found["id"]), reason=REASON, by=uid)
+    # Found in that text by itself, and shown: that opens every line.
+    assert desk.hidden_now(db, iid).masker(lambda: "")(line) == line
 
 
 def test_bld_c277_it_goes_with_the_text_it_was_found_in(hdb: Any, said: list[str]) -> None:

@@ -25,12 +25,12 @@ what the assistant finds by itself is (BLD-C277: `agreed_names`). Its row stays 
 from __future__ import annotations
 
 import dataclasses
+import re
 import uuid
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Container, Iterable
 from dataclasses import dataclass, field
-from itertools import accumulate
 from types import ModuleType
 from typing import Any
 
@@ -289,34 +289,48 @@ def agreed_names(conn: Conn, idea_uuid: str) -> list[Agreed]:
     if not rows:
         return []
     real = vault.mapping(conn, scope_for(idea_uuid))
+    staff = _staff(conn)
     out = []
     for r in rows:
         whole = real[str(r["vault_tag"])][1] if str(r["vault_tag"]) in real else ""
         if quote := whole[r["s"] : r["e"]]:
-            out.append(Agreed(str(r["id"]), r["typer"], quote, agreed_values(conn, whole, quote)))
+            out.append(Agreed(str(r["id"]), r["typer"], quote, agreed_values(whole, quote, staff)))
     return out
 
 
-def agreed_values(conn: Conn, whole: str, quote: str) -> tuple[str, ...]:
+def _staff(conn: Conn) -> Container[str]:
+    """Our colleagues' names. Read once for all the names of an idea: a sheet can hold thousands."""
+    from pii.detect import directory
+
+    return directory(conn).employee_names
+
+
+def agreed_values(whole: str, quote: str, staff: Container[str]) -> tuple[str, ...]:
     """What to look for: the name as it is hidden, the full names in it that the quote has or is a part of, and the quote by
     itself ("Joshi"), as it was looked for in r8. A colleague's name beside the customer's is none."""
-    from pii.detect import directory, normalise_name
+    from pii.detect import normalise_name
 
     names = [
         n for n in detect.names_in(whole) if detect.value_places(n, quote) or detect.value_places(quote, n)
     ]
-    staff = directory(conn).employee_names if names else {}
     return tuple(dict.fromkeys([whole, *(n for n in names if normalise_name(n) not in staff), quote]))
 
 
 def others_agreed(agreed: Iterable[Agreed], by: str | None, shown: Iterable[str]) -> list[str]:
     """Those values for a text `by` typed: from other people's texts, and none inside a name shown in this one."""
-    shown = list(shown)
-    return [v for a in agreed if by is None or a.typer != by for v in a.values if not inside(v, shown)]
+    inside = holding(shown)
+    return [v for a in agreed if by is None or a.typer != by for v in a.values if not inside(v)]
 
 
-def inside(value: str, names: Iterable[str]) -> bool:
-    return any(detect.value_places(n, value) for n in names)
+def holding(names: Iterable[str]) -> Callable[[str], bool]:
+    """Whether one of `names` holds a value as whole words."""
+    text = "\n\u2022\n".join(names)  # no value reaches from one name into the next
+    may_be = detect.quick_look(text)
+    return lambda value: may_be(value) and bool(detect.value_places(text, value))
+
+
+def _words(value: str) -> list[str]:
+    return re.findall(r"\w+", detect.plain(value))
 
 
 def _note_agreed(
@@ -347,13 +361,14 @@ def _note_agreed(
             part = detect.also_quoted(detect.Found(s, e, "name", text[s:e]), q)
             said += [(i, a, b, True) for a, b in detect.value_places(wholes[i], part or "")[:1]]
             i += 1
-    apart = "\n\u2022\n"  # no value reaches from one name into the next
-    at = [0, *accumulate(len(w) + len(apart) for w in wholes)]
-    joined = apart.join(wholes)  # a sheet can hold thousands: read as one text
+    # A sheet can hold thousands: each value is looked for only in the names that have its first word.
+    with_word: dict[str, list[int]] = defaultdict(list)
+    for i, whole in enumerate(wholes):
+        for word in dict.fromkeys(_words(whole)):
+            with_word[word].append(i)
     for value in elsewhere:
-        for a, b in detect.value_places(joined, value):
-            i = bisect_right(at, a) - 1
-            said.append((i, a - at[i], b - at[i], False))
+        for i in with_word.get(next(iter(_words(value)), ""), ()):
+            said += [(i, a, b, False) for a, b in detect.value_places(wholes[i], value)]
     if not said:
         return
     noted = {
@@ -364,6 +379,7 @@ def _note_agreed(
             (f"idea:{idea_uuid}", [str(names[i]["id"]) for i, *_ in said]),
         ).fetchall()
     }
+    staff = _staff(conn)
     for i, s, e, now in said:
         hid = str(names[i]["id"])
         if (hid, s, e) in noted:
@@ -371,7 +387,7 @@ def _note_agreed(
         noted.add((hid, s, e))
         audit(conn, by, "hide.also_found", idea_uuid, {"hidden_id": hid, "kind": "name", "start": s, "end": e})  # fmt: skip
         if now:
-            names[i].setdefault("agreed", []).extend(agreed_values(conn, wholes[i], wholes[i][s:e]))
+            names[i].setdefault("agreed", []).extend(agreed_values(wholes[i], wholes[i][s:e], staff))
 
 
 def carried_marks(conn: Conn, idea_uuid: str, details: list[dict[str, Any]]) -> dict[str, str]:
@@ -447,8 +463,9 @@ def carried_values(
                 typed[value].append(_words_at(conn, idea_uuid, r))
             values.setdefault(value, hidden)
     values = {_form(v, typed.get(v)): hidden for v, hidden in values.items()}
+    inside = holding(showing.shown.values())
     for value in [v for a in agreed if a.typer == by for v in a.values]:
-        if not inside(value, showing.shown.values()):
+        if not inside(value):
             # As what the gatekeeper finds is: one word in any case.
             values.setdefault(value if len(value.split()) > 1 else value.lower(), ("name", "patterns"))
     return Carried(values, tuple(chosen), showing.shown)

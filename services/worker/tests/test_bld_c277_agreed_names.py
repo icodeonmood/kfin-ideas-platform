@@ -3,13 +3,10 @@ the idea's other texts. The rest is in `test_bld_c277_agreed_names_db.py`. Made-
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 
-from hide.core import agreed_values
+from hide.core import agreed_values, holding
 from hide.detect import Found, also_quoted
-from pii import detect as tagger
 
 
 def _part(text: str, name: str, quote: str) -> str | None:
@@ -56,10 +53,14 @@ def test_bld_c277_a_quote_that_runs_over_the_end_of_the_name() -> None:
         ("Groww Priya Verma", "Groww Priya Verma", ("Groww Priya Verma",)),  # a colleague
     ],
 )
-def test_bld_c277_what_is_looked_for(
-    monkeypatch: pytest.MonkeyPatch, whole: str, quote: str, values: tuple[str, ...]
-) -> None:
-    staff = tagger.Directory(employee_names={"priya verma": "u1"}).compile()
-    monkeypatch.setattr(tagger, "directory", lambda *_a: staff)
-    conn: Any = None
-    assert agreed_values(conn, whole, quote) == values
+def test_bld_c277_what_is_looked_for(whole: str, quote: str, values: tuple[str, ...]) -> None:
+    assert agreed_values(whole, quote, {"priya verma"}) == values
+
+
+def test_bld_c277_a_name_is_inside_one_shown_name_never_two() -> None:
+    inside = holding(["Sunita Joshi", "Farhan  Qureshi", "रवि शर्मा"])
+    for value in ("Sunita Joshi", "joshi", "FARHAN QURESHI", "शर्मा"):
+        assert inside(value), value
+    for value in ("Joshi Farhan", "Josh", "Sunita Joshi Rao", "Verma"):
+        assert not inside(value), value
+    assert not holding([])("Joshi")
