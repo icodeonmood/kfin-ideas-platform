@@ -1,0 +1,158 @@
+"""BLD-C265 (L-HIDE.detect, L-HIDE.rules/2): a value hidden in one of a person's texts on an idea is hidden in their next
+texts on it ("carried"). These are the rules on the words alone; who a value belongs to and what is stored are in
+`test_c265_carry_db.py`.
+
+What a person chose to hide carries always. What only the rules found carries when it is a given name and a surname in our
+own tables: the rules also take reason codes, fund houses and branches for names, and a wrong find must not spread. For the
+same reason a carried value hides a name beside it only when that name passes the same test.
+
+Synthetic values only (non-negotiable 11)."""
+
+from __future__ import annotations
+
+import pytest
+
+from hide import detect
+from pii.detect import Directory
+
+NAME = "Sunita Joshi"
+FOUND = ("name", "patterns")
+PEOPLE = Directory().compile()
+
+# Each is taken for a customer's name today when another hidden detail is in its sentence.
+ORDINARY = ["Groww", "Vizag branch", "R07", "Bajaj Finserv", "Aditya Birla", "Angel One"]
+BESIDE = [
+    "{name} asked {other} about the refund.",
+    "{other} told {name} to wait a week.",
+    "{name} called about {other} again.",
+]
+
+
+def _names(text: str, **kw: object) -> list[str]:
+    found = detect.find(None, text, gatekeeper=False, directory=PEOPLE, **kw)  # type: ignore[arg-type]
+    return [f.value for f in found if f.kind == "name"]
+
+
+# ---- which found names carry -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Sunita Joshi",
+        "Joshi Sunita",
+        "SUNITA JOSHI",
+        "sunita joshi",
+        "Ravi Kumar Sharma",
+        "Meera  Rao",
+        "रवि शर्मा",
+    ],
+)
+def test_bld_c265_a_given_name_and_a_surname_in_our_tables_is_a_persons_name(name: str) -> None:
+    assert detect.in_name_tables(name)
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Sunita", "Joshi", "", "Groww", "R07", "Vizag", "Vizag branch", "Bajaj Finserv", "Aditya Birla", "Angel One",
+        "Transaction Slip", "Flexi Cap Fund", "Anand Rathi", "Max Life", "Karol Bagh", "Thangaraj Muthusamy",
+        "Sunita Joshi Associates", "Sunita Meera", "Joshi Sharma", "रवि", "शर्मा",
+    ],
+)  # fmt: skip
+def test_bld_c265_anything_else_the_rules_took_for_a_name_is_not(words: str) -> None:
+    assert not detect.in_name_tables(words)
+
+
+# ---- where a carried value is hidden -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("typed", ["Sunita Joshi", "sunita joshi", "SUNITA JOSHI"])
+def test_bld_c265_a_carried_name_is_hidden_alone_and_in_any_case(typed: str) -> None:
+    text = f"We told {typed} to wait a week."
+    assert _names(text) == []  # nothing else to hide in the sentence: the gap
+    assert _names(text, carried={NAME: FOUND}) == [typed]
+
+
+def test_bld_c265_a_carried_name_is_not_hidden_inside_a_longer_word_or_by_half() -> None:
+    assert _names("Ask Sunita Joshipura about it.", carried={NAME: FOUND}) == []
+    assert _names("Sunita called again.", carried={NAME: FOUND}) == []
+
+
+@pytest.mark.parametrize(
+    ("hidden_as", "text", "found"),
+    [
+        ("Asha", "Asha called again.", ["Asha"]),
+        ("Asha", "ASHA called again.", ["ASHA"]),
+        ("Asha", "mujhe asha hai ki refund aayega", []),  # "asha" is also "hope"
+        ("ASHA", "Asha called again.", ["Asha"]),
+        ("asha", "Asha called again.", ["Asha"]),
+        ("asha", "asha called again", ["asha"]),
+        ("आशा", "आशा ने फिर फोन किया।", ["आशा"]),
+    ],
+)
+def test_bld_c265_one_word_hidden_with_a_capital_matches_only_with_one(
+    hidden_as: str, text: str, found: list[str]
+) -> None:
+    assert _names(text, carried={hidden_as: FOUND}) == found
+
+
+@pytest.mark.parametrize("kind", ["folio", "pan", "phone", "email"])
+def test_bld_c265_the_capital_counts_for_names_only(kind: str) -> None:
+    """Any other kind someone chose to hide is matched in any case, as every hidden value is today."""
+    found = detect.find(
+        None, "ref kx-77-ab came twice", gatekeeper=False, directory=PEOPLE, carried={"KX-77-AB": (kind, "patterns")}
+    )  # fmt: skip
+    assert [(f.kind, f.value) for f in found] == [(kind, "kx-77-ab")]
+
+
+# ---- what a carried value does to the words beside it --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("other", ORDINARY)
+@pytest.mark.parametrize("sentence", BESIDE)
+def test_bld_c265_an_ordinary_word_beside_a_carried_name_stays_as_typed(sentence: str, other: str) -> None:
+    text = sentence.format(name=NAME, other=other)
+    assert _names(text) == []
+    assert (
+        len(_names(text, known={NAME: FOUND})) == 2
+    )  # a detail of this text takes the word beside it, as today
+    assert _names(text, carried={NAME: FOUND}) == [NAME]
+
+
+@pytest.mark.parametrize("sentence", BESIDE)
+def test_bld_c265_a_second_name_in_our_tables_beside_a_carried_one_is_hidden(sentence: str) -> None:
+    text = sentence.format(name=NAME, other="Farhan Qureshi")
+    assert sorted(_names(text, carried={NAME: FOUND})) == ["Farhan Qureshi", NAME]
+
+
+@pytest.mark.parametrize("other", ORDINARY)
+def test_bld_c265_another_detail_in_the_sentence_hides_the_names_beside_it_as_today(other: str) -> None:
+    text = f"Folio 12345678/89: {NAME} called about {other} again."
+    today = _names(text)
+    assert len(today) == 2
+    assert _names(text, carried={NAME: FOUND}) == today
+
+
+def test_bld_c265_a_detail_hidden_by_the_desk_or_the_assistant_counts_as_today() -> None:
+    text = f"{NAME} called about Groww again."
+    for found_by in ("reviewer", "gatekeeper"):
+        known = {NAME: ("name", found_by)}
+        assert _names(text, known=known) == [NAME, "Groww"]
+        assert _names(text, known=known, carried={NAME: FOUND}) == [NAME, "Groww"]
+
+
+def test_bld_c265_a_colleague_with_the_same_surname_stays_readable() -> None:
+    people = Directory(employee_names={"meera joshi": "00000000-0000-4000-8000-000000000001"}).compile()
+    text = f"{NAME} called Meera Joshi about it."
+    found = detect.find(None, text, gatekeeper=False, directory=people, carried={NAME: FOUND})
+    assert [f.value for f in found] == [NAME]
+
+
+def test_bld_c265_nothing_carried_changes_nothing() -> None:
+    for text in (
+        f"{NAME} called about Groww again.",
+        f"Folio 12345678/89 belongs to {NAME}.",
+        "The form is late.",
+    ):
+        assert _names(text, carried={}) == _names(text)
