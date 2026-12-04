@@ -63,7 +63,7 @@ export async function settleMotion(page: Page) {
   });
 }
 
-export async function expectNoSeriousAxeIssues(page: Page) {
+export async function expectNoSeriousAxeIssues(page: Page, { sideways = true } = {}) {
   await settleMotion(page);
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -72,7 +72,26 @@ export async function expectNoSeriousAxeIssues(page: Page) {
     .filter((v) => v.impact === "serious" || v.impact === "critical")
     .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
   expect(blocking, `axe on ${page.url()}`).toEqual([]);
-  await expectNoSidewaysScroll(page);
+  if (sideways) await expectNoSidewaysScroll(page);
+}
+
+/** Gives the page a new size and waits until it has drawn it (BLD-D046). `setViewportSize` can return before the page has
+ * redrawn, so a check could read the old layout, and the next step of a test could type into a box that the new layout was
+ * about to replace. A screen hears of its new width earlier in a frame than `requestAnimationFrame`, so two frames after
+ * the page has the width the change is over. */
+export async function resizeTo(page: Page, size: { width: number; height: number }) {
+  await page.setViewportSize(size);
+  await page.evaluate(
+    (width) =>
+      new Promise<void>((drawn) => {
+        const wait = () => {
+          if (window.innerWidth !== width) requestAnimationFrame(wait);
+          else requestAnimationFrame(() => requestAnimationFrame(() => drawn()));
+        };
+        wait();
+      }),
+    size.width,
+  );
 }
 
 /** WCAG 1.4.10 reflow (BLD-A163): no sideways page scroll at the page's own width, nor at 320 CSS px (a 1280 px
@@ -87,13 +106,13 @@ export async function expectNoSidewaysScroll(page: Page) {
     `sideways scroll at ${size?.width ?? "default"} px on ${page.url()}`,
   ).toBeLessThanOrEqual(0);
   if (!size || size.width <= 320) return;
-  await page.setViewportSize({ width: 320, height: size.height });
+  await resizeTo(page, { width: 320, height: size.height });
   try {
     await expect
       .poll(over, { message: `sideways scroll at 320 px on ${page.url()}`, timeout: 3_000 })
       .toBeLessThanOrEqual(0);
   } finally {
-    await page.setViewportSize(size);
+    await resizeTo(page, size);
   }
 }
 

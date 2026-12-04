@@ -99,6 +99,32 @@ def test_bld_f123_a_hidden_value_is_found_however_its_words_are_joined(written: 
     assert (s, e) == (11, 16)
 
 
+@pytest.mark.parametrize(
+    ("value", "names"),
+    [
+        (NAME, ["_Sunita Joshi.pdf", "Sunita_Joshi_.pdf", "Sunita Joshi_ form.pdf", "Sunita _Joshi.pdf", "__Sunita_Joshi.pdf"]),
+        ("Anne-Marie Joshi", ["Anne-Marie_Joshi.pdf", "KYC_Anne-Marie Joshi_v2.pdf", "Anne-Marie Joshi.pdf"]),
+        ("Sharma-ji", ["Sharma-ji_form.pdf", f"{SITE}/forms/Sharma-ji_form", f"{SITE}/q?for=_Sharma-ji_"]),
+        ("A. K. Sharma", ["A._K._Sharma.pdf", "KYC_A. K. Sharma_.pdf"]),
+        ("Dr. Ramesh Verma", ["Dr._Ramesh_Verma.pdf"]),
+    ],
+)  # fmt: skip
+def test_bld_f123_a_hidden_value_is_found_beside_a_stray_underscore_and_with_its_own_hyphen_or_dot(
+    value: str, names: list[str]
+) -> None:
+    """Lane B's read."""
+    for name in names:
+        ((s, e),) = links.value_places(name, value)
+        assert " ".join(name[s:e].replace("_", " ").split()) == value
+        (f,) = links.find(None, name, known={value: ("name", "reviewer")})
+        assert (f.start, f.end) == (s, e)
+
+
+def test_bld_f123_the_ending_of_a_file_beside_a_hidden_number_is_no_name() -> None:
+    shows = shown("Jaipur_Branch_Report-Q3-2026-141314598.eml")
+    assert shows.endswith("Account ••••98.eml")
+
+
 def test_bld_f123_the_gatekeeper_reads_the_names_words() -> None:
     assert (
         asked_of("KYC_Sunita-Joshi.v2.pdf", [("page 1", "It came back.")])

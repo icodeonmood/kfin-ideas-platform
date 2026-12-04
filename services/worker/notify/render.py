@@ -266,6 +266,10 @@ def route(to: str | None, idea: dict[str, Any] | None, item_id: Any) -> str | No
         return f"/inbox/{item_id}" if item_id is not None else "/inbox"
     if to == "draft":
         return f"/share/{idea['uuid']}" if idea else None
+    if to == "idea" and idea is not None and not ref and idea["status"] == "merged":
+        # A draft merged into an idea never got a reference (L-MERGE.request/5): its own page opens it, read-only, for
+        # its sharer alone, and only `detail_hidden_by_desk` is posted on one, to them (BLD-B295)
+        return f"/share/{idea['uuid']}"
     if not ref:
         return None
     return {

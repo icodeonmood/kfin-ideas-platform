@@ -1174,8 +1174,9 @@ function ContributionPart({ part, ideaId }: { part: ReviewerPart; ideaId: string
   );
 }
 
-/** L-MERGE.effects/3: what each idea merged into this one brought, under its sharer's first name. */
-function Contributions({ contributions }: { contributions: ReviewerContribution[] }) {
+/** L-MERGE.effects/3: what each idea merged into this one brought, under its sharer's first name. Kept apart, and
+ * hidden at, its own id: a draft merged in has no reference (BLD-B295). Exported for its unit test. */
+export function Contributions({ contributions }: { contributions: ReviewerContribution[] }) {
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   return (
     <section className="card ri-contribs" aria-labelledby="contribs-t">
@@ -1183,16 +1184,16 @@ function Contributions({ contributions }: { contributions: ReviewerContribution[
         Merged into this idea
       </h2>
       {contributions.map((c) => {
-        const wordsId = `ri-words-${c.idea_id}`;
-        const wordsOpen = open.has(c.idea_id);
+        const wordsId = `ri-words-${c.id}`;
+        const wordsOpen = open.has(c.id);
         return (
-          <section key={c.idea_id} className="ri-contrib" aria-labelledby={`contrib-${c.idea_id}`}>
-            <h3 id={`contrib-${c.idea_id}`} className="h3">
+          <section key={c.id} className="ri-contrib" aria-labelledby={`contrib-${c.id}`}>
+            <h3 id={`contrib-${c.id}`} className="h3">
               {c.label}
             </h3>
             <p className="meta">{c.title}</p>
             {c.parts.map((p) => (
-              <ContributionPart key={p.part} part={p} ideaId={c.idea_id} />
+              <ContributionPart key={p.part} part={p} ideaId={c.id} />
             ))}
             {c.files.length || c.own_words.length ? (
               <ul className="ri-arts-list">
@@ -1212,8 +1213,8 @@ function Contributions({ contributions }: { contributions: ReviewerContribution[
                       onClick={() =>
                         setOpen((s) => {
                           const next = new Set(s);
-                          if (next.has(c.idea_id)) next.delete(c.idea_id);
-                          else next.add(c.idea_id);
+                          if (next.has(c.id)) next.delete(c.id);
+                          else next.add(c.id);
                           return next;
                         })
                       }
@@ -1224,7 +1225,7 @@ function Contributions({ contributions }: { contributions: ReviewerContribution[
                 ) : null}
               </ul>
             ) : null}
-            <OwnWords words={c.own_words} open={wordsOpen} id={wordsId} ideaId={c.idea_id} />
+            <OwnWords words={c.own_words} open={wordsOpen} id={wordsId} ideaId={c.id} />
           </section>
         );
       })}

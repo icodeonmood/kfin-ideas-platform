@@ -314,7 +314,7 @@ function Shipping({ beingBuilt, onDone }: { beingBuilt: IdeaRow[]; onDone: (m: s
       {beingBuilt.length === 0 ? (
         <p>No idea is being built right now.</p>
       ) : (
-        <table className="table">
+        <table className="table admin-table">
           <caption className="visually-hidden">Ideas being built</caption>
           <thead>
             <tr>
@@ -507,7 +507,7 @@ function Impact({
       {due.length === 0 ? (
         <p>Nothing is due.</p>
       ) : (
-        <table className="table">
+        <table className="table admin-table">
           <caption className="visually-hidden">Measurements due</caption>
           <thead>
             <tr>
@@ -640,7 +640,7 @@ function Impact({
       {entered.length === 0 ? (
         <p>No figures entered yet.</p>
       ) : (
-        <table className="table">
+        <table className="table admin-table">
           <caption className="visually-hidden">Figures entered, newest first</caption>
           <thead>
             <tr>
@@ -768,7 +768,7 @@ function Ones({ ones, onDone }: { ones: OneRow[]; onDone: (m: string) => Promise
       {ones.length === 0 ? (
         <p>There are no Ones yet.</p>
       ) : (
-        <table className="table">
+        <table className="table admin-table">
           <caption className="visually-hidden">The Ones, by number</caption>
           <thead>
             <tr>
