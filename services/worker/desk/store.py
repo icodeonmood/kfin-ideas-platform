@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -144,6 +144,27 @@ _NOT_YOURS = {
 FILES_CHECKED: tuple[str, ...] = ("checked", "hidden_checked", "ok")
 CUSTOMER_DETAIL = "personal_data_found"
 DESK_SEES: tuple[str, ...] = (*FILES_CHECKED, CUSTOMER_DETAIL)
+# `attachments.checks`, on a checked file closed only until it has been looked at for a value just hidden on its idea
+# (BLD-B296, `attachments/look.py`): {"was": the state it had, "at": when it closed}.
+LOOK = "look"
+
+
+def closed_to_look(f: Mapping[str, Any]) -> bool:
+    """A checked file that is closed to the crew and only being looked at: no customer detail has been found in it."""
+    return f.get("file_state") == CUSTOMER_DETAIL and LOOK in (f.get("checks") or {})
+
+
+def has_detail(f: Mapping[str, Any]) -> bool:
+    """The checks found a customer detail in the file (DEC-107). Needs the row's `checks`."""
+    return f.get("file_state") == CUSTOMER_DETAIL and not closed_to_look(f)
+
+
+def state_shown(f: Mapping[str, Any]) -> str | None:
+    """The state a file's row says, to someone who may open it: while it is only being looked at, the one it had. Who
+    gets the row and who opens the file go by `file_state`, never by this."""
+    return str(f["checks"][LOOK]["was"]) if closed_to_look(f) else f.get("file_state")
+
+
 SHOWN_FILE = "(file_state = ANY(%s) OR (file_state IS NULL AND state = 'clean'))"
 # The idea's own files (DEC-124, BLD-C216): never one added for the conversation (the "+" in S-08's box), sent or
 # not. Every desk read that lists or counts an idea's or an answer's files carries it (BLD-B274), and so do the two

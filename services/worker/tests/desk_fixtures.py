@@ -49,7 +49,7 @@ def clean_up_desk_rows(test_database: str) -> Iterator[None]:
 
 def remove_made(conn: Conn, users: list[str], ideas: list[str]) -> None:
     """Delete these people and ideas, everything that hangs off them, and the `jobs` rows keyed to the ideas, their
-    decision windows, merges and question sets (lane A's timers, through `adapters.schedule`), so another lane's
+    files, decision windows, merges and question sets (lane A's timers, through `adapters.schedule`), so another lane's
     job runner never picks one up. Audit rows stay."""
     with conn.transaction():
         codes = [
@@ -73,7 +73,8 @@ def remove_made(conn: Conn, users: list[str], ideas: list[str]) -> None:
                 "UNION SELECT id::text FROM idea_decisions WHERE idea_uuid = ANY(%(i)s::uuid[]) "
                 "UNION SELECT id::text FROM merges WHERE lead_idea_uuid = ANY(%(i)s::uuid[]) "
                 "OR merged_idea_uuid = ANY(%(i)s::uuid[]) "
-                "UNION SELECT id::text FROM question_sets WHERE idea_uuid = ANY(%(i)s::uuid[])",
+                "UNION SELECT id::text FROM question_sets WHERE idea_uuid = ANY(%(i)s::uuid[]) "
+                "UNION SELECT id::text FROM attachments WHERE idea_uuid = ANY(%(i)s::uuid[])",
                 {"i": idea_ids},
             ).fetchall()
         ]

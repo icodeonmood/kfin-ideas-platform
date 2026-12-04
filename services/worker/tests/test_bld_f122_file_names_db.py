@@ -1,7 +1,7 @@
 """BLD-F122 against a migrated test database: a value hidden on an idea after a file or a link was added to it is masked in
 the file's name, and in the link's address and name, for everyone but the person who added the link (L-HIDE.rules/6 and /7,
-L-HIDE.files, DEC-103, non-negotiable 4). The file itself, and who opens it, stay as its checks left them (DEC-107). The
-gatekeeper reads a new file's name with its text. Values are made up for each test."""
+L-HIDE.files, DEC-103, non-negotiable 4). The file itself opens as before once it has been read for the value
+(DEC-107, BLD-B296). The gatekeeper reads a new file's name with its text. Values are made up for each test."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from urllib.parse import quote, quote_plus
 
 import pytest
 
-from attachments import clamav
+from attachments import clamav, look
 from attachments import files as F
 from attachments.extract import Extracted
 from convo.messages import send
@@ -121,6 +121,17 @@ def found_later(w: World, mp: pytest.MonkeyPatch) -> tuple[str, Callable[[], obj
 WAYS = {"reviewer": hide_this, "patterns": hide_it, "gatekeeper": found_later}
 
 
+def look_through(w: World, mp: pytest.MonkeyPatch, *files: str) -> None:
+    """The crew have none of these files after the hide, until each has been read for the name (BLD-B296). Their text does
+    not have it."""
+    mp.setattr(F.store, "get", lambda *_: make.pdf(["A page"]))
+    mp.setattr(F, "_extract", lambda *_: Extracted(pieces=[("page 1", "A page")], pages=1, kind="pdf"))
+    for att in files:
+        with pytest.raises(F.FileRefused):
+            w.reads(att, w.crew)
+        assert look.look(w.db, att) == "checked"
+
+
 @pytest.mark.parametrize("found_by", WAYS)
 def test_bld_f122_a_name_hidden_later_is_masked_in_the_names_of_files_and_in_links(
     w: World, monkeypatch: pytest.MonkeyPatch, found_by: str
@@ -134,6 +145,7 @@ def test_bld_f122_a_name_hidden_later_is_masked_in_the_names_of_files_and_in_lin
     hide()
 
     assert w.name not in masked_message(w.db, mid)
+    look_through(w, monkeypatch, form, other)
     for who in (
         w.crew,
         w.uid,

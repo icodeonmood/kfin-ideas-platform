@@ -125,7 +125,7 @@ def run(conn: Conn, payload: dict[str, Any]) -> dict[str, int]:
     for att_id, idea_uuid in stored.attachments_on(conn, only, are_links=False):
         read("file_names", partial(stored.file_name, conn, att_id, idea_uuid), idea_uuid, "file", att_id)
     for t in text_recheck.stored(conn, only):
-        read("desk_texts", partial(stored.desk_text, conn, t), t.idea_uuid, "desk", t.detail_id)
+        read("desk_texts", partial(stored.desk_text, conn, t), t.idea_uuid, t.table, t.row_id)
     for idea_uuid in stored.ideas(conn, only):
         closed = partial(_unreadable, counts, idea_uuid, "version")
         read("ideas", partial(stored.idea_lines, conn, idea_uuid, closed), idea_uuid, "idea", idea_uuid)
@@ -148,7 +148,9 @@ def _tried(
     conn: Conn, work: Work, counts: dict[str, int], idea_uuid: str, source: str, stored_id: int | str
 ) -> tuple[int, int] | None:
     """One text's work, in its own transaction. None when it was skipped, will not open or failed: the last two are rolled
-    back, logged and counted. `stored_id`: its row in `idea_words_sealed`, or the link's id."""
+    back, logged and counted. `stored_id`: its row in `idea_words_sealed`, or the link's or file's id, or the desk text's in
+    the table `source` names. It is always the bare id: the log refuses one with a word beside it when its digits look like
+    a phone or account number (BLD-F124)."""
     try:
         return work()
     except CryptoError:
