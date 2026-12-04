@@ -546,7 +546,8 @@ for (const form of FORMS)
     const [south, east] = MORE_NAMES[form];
     const all = [south, east, "9800000067", "9800000078"];
     const story = `${south} called from 9800000067 to ask where the nominee form is. ${east}, phone 9800000078, asked the same a day later.`;
-    const alone = `${south} wrote again on Friday.`;
+    // "Kanagavel" is in no list of ours, so only the other name is carried into the next message (DEC-161).
+    const alone = `${form === "desk" ? east : south} wrote again on Friday.`;
     const ctx = await context(browser, form);
     const page = await ctx.newPage();
     const p = person();
@@ -568,6 +569,16 @@ for (const form of FORMS)
       await sharerReads(w, page, alone, "second message");
       w.ok("the name typed alone is hidden too", (await receipts(page)).includes("Hid 1 personal detail"), await receipts(page));
       await talk(w, page, form, "one-name-alone");
+      if (form === "desk") {
+        const unknown = `${south} sent the form on Monday.`;
+        await addBox(page).fill(unknown);
+        await page.getByRole("button", { name: "Add to your draft" }).click();
+        await expect(page.locator(".msg.me").filter({ hasText: unknown })).toBeVisible();
+        await built(page);
+        await page.waitForTimeout(800);
+        w.note("a name with one part in no list of ours, typed alone: known limit, it stays readable (DEC-161)", (await receipts(page)).split(" // ").slice(-2).join(" // "));
+        await w.shot(page, "a-name-in-no-list-alone");
+      }
       await move(page).click();
       await page.waitForURL(/\/check$/);
       await page.waitForTimeout(1_200);
