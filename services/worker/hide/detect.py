@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from functools import cache, lru_cache
@@ -30,7 +29,7 @@ import yaml
 from core.config import get_settings
 from core.db import Conn
 from core.logging import get_logger
-from pii.patterns import fold_digits, scan
+from pii.patterns import fold_digits, joined, scan, word_char
 
 log = get_logger("hide")
 CONFIG_FILE = Path(__file__).with_name("config.yaml")
@@ -144,17 +143,19 @@ def _masks_in(text: str) -> list[Found]:
 
 def _clear_of(text: str, start: int, end: int, masks: list[Found]) -> list[tuple[int, int]]:
     """The pieces of a name's place outside the masks: the rules can read "Kiran Rao Phone ••••10" as one name. Not a piece
-    that is only the word typed before a number: "Folio 12345678/89" is stored as "Folio Folio ••••89"."""
+    with only the words people say beside a number: "Folio 12345678/89" is stored as "Folio Folio ••••89"."""
+    from pii.detect import _ordinary
+
     pieces = [(start, end)]
     for m in masks:
         pieces = [(a, b) for s, e in pieces for a, b in ((s, min(e, m.start)), (max(s, m.end), e)) if a < b]
     if pieces == [(start, end)]:
         return pieces
-    said = {*" ".join((*config().labels.values(), *config().nouns.values())).casefold().split(), "aadhar"}
+    word, ordinary = _ordinary()
     trimmed = [
         (s + len(p) - len(p.lstrip()), e - len(p) + len(p.rstrip())) for s, e in pieces if (p := text[s:e])
     ]
-    return [(s, e) for s, e in trimmed if set(re.findall(r"\w+", text[s:e].casefold())) - said]
+    return [(s, e) for s, e in trimmed if {w.casefold() for w in word.findall(text[s:e])} - ordinary]
 
 
 def noun(kind: str, *, article: bool = False) -> str:
@@ -195,6 +196,8 @@ def pattern_finds(text: str) -> list[Found]:
             out.append(Found(m.start, m.end, kind, text[m.start : m.end]))
     for kind, rx in c.extra:
         out.extend(Found(m.start(), m.end(), kind, m.group(0)) for m in rx.finditer(text))
+    for i, (start, end) in joined([(f.start, f.end) for f in out]).items():  # a UPI id too
+        out[i] = Found(start, end, out[i].kind, text[start:end])
     return out
 
 
@@ -224,24 +227,6 @@ def occurrences(text: str, value: str) -> list[tuple[int, int]]:
         out.append((at, at + len(value)))
         at = text.find(value, at + len(value))
     return out
-
-
-@lru_cache(maxsize=1)
-def word_char() -> str:
-    """A character class for what continues a word at a value's edges: `\\w`, every combining mark (Unicode Mn, Mc
-    and Me: the vowel signs and nasal marks of Devanagari and the other Indian scripts, and accents typed as marks)
-    and the zero-width joiners those scripts use inside words. Python's `\\w` misses the marks, so "किरण" would
-    otherwise match inside "किरणों" and leave "ों" after the mask (BLD-C066). The Basic Multilingual Plane holds
-    every mark the Indian languages use."""
-    ranges: list[tuple[int, int]] = []
-    for cp in range(0x10000):
-        if unicodedata.category(chr(cp)).startswith("M"):
-            if ranges and ranges[-1][1] == cp - 1:
-                ranges[-1] = (ranges[-1][0], cp)
-            else:
-                ranges.append((cp, cp))
-    marks = "".join(f"\\u{a:04x}" if a == b else f"\\u{a:04x}-\\u{b:04x}" for a, b in ranges)
-    return rf"[\w{marks}\u200c\u200d]"
 
 
 _LONG_NUMBER = re.compile(r"(\+?)([0-9]+)(/[0-9]{1,2})?")
@@ -402,7 +387,9 @@ def _with_carried(
 ) -> list[Found]:
     """`chosen` (what is found without carrying) and the carried places. A place found anyway stays as it was found. One
     the rules found a piece of ("Kiran" of "Kiran raxqzv") is hidden whole, and counts as found here. Where the assistant or
-    the desk found a piece, theirs stays and the rest of a name is hidden beside it."""
+    the desk found a piece, theirs stays and the rest is hidden beside it, a name word by word."""
+    from pii.detect import left_over
+
     while places:
         rest: list[Found] = []
         for f in non_overlapping(places):
@@ -414,6 +401,9 @@ def _with_carried(
                 words = [(f.start + m.start(), f.start + m.end()) for m in re.finditer(r"\S+", f.value)]
                 free = [(s, e) for s, e in words if all(e <= c.start or s >= c.end for c in over)]
                 rest += [Found(s, e, "name", text[s:e], f.found_by, carried=True) for s, e in free]
+            else:
+                left = left_over(f.start, f.value, [(c.start, c.end) for c in over])
+                rest += [replace(f, start=s, end=e, value=value) for s, e, value in left]
         chosen = non_overlapping(chosen + rest)
         added = [f for f in chosen if f.carried]
         free = [(s, e) for s, e in people() if all(e <= c.start or s >= c.end for c in chosen)]
@@ -450,12 +440,15 @@ def to_utf16(text: str, offset: int) -> int:
 
 
 def non_overlapping(found: Iterable[Found]) -> list[Found]:
-    """Highest priority first, then the longer span; in text order."""
-    chosen: list[Found] = []
-    for f in sorted(found, key=lambda f: (PRIORITY.get(f.found_by, 9), -(f.end - f.start), f.start)):
-        if f.end > f.start and all(f.end <= c.start or f.start >= c.end for c in chosen):
-            chosen.append(f)
-    return sorted(chosen, key=lambda f: f.start)
+    """Highest priority first, then the longer span; in text order. What is left of a find beside a better one is hidden
+    too, each part as a find of its own: the address the assistant quoted with a phone in it (BLD-F119)."""
+    from pii.detect import left_over, settle
+
+    def parts(f: Found, over: list[Found]) -> list[Found]:
+        left = left_over(f.start, f.value, [(c.start, c.end) for c in over])
+        return [replace(f, start=start, end=end, value=value) for start, end, value in left]
+
+    return settle(found, lambda f: PRIORITY.get(f.found_by, 9), parts)
 
 
 def sentences(text: str) -> list[tuple[int, int]]:
@@ -497,7 +490,7 @@ def people_in(conn: Conn | None, text: str, d: Any = None) -> list[tuple[int, in
         d = directory(conn) if conn is not None else Directory().compile()
     return [
         (f.start, f.end)
-        for f in detect(text, d, kfin_domains=get_settings().kfin_domains)
+        for f in detect(text, d, kfin_domains=get_settings().kfin_domains, births=False)
         if f.type == "PERSON"
     ]
 
