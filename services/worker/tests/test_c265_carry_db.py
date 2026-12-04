@@ -26,8 +26,19 @@ from attachments.files import _next_id
 from core import killswitch
 from draft import store
 from draft.store import Device, Owner
+from hide import (
+    backfill,
+    desk,
+    desk_hide,
+    detect,
+    hide_again,
+    hide_message,
+    hide_text,
+    recheck,
+    rehidden,
+    show,
+)
 from hide import core as hide_core
-from hide import desk, desk_hide, detect, hide_again, hide_message, hide_text, recheck, rehidden, show
 from hide import files as hide_files
 from hide.core import VAULT_TYPE, details_for, scope_for
 from hide.detect import mask
@@ -392,6 +403,21 @@ def test_bld_c265_the_pass_after_send_masks_a_found_name_in_the_title(hdb: Any) 
     assert title == f"Refunds for {MASKED} are late"
 
 
+def test_bld_c265_the_pass_after_send_leaves_a_name_the_person_shows(hdb: Any) -> None:
+    """Lane E's limit on the case above: the person's "Show it" holds in the title too."""
+    db = hdb
+    uid, code = person(db)
+    title = f"Refunds for {NAME} are late"
+    iid = idea(db, code, shared=True, title=title)
+    mid = _found(db, iid, uid, NAME)
+    show(db, iid, str(_detail(db, iid, mid)["id"]), reason=REASON, by=uid)
+    with db.transaction():
+        hide_core.lock(db, iid)
+        row = dict(db.execute("SELECT * FROM ideas WHERE id = %s FOR UPDATE", (iid,)).fetchone())
+        assert check._final_pass(db, row, uid) == 0
+    assert db.execute("SELECT title FROM ideas WHERE id = %s", (iid,)).fetchone()["title"] == title
+
+
 # ---- the latest choice holds ---------------------------------------------------------------------------------------
 
 
@@ -564,6 +590,23 @@ def test_bld_c265_the_re_check_does_not_spread_a_carried_name_to_a_colleagues_te
     assert out.masked == _alone(NAME)
 
     recheck.run(db, {"idea_uuid": iid, "source": "message", "source_id": old, "by": uid})
+
+    assert masked_message(db, old) == _alone(MASKED)
+    assert masked_in(db, "conversation_entries", theirs) == _alone(NAME)
+
+
+def test_bld_c265_the_names_pass_carries_into_the_persons_older_texts_and_no_one_elses(hdb: Any) -> None:
+    """The pass reads every stored text once more, each as its own typer's."""
+    db = hdb
+    uid, code = person(db)
+    other, _ = person(db)
+    iid = idea(db, code, shared=True)
+    old, _ = message(db, iid, uid, _alone(NAME))
+    theirs, _ = conversation(db, iid, other, _alone(NAME))
+    _found(db, iid, uid, NAME, seq=2)
+    assert masked_message(db, old) == _alone(NAME)
+
+    backfill.run(db, {"ideas": [iid]})
 
     assert masked_message(db, old) == _alone(MASKED)
     assert masked_in(db, "conversation_entries", theirs) == _alone(NAME)
