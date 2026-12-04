@@ -128,7 +128,7 @@ def _mask_copy(
     """Mask in a text that is kept only as its masked copy what today's rules find, with a `hidden_details` row for each
     value, then mask the values in the idea's other copies. Returns (new details, other copies changed). Under the locks of
     every idea the text is read on."""
-    found = core.read_copy(conn, text, idea_uuid=idea_uuid, by=by)
+    found = core.copy_reader(conn, idea_uuid=idea_uuid, by=by)(text)
     if not found:
         return 0, 0
     chosen = core.carried_values(conn, idea_uuid, by) if any(f.carried for f in found) else core.Carried()
