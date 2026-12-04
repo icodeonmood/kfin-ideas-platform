@@ -362,13 +362,20 @@ def _with_carried(
     text: str, chosen: list[Found], places: list[Found], people: Callable[[], list[tuple[int, int]]]
 ) -> list[Found]:
     """`chosen` (what is found without carrying) and the carried places. A place found anyway stays as it was found. One
-    the rules found a piece of ("Kiran" of "Kiran raxqzv") is hidden whole, and counts as found here."""
+    the rules found a piece of ("Kiran" of "Kiran raxqzv") is hidden whole, and counts as found here. Where the assistant or
+    the desk found a piece, theirs stays and the rest of a name is hidden beside it."""
     while places:
+        rest: list[Found] = []
         for f in non_overlapping(places):
             over = [c for c in chosen if c.start < f.end and f.start < c.end]
             inside = all(f.start <= c.start and c.end <= f.end and c.found_by == "patterns" for c in over)
             if inside and all((c.start, c.end) != (f.start, f.end) for c in over):
                 chosen = [c for c in chosen if c not in over] + [replace(f, carried=not over)]
+            elif f.kind == "name":
+                words = [(f.start + m.start(), f.start + m.end()) for m in re.finditer(r"\S+", f.value)]
+                free = [(s, e) for s, e in words if all(e <= c.start or s >= c.end for c in over)]
+                rest += [Found(s, e, "name", text[s:e], f.found_by, carried=True) for s, e in free]
+        chosen = non_overlapping(chosen + rest)
         added = [f for f in chosen if f.carried]
         free = [(s, e) for s, e in people() if all(e <= c.start or s >= c.end for c in chosen)]
         # A folio or a phone is a detail whoever found it, and hides the names in its sentence. A carried name hides only
@@ -377,7 +384,7 @@ def _with_carried(
         near += [f for f in names_near(text, free, added) if f not in near and in_name_tables(f.value)]
         chosen = non_overlapping(chosen + [replace(f, carried=True) for f in near])
         # The next save finds these names in every sentence, because this text then has a detail for each: so does this one.
-        places = carried_finds(text, {f.value: (f.kind, f.found_by) for f in near})
+        places = carried_finds(text, {f.value: (f.kind, f.found_by) for f in near + rest})
     return sorted(chosen, key=lambda f: f.start)
 
 

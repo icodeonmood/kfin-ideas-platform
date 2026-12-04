@@ -5,6 +5,7 @@ BLD-C263):
 
 - r7: a known given name and surname typed in lower case (BLD-C251), and a name written in Devanagari (BLD-C247).
 - r8: a name after a title or initials, "Dr. Ramesh Verma" (BLD-C256, BLD-C259), and one written with ऩ, ऱ or ऴ.
+- r9: what each person hid in their other texts on the idea (BLD-C265), and a message's stored English copy.
 
 How it runs:
 
