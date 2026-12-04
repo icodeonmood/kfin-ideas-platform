@@ -127,6 +127,8 @@ def _one(conn: Conn, idea_uuid: str, source: str, source_id: str, owner: str) ->
                 seal=False,
                 add_only=True,
             )
-            return recheck.settle(conn, idea_uuid, source, source_id, words, done.masked, kept, before)
+            return recheck.settle(
+                conn, idea_uuid, source, source_id, words, done.masked, kept, before, by=owner
+            )
     except HideError:
         return None  # an idea hiding refuses now (gone or closed): nothing to do for it

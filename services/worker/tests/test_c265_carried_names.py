@@ -191,14 +191,46 @@ def test_bld_c265_only_what_needed_another_text_is_marked_as_carried() -> None:
     ]  # fmt: skip
 
 
-def test_bld_c265_a_file_full_of_names_does_not_slow_the_next_text() -> None:
-    import time
+def test_bld_c265_only_the_carried_names_the_text_can_hold_are_looked_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A file can carry hundreds of names, and each needs a pattern of its own: too slow for every autosave."""
+    looked: list[str] = []
+    places = detect.value_places
 
-    carried = {f"Nomen{i:04d} Raxqzv": FOUND for i in range(3000)} | {NAME: FOUND}
-    text = f"We told {NAME} to wait a week. " * 20
-    detect.find(
-        None, text, gatekeeper=False, directory=PEOPLE, carried={NAME: FOUND}
-    )  # the tables are read once
-    started = time.perf_counter()
-    assert _names(text, carried=carried) == [NAME] * 20
-    assert time.perf_counter() - started < 1.0
+    def counted(text: str, value: str) -> list[tuple[int, int]]:
+        looked.append(value)
+        return places(text, value)
+
+    monkeypatch.setattr(detect, "value_places", counted)
+    others = [f"{a}{b}aro Raxqzv" for a in "BCDFGHJKLM" for b in "aeiou"]
+    numbers = {"1234567/89": ("folio", "patterns")}  # can be typed with other gaps, so always looked for
+    carried = {name: FOUND for name in others} | {NAME: FOUND} | numbers
+    assert _names(f"We told {NAME} to wait a week.", carried=carried) == [NAME]
+    assert looked == [NAME, "1234567/89"]
+
+
+# ---- a copy that is masked already ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "names"),
+    [
+        ("Folio ••••89 belongs to Kiran Raxqzv.", ["Kiran Raxqzv"]),
+        ("Kiran Raxqzv called from Phone ••••10.", ["Kiran Raxqzv"]),
+        ("Folio ••••89 is late. Kiran Raxqzv called.", []),
+        ("Name ••••hi told Groww and Farhan Qureshi.", ["Farhan Qureshi"]),
+        ("Folio ••••89 and Name ••••hi called.", []),
+        ("Folio •••• belongs to Name ••••.", []),
+    ],
+)
+def test_bld_c265_a_mask_in_a_copy_counts_as_the_detail_it_stands_for(text: str, names: list[str]) -> None:
+    """The English copy of a message is kept masked only. A name's mask hides only another name in our tables, as a carried
+    name does, and a mask is never masked again."""
+    assert _names(text) == []
+    assert _names(text, masked=True) == names
+
+
+def test_bld_c265_nothing_changes_in_a_text_with_no_mask_in_it() -> None:
+    for text in (f"Folio 12345678/89 belongs to {NAME}. Groww replied.", f"{NAME} called about Groww."):
+        assert _names(text, masked=True) == _names(text)

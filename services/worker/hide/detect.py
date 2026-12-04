@@ -21,7 +21,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
-from functools import cache, lru_cache, partial
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +36,7 @@ log = get_logger("hide")
 CONFIG_FILE = Path(__file__).with_name("config.yaml")
 KINDS = ("folio", "pan", "phone", "email", "account", "aadhaar", "name")  # E-ENUMS.hidden (hidden_kind)
 PRIORITY = {"reviewer": 0, "known": 0, "patterns": 1, "gatekeeper": 2, "names": 3}
+MASK = "mask"  # a mask already in the text (`find`, `masked`): never stored, never returned
 _MASK_TOKEN = re.compile(r"(?:Folio|PAN|Phone|Email|Account|Aadhaar|Name) ••••\S{0,2}")
 CONTEXT_CHARS = 40
 # The danda and double danda end a Hindi sentence (BLD-C247): without them a Hindi text is one sentence, and every
@@ -121,6 +122,14 @@ def mask(kind: str, value: str) -> str:
 def mask_tokens(text: str) -> list[tuple[int, int]]:
     """Where masks already sit in a masked copy."""
     return [(m.start(), m.end()) for m in _MASK_TOKEN.finditer(text)]
+
+
+def _masks_in(text: str) -> list[Found]:
+    """The masks in a copy, each as a detail with no value (`found_by` MASK): a name, or any kind of number."""
+    name = config().labels["name"]
+    return [
+        Found(s, e, "name" if text.startswith(name, s) else "folio", "", MASK) for s, e in mask_tokens(text)
+    ]
 
 
 def noun(kind: str, *, article: bool = False) -> str:
@@ -336,9 +345,9 @@ def carried_finds(text: str, carried: Mapping[str, tuple[str, str]]) -> list[Fou
     out: list[Found] = []
     for value, (kind, found_by) in carried.items():
         words = value.split()
-        # A file can carry hundreds of names: most are ruled out before a pattern is built. A long number can be typed
-        # with other gaps, so its first group is no guide.
-        if not words or (_long_number(value) is None and words[0].casefold() not in folded):
+        # A file can carry hundreds of names: most are ruled out before a pattern is built. A number can be typed another
+        # way (its gaps, its digits), so its first group is no guide.
+        if not words or (words[0].casefold() not in folded and not any(ch.isdigit() for ch in value)):
             continue
         capital = kind == "name" and len(words) == 1 and words[0][0].isupper()
         out.extend(
@@ -548,18 +557,32 @@ def find(
     directory: Any = None,
     gate: Iterable[Found] = (),
     carried: Mapping[str, tuple[str, str]] | None = None,
+    masked: bool = False,
 ) -> list[Found]:
     """Everything to hide in `text`, non-overlapping, in text order. Nothing is stored. `gate`: gatekeeper finds the
     caller already has (`hide_into` asks the model before it takes the idea's lock). `known`: values hidden wherever they
     stand, which count as a detail for the names beside them. `carried`: what the person hid in their other texts on the
-    idea (BLD-C265), added to everything found without it."""
+    idea (BLD-C265), added to everything found without it. `masked`: the text may be a copy that is masked already, with no
+    words behind it to read; a mask in it is left as it is and counts as a detail for the names beside it."""
+    masks = _masks_in(text) if masked else []
+
+    def outside(s: int, e: int) -> bool:
+        return all(e <= m.start or s >= m.end for m in masks)
+
+    @cache  # read once, and only when it is needed
+    def everyone() -> list[tuple[int, int]]:
+        return [(s, e) for s, e in people_in(conn, text, directory) if outside(s, e)]
+
     found = known_finds(text, known or {}) + pattern_finds(text) + list(gate)
     if gatekeeper and conn is not None and scope is not None:
         found += gatekeeper_finds(conn, text, scope).finds
-    chosen = non_overlapping(found)
-    everyone = cache(partial(people_in, conn, text, directory))  # read once, and only when it is needed
+    found = [f for f in found if outside(f.start, f.end)]
+    chosen = non_overlapping(found + [m for m in masks if m.kind != "name"])
     if names and chosen:
         people = [(s, e) for s, e in everyone() if all(e <= c.start or s >= c.end for c in chosen)]
         chosen = non_overlapping(chosen + names_near(text, people, chosen))
-    places = carried_finds(text, carried or {})
-    return _with_carried(text, chosen, places, everyone if names else list) if places else chosen
+    places = [f for f in carried_finds(text, carried or {}) if outside(f.start, f.end)]
+    places += [m for m in masks if m.kind == "name"]  # as a carried name: hides only a name in our tables
+    if places:
+        chosen = _with_carried(text, chosen, places, everyone if names else list)
+    return [f for f in chosen if f.found_by != MASK]

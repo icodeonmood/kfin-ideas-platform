@@ -702,19 +702,35 @@ def _gatekeeper_skipped(
     )
 
 
-def preview(conn: Conn | None, text: str, *, idea_uuid: str | None = None, by: str | None = None) -> Hidden:
+def preview(
+    conn: Conn | None,
+    text: str,
+    *,
+    idea_uuid: str | None = None,
+    by: str | None = None,
+    message: str | None = None,
+) -> Hidden:
     """Spans and the masked copy of a text with no row of its own, with nothing stored and no model call: patterns, the
-    idea's already-hidden values, names, and with `by` (who typed it) what they hid in their other texts on the idea. With
-    no row there is no "Show it" here, so a name only the rules find stays readable while `by` shows it elsewhere."""
+    idea's already-hidden values, names, and with `by` (who typed it) what they hid in their other texts on the idea.
+
+    `message`: the text is the English copy of this message, which `_hide` has read already. The copy then hides what the
+    message hides. With no row there is no "Show it" here, so a name only the rules find stays readable while this message
+    shows it; what the person shows on another message does not open it."""
     known: dict[str, tuple[str, str]] = {}
-    carried = Carried()
+    carried, shows = Carried(), []
     if conn is not None and idea_uuid and is_uuid(idea_uuid):
+        own = details_for(conn, idea_uuid, "message", message) if message else []
+        hides = [d for d in own if d["state"] == "hidden"]
         known = known_values(conn, idea_uuid)
-        carried = carried_values(conn, idea_uuid, by or "")
+        carried = carried_values(conn, idea_uuid, by or "", hides)
+        tags = {d["vault_tag"] for d in own} - {d["vault_tag"] for d in hides}
+        shows = [value for tag, value in carried.shown.items() if tag in tags]
     found = [
         f
-        for f in detect.find(conn, text, known=known, gatekeeper=False, carried=carried.values)
-        if f.kind != "name" or f.found_by != "patterns" or not carried.is_shown(f.value)
+        for f in detect.find(conn, text, known=known, gatekeeper=False, carried=carried.values, masked=True)
+        if f.kind != "name"
+        or f.found_by != "patterns"
+        or not any(detect.same_value(value, f.value) for value in shows)
     ]
     rows = [
         {"id": f"preview-{i}", "span_start": f.start, "span_end": f.end, "kind": f.kind,
@@ -723,3 +739,20 @@ def preview(conn: Conn | None, text: str, *, idea_uuid: str | None = None, by: s
     ]  # fmt: skip
     masked, _ = layout(text, rows)
     return summary(masked, rows)
+
+
+def english_again(conn: Conn, idea_uuid: str, message: str, by: str) -> int:
+    """The stored English copy of a message, after the message itself was read again (BLD-C265). Only its masked copy is
+    kept, so it is read as it stands. Returns 1 when it changed. Inside hide's lock."""
+    row = conn.execute("SELECT text_en_encrypted FROM idea_messages WHERE id = %s", (message,)).fetchone()
+    now = open_text("idea_messages", "text_en_encrypted", message, row["text_en_encrypted"]) if row else None
+    if not now:
+        return 0
+    masked = preview(conn, now, idea_uuid=idea_uuid, by=by, message=message).masked
+    if masked == now:
+        return 0
+    conn.execute(
+        "UPDATE idea_messages SET text_en_encrypted = %s WHERE id = %s",
+        (seal_text("idea_messages", "text_en_encrypted", message, masked), message),
+    )
+    return 1
