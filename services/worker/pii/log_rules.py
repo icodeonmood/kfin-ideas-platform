@@ -45,6 +45,20 @@ def field_is_forbidden(name: str) -> bool:
     return lowered in names or bool(regex.search(name))
 
 
+_FIELD_NAME = re.compile(r"[a-z][a-z0-9_]*")
+LINE_OWN = frozenset({"ts", "level", "logger", "event"})  # a field of that name would replace the line's own
+
+
+def field_name_can_be_said(name: object) -> bool:
+    """A name a line may write out, though the field itself was refused: snake_case, with no personal data in it."""
+    return isinstance(name, str) and _FIELD_NAME.fullmatch(name) is not None and not value_patterns(name)
+
+
+def field_name_ok(name: object) -> bool:
+    """A name a log line may carry (BLD-A261)."""
+    return field_name_can_be_said(name) and name not in LINE_OWN and not field_is_forbidden(str(name))
+
+
 def event_name_ok(event: str) -> bool:
     return bool(_compiled()[2].match(event))
 

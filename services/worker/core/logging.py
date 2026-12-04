@@ -11,10 +11,15 @@ A value that is exactly one of our identifier shapes (a UUID, `DRAFT-<uuid>`, `I
 hash or a coded ID such as `IDEA-2026-000142`) is kept without the value scan: `value_patterns` checks the shared
 `log_rules.safe_value_regex` first (BLD-087, BLD-A183, BLD-A189). Anything else, an ID with text beside it
 included, is scanned.
+
+The same policy is applied once more where the line is written (`line_handler`, BLD-A261), so a record with `fields`
+that a library or other code made without `Log` is checked too. A record without `fields` keeps that it was logged,
+never its words.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -24,7 +29,7 @@ import threading
 from datetime import UTC, datetime
 from typing import Any
 
-from pii.log_rules import event_name_ok, field_is_forbidden, value_patterns
+from pii.log_rules import event_name_ok, field_name_can_be_said, field_name_ok, value_patterns
 
 _SAFE_SCALARS = (int, float, bool, type(None))
 _EXTERNAL = re.compile(r"[^a-z0-9_.]")
@@ -38,11 +43,13 @@ def _strict() -> bool:
     return os.environ.get("APP_ENV", "dev") not in {"uat", "prod"}
 
 
-def _clean(fields: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+def _clean(fields: dict[Any, Any]) -> tuple[dict[str, Any], list[Any]]:
+    """The fields a line may carry, and the names of the others. Such a name can be anything: say it only through
+    `_said`."""
     out: dict[str, Any] = {}
-    dropped: list[str] = []
+    dropped: list[Any] = []
     for key, value in fields.items():
-        if field_is_forbidden(key):
+        if not field_name_ok(key):
             dropped.append(key)
             continue
         if isinstance(value, _SAFE_SCALARS):
@@ -60,6 +67,41 @@ def _clean(fields: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         else:
             dropped.append(key)  # nested structures could hide text; log their IDs instead
     return out, dropped
+
+
+def _said(dropped: list[Any]) -> list[str]:
+    return sorted(name for name in dropped if field_name_can_be_said(name))
+
+
+class _Policy(logging.Filter):
+    """The log policy for every record with `fields`, whoever made it (BLD-A261). One that `Log` made passes as it is.
+
+    In dev and test a refused record raises where it was logged. In UAT and prod what is refused is left out and
+    counted, never named: other code's field names can be anything. It never raises there, and it changes a copy, so
+    another handler still gets the record as it was."""
+
+    def filter(self, record: logging.LogRecord) -> bool | logging.LogRecord:
+        if not hasattr(record, "fields"):
+            return True
+        event = "log.event_dropped"
+        clean: dict[str, Any] = {}
+        dropped: list[Any] = []
+        why = "log event must be a dotted snake_case name"
+        try:
+            if event_name_ok(record.getMessage()):
+                fields = record.fields
+                clean, dropped = _clean(fields) if isinstance(fields, dict) else ({}, ["fields"])
+                if not dropped:
+                    return True
+                event, why = record.getMessage(), f"log fields refused: {_said(dropped)}"
+        except Exception:  # its arguments don't fit its message, or its fields can't be read
+            event, clean, dropped, why = "log.event_dropped", {}, [], "log record can't be read"
+        if _strict():
+            raise LogPolicyError(why)
+        safe = copy.copy(record)
+        safe.msg, safe.args = event, ()
+        safe.fields = {**clean, "refused_count": len(dropped)} if dropped else {}
+        return safe
 
 
 class _JsonFormatter(logging.Formatter):
@@ -92,8 +134,8 @@ class Log:
         clean, dropped = _clean(fields)
         if dropped:
             if _strict():
-                raise LogPolicyError(f"log fields refused: {sorted(dropped)}")
-            clean["dropped_fields"] = sorted(dropped)
+                raise LogPolicyError(f"log fields refused: {_said(dropped)}")
+            clean["dropped_fields"] = _said(dropped)
         self._logger.log(level, event, extra={"fields": clean}, exc_info=exc)
 
     def debug(self, event: str, **fields: Any) -> None:
@@ -115,14 +157,21 @@ class Log:
 _configured = False
 
 
+def line_handler(stream: Any) -> logging.Handler:
+    """The handler that writes our lines, with the policy on it: the only place that makes one."""
+    handler = logging.StreamHandler(stream)
+    handler.addFilter(_Policy())
+    handler.setFormatter(_JsonFormatter())
+    return handler
+
+
 def configure(level: str = "INFO", stream: Any = None) -> None:
     global _configured
     root = logging.getLogger()
     for handler in list(root.handlers):
         if getattr(handler, "_kfin", False):
             root.removeHandler(handler)
-    handler = logging.StreamHandler(stream or sys.stdout)
-    handler.setFormatter(_JsonFormatter())
+    handler = line_handler(stream or sys.stdout)
     handler._kfin = True  # type: ignore[attr-defined]
     root.addHandler(handler)
     root.setLevel(level.upper())
