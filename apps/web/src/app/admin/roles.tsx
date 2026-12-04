@@ -65,7 +65,7 @@ export function Roles({ initial }: { initial: Grant[] }) {
         }}
       />
       {
-        <table className="table">
+        <table className="table admin-table">
           <caption className="visually-hidden">People with roles</caption>
           <thead>
             <tr>
