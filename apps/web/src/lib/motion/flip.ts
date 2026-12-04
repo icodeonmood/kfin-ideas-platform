@@ -86,7 +86,8 @@ export function yieldToInput(running: readonly Animation[]): Promise<void> {
     clear();
     // Only a glide still running is held: pausing a finished one would put it back to "paused". pause() alone takes
     // hold on the next frame, and at full speed a row can leave the pointer in that one frame; setting the time the
-    // glide is at completes the pause now, where the press found it (BLD-D044)
+    // glide is at completes the pause now, where the press found it (BLD-D044; in the glide's first frame that time
+    // can be one frame ahead of what the browser pressed, see the BLD-D044 row)
     running.forEach((a) => {
       if (a.playState !== "running") return;
       const at = a.currentTime;
