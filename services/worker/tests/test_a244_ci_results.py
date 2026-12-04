@@ -59,3 +59,27 @@ def test_bld_a244_gates_upload_the_test_results_on_every_run_and_no_container_lo
     assert names.index("Container logs carry no idea text or personal data") < names.index(
         "Keep the test results (the go/no-go CI report)"
     )
+
+
+def test_bld_a263_gates_upload_the_trace_of_every_browser_test_try_that_failed() -> None:
+    """Also when the retry passed and the run is green: such a try is the only evidence of a test that fails now and
+    then. Playwright keeps a trace for each try that failed, in `test-results` beside its config."""
+    ci: dict[str, Any] = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text("utf-8"))
+    steps = ci["jobs"]["gates"]["steps"]
+    names = [s.get("name") for s in steps]
+    keep = steps[names.index("Keep the traces of browser tests that failed a try")]
+    assert keep["if"] == "always()"  # `failure()` would miss the run that ends green
+    assert keep["uses"] == "actions/upload-artifact@v4"
+    assert keep["with"] == {
+        "name": "e2e-failed-tries",
+        "path": "apps/web/test-results/",
+        "retention-days": 7,
+        "if-no-files-found": "ignore",
+    }
+    assert names.index("End-to-end and accessibility (axe)") < names.index(
+        "Keep the traces of browser tests that failed a try"
+    )
+    config = (ROOT / "apps" / "web" / "playwright.config.ts").read_text("utf-8")
+    # "on-first-retry" records the try that passes, not the one that failed.
+    assert 'trace: "retain-on-failure"' in config
+    assert "outputDir" not in config  # Playwright's own place, which the step uploads

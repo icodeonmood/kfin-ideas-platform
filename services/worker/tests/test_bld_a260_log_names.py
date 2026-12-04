@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from core import logging as klog
-from pii.log_rules import event_name_ok, field_is_forbidden
+from pii.log_rules import event_name_ok, field_name_ok
 
 WORKER = Path(__file__).resolve().parents[1]
 THE_LOGGER = "core/logging.py"  # it makes the loggers and writes their lines
@@ -139,7 +139,7 @@ class Reader:
             if names is None:
                 self._cannot(k.value, f"**{ast.unparse(k.value)}")
             for name in names or ():
-                if field_is_forbidden(name):
+                if not field_name_ok(name):
                     self._refuse(call, name)
 
     def _refuse(self, call: ast.Call, name: str) -> None:
@@ -253,7 +253,7 @@ class Allowed:
     reason: str
     names: Callable[[], Iterable[str]]
     places: int = 1  # how many it stands for: one more is a new call to look at
-    ok: Callable[[str], bool] = lambda name: not field_is_forbidden(name)
+    ok: Callable[[str], bool] = field_name_ok
 
 
 ALLOWED = (
