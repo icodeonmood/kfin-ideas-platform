@@ -30,7 +30,7 @@ import re
 from dataclasses import dataclass, field
 
 from core.db import Conn
-from hide import detect, links
+from hide import detect
 from hide.core import _hide, hide_into, scope_for
 
 CHUNK_CHARS = 8_000  # about 2,000 tokens: what the gatekeeper reads at once
@@ -202,7 +202,7 @@ def hide_name(conn: Conn, idea_uuid: str, name: str, *, by: str, att_id: str, li
         source_id=f"{att_id}{NAME_SUFFIX}",
         gatekeeper=False,
         seal=False,
-        find=links.find if link else detect.find,
+        find=detect.find,
     )
     return done.masked
 

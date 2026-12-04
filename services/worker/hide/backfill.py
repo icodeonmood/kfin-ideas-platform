@@ -46,7 +46,6 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from core.crypto import CryptoError
 from core.db import Conn
 from core.logging import get_logger
 from hide import core, keys, recheck, stored
@@ -129,10 +128,7 @@ def _tried(
     back, logged and counted. `stored_id`: its row in `idea_words_sealed`, or the link's id."""
     try:
         return work()
-    except CryptoError:
-        counts["unreadable"] += 1
-        log.error("hide.stored_unreadable", idea_id=idea_uuid, source_code=source, stored_id=stored_id)
-    except Exception as exc:
+    except HideError as exc:
         if conn.closed:
             raise  # nothing after it could run either
         counts["failed"] += 1
@@ -161,8 +157,6 @@ def _one(conn: Conn, idea_uuid: str, source: str, source_id: str, owner: str) ->
             # ones stored now, not the ones before an edit that took the lock first.
             words = own_words(conn, source, source_id, idea_uuid=idea_uuid)
             if words is None:
-                if core.has_words(conn, source, source_id, idea_uuid=idea_uuid):
-                    raise CryptoError("open_failed")
                 return None  # the text was removed since
             before = {str(d["vault_tag"]) for d in details_for(conn, idea_uuid, source, source_id)}
             done, kept = _hide(

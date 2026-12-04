@@ -162,6 +162,43 @@ def test_bld_f119_the_words_beside_a_number_are_no_detail(quote: str, shows: str
     assert around(quote) == shows
 
 
+@pytest.mark.parametrize("script", [str, in_script])
+@pytest.mark.parametrize(
+    ("text", "quote", "hidden"),
+    [
+        (
+            "The client has 2 folios 4125557/89 and calls 2 times a day.",
+            "2 folios 4125557/89",
+            ["4125557/89"],
+        ),
+        ("Call 9876543210 / 11 about the 11 forms", "9876543210 / 11", ["9876543210"]),
+        # Three digits can be a house number or a piece of a longer number, and so can one beside a name or an address.
+        ("It is 463 folio 4125557/89", "463 folio 4125557/89", ["463", "4125557/89"]),
+        (
+            "12, 9876500012, Shanti Nagar",
+            "12, 9876500012, Shanti Nagar",
+            ["12", "9876500012", "Shanti Nagar"],
+        ),
+        (
+            "338-फोलियो 69705871 / Shanti Nagar",
+            "338-फोलियो 69705871 / Shanti Nagar",
+            ["338", "69705871", "Shanti Nagar"],
+        ),
+    ],
+)
+def test_bld_f119_a_count_beside_a_number_is_no_detail(
+    script: Callable[[str], str], text: str, quote: str, hidden: list[str]
+) -> None:
+    """Lane A's find: the "2" of the quote was a value the assistant found, so every "2" of the idea went with it."""
+    text, quote = script(text), script(quote)
+    at = text.index(quote)
+    gate = [Found(at, at + len(quote), "account", quote, "gatekeeper")]
+    once = detect.find(None, text, gatekeeper=False, names=False, gate=gate)
+    known = {f.value: (f.kind, f.found_by) for f in once if f.found_by == "gatekeeper"}
+    again = detect.find(None, text, gatekeeper=False, names=False, gate=gate, known=known)
+    assert [f.value for f in again] == [script(h) for h in hidden]
+
+
 NAMED = tagger.Directory(
     employee_names={"meera joshi": "00000000-0000-4000-8000-000000000001"},
     clients={"Nirmal Bang": "CLIENT_PARTNER", "Axis Mutual Fund": "CLIENT_AMC"},

@@ -43,4 +43,3 @@ def check(conn: Conn, only: list[str]) -> None:
             for r in rows
         ):
             log.error("hide.wrong_key", key_code=code, checked_count=len(rows))
-            raise LookupError(WRONG_KEY)

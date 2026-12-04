@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from core.crypto import CryptoError
 from core.db import Conn
-from hide import desk, links
+from hide import desk, detect
 from hide.core import _hide, details_for, scope_for
 from hide.files import NAME_SUFFIX
 from onepc.context import open_text
@@ -49,7 +49,7 @@ def link(conn: Conn, att_id: str, idea_uuid: str) -> tuple[int, int] | None:
         before = {str(d["vault_tag"]) for d in details_for(conn, idea_uuid, "file", source_id)}
         done, kept = _hide(
             conn, idea_uuid, address, by=str(row["added_by"] or "system:hide"), source="file", source_id=source_id,
-            gatekeeper=False, seal=False, add_only=True, find=links.find,
+            gatekeeper=False, seal=False, add_only=True, find=detect.find,
         )  # fmt: skip
         name = link_name(done.masked, parse_link(address)[1])[:URL_MAX]
         if kept and name != row["name"]:

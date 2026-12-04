@@ -328,7 +328,14 @@ def non_overlapping(found: Iterable[Found]) -> list[Found]:
 
     def parts(f: Found, over: list[Found]) -> list[Found]:
         left = left_over(f.start, f.value, [(c.start, c.end) for c in over])
-        return [replace(f, start=start, end=end, value=value) for start, end, value in left]
+        named = any(ch.isalpha() for _, _, value in left for ch in value)
+        return [
+            replace(f, start=start, end=end, value=value)
+            for start, end, value in left
+            # The "2" of "2 folios 4125557/89" is a count, and as a value it would be hidden all over the idea. The "12" of
+            # an address is a part of it.
+            if named or sum(ch.isdigit() for ch in value) > 2
+        ]
 
     return settle(found, lambda f: PRIORITY.get(f.found_by, 9), parts)
 

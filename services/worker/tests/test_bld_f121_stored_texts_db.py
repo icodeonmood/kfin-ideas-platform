@@ -220,7 +220,7 @@ def test_bld_f121_a_text_that_will_not_open_is_counted_and_left_as_it_is(
     assert bytes(kept["text_encrypted"]) == ONE_BYTE
     assert count(db, DONE, audited) == 1  # it has finished: nothing can be read in that text
     logged = [r for r in caplog.records if r.getMessage() == "hide.stored_unreadable"]
-    assert [r.fields["idea_id"] for r in logged] == [iid]  # type: ignore[attr-defined]
+    assert [r.fields["idea_id"] for r in logged] == [iid]
     assert not any(n in str(r.__dict__) for r in caplog.records for n in numbers)
 
 
@@ -280,7 +280,7 @@ def test_bld_f121_a_text_that_fails_does_not_hold_up_the_others_or_count_as_done
     assert numbers[1] in masked_message(db, mids[1])
     assert count(db, DONE, audited) == 0
     (line,) = [r for r in caplog.records if r.getMessage() == "hide.stored_failed"]
-    assert line.fields["idea_id"] == iid and line.fields["error_type"] == "ValueError"  # type: ignore[attr-defined]
+    assert line.fields["idea_id"] == iid and line.fields["error_type"] == "ValueError"
     assert not any(n in str(r.__dict__) for r in caplog.records for n in numbers)
 
     r8.setattr(recheck, "settle", real)  # the next try
@@ -314,7 +314,7 @@ def test_bld_f121_neither_job_changes_anything_with_another_key(
     assert [masked_message(db, m) for m in mids] == texts
     assert rows() == [*before[:3], before[3] + 1, before[4]]  # the second run's own audit row
     (line,) = [r for r in caplog.records if r.getMessage() == "hide.wrong_key"]
-    assert line.fields == {"key_code": wrong, "checked_count": 3}  # type: ignore[attr-defined]
+    assert line.fields == {"key_code": wrong, "checked_count": 3}
 
     assert job.run(db, {"ideas": [iid]})["failed"] == 0  # with the right key again
     assert (numbers[0] in masked_message(db, mids[0])) is (job is rehidden)
