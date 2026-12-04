@@ -8,11 +8,20 @@
  * details before anyone but the sharer can open it (L-HIDE.files); one failed file never blocks the others
  * (C-FILE.uploader/4). The help line is the configured one when GET /config carries uploads (BLD-E007).
  */
-import { useId, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
+import {
+  useId,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type Dispatch,
+  type DragEvent,
+  type SetStateAction,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import { FieldMsg } from "@/components/ui/field";
 import { DropArea, FileList, FileRow } from "@/components/ui/file";
+import { useKeepCursor } from "@/lib/keep-cursor";
 
 import { CHECK_COPY, PARTS } from "./copy";
 import { rowView, splitLinks, type ProofItem } from "./model";
@@ -24,6 +33,11 @@ export interface LinkResult {
   left: string[];
   problem: "not_a_link" | "failed" | null;
 }
+
+/** The link box: what stands in it, whether that is on its way, and why it did not go in. Check it keeps it above its
+ * phone and desk layouts, so a width change loses nothing typed (BLD-D047). */
+export type LinkBox = { text: string; adding: boolean; problem: LinkResult["problem"] };
+export const NO_LINK: LinkBox = { text: "", adding: false, problem: null };
 
 export function ProofBody({
   items,
@@ -38,6 +52,7 @@ export function ProofBody({
   showHelps,
   edit,
   canHide,
+  link: kept,
 }: {
   items: ProofItem[];
   limitMb: number;
@@ -67,32 +82,32 @@ export function ProofBody({
   };
   /** "Hide it for me" is offered only while `files.blackout` is on (DEC-107, BLD-C064); it starts off. */
   canHide: boolean;
+  /** The link box, kept by the screen; without it it is kept here. */
+  link?: [LinkBox, Dispatch<SetStateAction<LinkBox>>];
 }) {
   const [open, setOpen] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [text, setText] = useState("");
-  const [bad, setBad] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [adding, setAdding] = useState(false);
+  const own = useState<LinkBox>(NO_LINK);
+  const [{ text, adding, problem }, setLink] = kept ?? own;
+  const bad = problem === "not_a_link";
+  const failed = problem === "failed";
   const input = useRef<HTMLInputElement>(null);
+  const linkBox = useRef<HTMLInputElement>(null);
+  useKeepCursor(linkBox, "link");
   const ids = useId();
 
   const addLinks = async () => {
     if (adding) return;
     const { links, typed, bad: wrong } = splitLinks(text);
     if (wrong) {
-      setBad(true);
+      setLink((l) => ({ ...l, problem: "not_a_link" }));
       return;
     }
-    setBad(false);
-    setFailed(false);
-    setAdding(true);
-    const { left, problem } = await onLinks(links);
-    setAdding(false);
+    setLink((l) => ({ ...l, adding: true, problem: null }));
+    const r = await onLinks(links);
     // What went in leaves the box; what did not stays, as typed, to try again.
-    setText(typed.filter((_, i) => left.includes(links[i]!)).join(", "));
-    setBad(problem === "not_a_link");
-    setFailed(problem === "failed");
+    const stays = typed.filter((_, i) => r.left.includes(links[i]!)).join(", ");
+    setLink({ text: stays, adding: false, problem: r.problem });
   };
 
   const onDrop = (e: DragEvent<HTMLDivElement>) => {
@@ -150,6 +165,7 @@ export function ProofBody({
       </span>
       <div className="ck-linkrow">
         <input
+          ref={linkBox}
           className="fld"
           type={edit ? "url" : "text"}
           inputMode="url"
@@ -160,8 +176,8 @@ export function ProofBody({
           aria-invalid={bad ? true : undefined}
           value={text}
           onChange={(e) => {
-            setText(e.target.value);
-            if (bad) setBad(false);
+            const typed = e.target.value;
+            setLink((l) => ({ ...l, text: typed, problem: l.problem === "not_a_link" ? null : l.problem }));
           }}
           onPaste={onPaste}
           onKeyDown={(e) => {

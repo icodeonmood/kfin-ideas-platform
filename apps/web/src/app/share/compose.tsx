@@ -37,9 +37,10 @@ import {
   readinessOf,
   type PanelHandle,
   type PanelInterview,
+  type PartEdit,
   type Readiness,
 } from "@/components/compose/draft-panel";
-import { InterviewCard, soFarLine } from "@/components/compose/interview";
+import { InterviewCard, NO_WORDS, soFarLine, type InterviewWords } from "@/components/compose/interview";
 import { Prompt, PROMPT_COPY, Starters } from "@/components/compose/prompt";
 import { Dock } from "@/components/shell/phone";
 import { Taskbar, type SaveState } from "@/components/shell/taskbar";
@@ -266,6 +267,9 @@ export function Compose({
   // The voice notes waiting in the box, in the order spoken; each goes as its own message (BLD-C150).
   const [voiceNotes, setVoiceNotes] = useState<HeldNote[]>([]);
   const panelRef = useRef<PanelHandle>(null);
+  /** The part being changed by hand. Here, above the panel: crossing the phone's width draws the panel again, and a desk
+   * with Capture first has none (BLD-D047). */
+  const partEdit = useState<PartEdit | null>(null);
   const [elsewhere, setElsewhere] = useState<string | null>(null);
   const [netTick, setNetTick] = useState(0);
   // S-04: the offer of an earlier draft has been looked for (S3 listens only once it is known there is none).
@@ -278,6 +282,9 @@ export function Compose({
   const [ivMoved, setIvMoved] = useState(false);
   const ivAsked = useRef<{ start: boolean; finish: boolean }>({ start: false, finish: false });
   const answerKeys = useRef<Partial<Record<InterviewQuestion, string>>>({});
+  /** The words in the answer box, and the question they answer: kept here because the card moves between the conversation
+   * and the phone's sheet when the window crosses the phone's width (BLD-D047). */
+  const [typed, setTyped] = useState<{ question: InterviewQuestion; words: InterviewWords } | null>(null);
 
   // S-04's box is the draft's first message once saved.
   const firstMid = useRef<string | null>(null);
@@ -1063,6 +1070,8 @@ export function Compose({
     <InterviewCard
       key={question}
       question={question}
+      words={typed?.question === question ? typed.words : NO_WORDS}
+      onWords={(words) => setTyped({ question, words })}
       business={draft?.sorting?.kind?.value === "business_idea"}
       suggestion={typeof oftenWords === "string" && oftenWords.trim() ? oftenWords : null}
       busy={ivBusy}
@@ -1473,6 +1482,7 @@ export function Compose({
             moveHref={checkHref}
             hidden={hiddenActions}
             onChangePart={changePart}
+            partEdit={partEdit}
             onFocusQuote={setQuote}
             phone={phone}
             offline={save === "offline"}

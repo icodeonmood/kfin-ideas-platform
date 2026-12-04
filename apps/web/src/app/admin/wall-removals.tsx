@@ -93,7 +93,7 @@ export function WallRemovals({
       {removals.length === 0 ? (
         <p>No idea is off the Wall.</p>
       ) : (
-        <table className="table">
+        <table className="table admin-table">
           <caption className="visually-hidden">Ideas off the Wall now</caption>
           <thead>
             <tr>
