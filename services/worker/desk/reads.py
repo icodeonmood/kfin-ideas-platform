@@ -492,16 +492,18 @@ ORDER BY coalesce(i.shared_at, i.created_at), i.id
 def _contributions(conn: Conn, idea: dict[str, Any], at: dt.datetime, viewer_id: str) -> list[dict[str, Any]]:
     """L-MERGE.effects/3: every idea merged into this one, through the whole `merged_into` chain, as a contribution
     under its sharer's first name: its parts, the answers its sharer sent, its words and its files. Files are gated
-    as the lead's are: checked, or marked when they hold a customer detail (DEC-107)."""
+    as the lead's are: checked, or marked when they hold a customer detail (DEC-107). `id` is the merged idea's own,
+    which "Hide this" goes to: a draft merged in never got a reference (L-MERGE.request/5), so its `idea_id` is None
+    and its label names the sharer alone (BLD-B295)."""
     out: list[dict[str, Any]] = []
     for c in conn.execute(_MERGED_IN, (idea["id"],)).fetchall():
         sharer = person_by_code(conn, c["contributor_code"])
         files = _checked_files(conn, c["id"], DESK_LISTS)
         texts = _part_texts(conn, c, _seen(files), _hidden(conn, c["id"]))
         out.append({
-            "idea_id": c["idea_id"], "title": c["title"] or "", "into": c["into_idea_id"],
+            "id": str(c["id"]), "idea_id": c["idea_id"], "title": c["title"] or "", "into": c["into_idea_id"],
             "merged_at": c["merged_at"].isoformat() if c["merged_at"] else None,
-            "sharer": sharer.as_json(), "label": f"{sharer.first_name}’s idea, {c['idea_id']}",
+            "sharer": sharer.as_json(), "label": joined(f"{sharer.first_name}’s idea", c["idea_id"]),
             "parts": _parts(texts, _questions(conn, c["id"], at, viewer_id)),
             "files": _file_artefacts(conn, files, at), "own_words": _own_words(conn, c["id"]),
         })  # fmt: skip

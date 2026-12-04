@@ -6,13 +6,13 @@
  * Each tile (C-SIMGRID.tile): status pill, title, "IDEA-…, area, city", the match line, crew faces and "N colleagues
  * on it", then "Preview" and "Team up", or "Waiting for Ravi" with "Withdraw", or "On the crew".
  * "Preview" opens C-PREVIEW (sharer view); "Team up" opens lane F's sheet (C-SHEET-TEAMUP) with the draft, so the
- * person can ask the lead to merge theirs in or keep it separate. After "Keep mine separate" the grid folds to a
- * note with "Show them again" (C-SIMGRID.grid/4); the sheet stays open over the fold, and on close focus goes to
- * "Show them again" (WCAG 2.4.3). Match cards show only the masked short summary and the reason (non-negotiable 7):
+ * person can ask the lead to merge theirs in or keep it separate. The page holds the sheet (BLD-D047). After "Keep mine
+ * separate" the grid folds to a note with "Show them again" (C-SIMGRID.grid/4); the sheet stays open over the fold, and
+ * on close focus goes to "Show them again" (WCAG 2.4.3). Match cards show only the masked short summary and the reason (non-negotiable 7):
  * this grid reads nothing else about another person's idea. An idea lane F's L-TEAMUP.rules/1 check refuses (a Not
  * now or Not picked idea, `can_team_up` false) keeps Preview only, on the tile and in the preview (BLD-C187).
  */
-import { useRef, useState } from "react";
+import { useState, type RefObject } from "react";
 
 import { IdeaPreviewDialog } from "@/components/preview/idea-preview";
 import { CrewFaces } from "@/components/ui/avatar";
@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { StatusPill, type IdeaStatus } from "@/components/ui/pill";
 import type { SimilarMatch } from "@/lib/contracts";
 
-import { teamUpOpener, useTeamUpSheet, type TeamUpSent } from "@/components/teamup/teamup-sheet";
+import { teamUpOpener } from "@/components/teamup/teamup-sheet";
 
 import { CHECK_COPY } from "./copy";
 import type { MergeView, SimilarLoad, TileAction } from "./model";
@@ -30,29 +30,26 @@ const C = CHECK_COPY.similar;
 const SHOWN = 8;
 
 export function SimilarGrid({
-  draftId,
   draftTitle,
   draftSummary,
   load,
   merge,
   keptSeparate,
   onShowAgain,
-  onSent,
-  onWithdrawn,
+  showAgain,
+  onTeamUp,
   onWithdraw,
   readOnly = false,
 }: {
-  draftId: string;
   draftTitle: string;
   draftSummary: string;
   load: SimilarLoad;
   merge: MergeView | null;
   keptSeparate: boolean;
   onShowAgain(): void;
-  /** After a send in the sheet: "Keep mine separate" (a team-up request) or "Ask … to merge mine in". */
-  onSent(sent: TeamUpSent): void;
-  /** After "Withdraw request" in the sheet: the part reloads the matches and the merge request. */
-  onWithdrawn(): void;
+  /** "Show them again", for the sheet to give focus back to once the grid has folded. */
+  showAgain?: RefObject<HTMLButtonElement | null>;
+  onTeamUp(ideaId: string): void;
   onWithdraw(action: Extract<TileAction, { kind: "waiting" }>): Promise<void>;
   /** A draft merged into another idea (BLD-C155): the grid to read, with Preview, and "On the crew" where it is
    * true; nothing to team up on, withdraw or carry on with. */
@@ -60,16 +57,6 @@ export function SimilarGrid({
 }) {
   const [more, setMore] = useState(false);
   const [previewing, setPreviewing] = useState<SimilarMatch | null>(null);
-  const showAgain = useRef<HTMLButtonElement>(null);
-  // Focus goes back to the button that opened the sheet; once the grid has folded ("Keep mine separate"), to "Show
-  // them again"; else to what stands where "Team up" was, marked with teamUpOpener (WCAG 2.4.3, BLD-F074).
-  const teamUp = useTeamUpSheet({
-    onSent,
-    onWithdrawn,
-    draftId,
-    draftTitle,
-    returnFocus: () => showAgain.current,
-  });
 
   // Read-only, the grid is shown as it is: "Show them again" would change a merged draft (BLD-C155).
   const folded = !readOnly && keptSeparate && load.state === "ok" && load.matches.length > 0;
@@ -77,8 +64,6 @@ export function SimilarGrid({
   const shown = more ? matches : matches.slice(0, SHOWN);
   const previewAction = previewing ? tileAction(previewing, merge) : null;
 
-  // The sheet keeps one place in the tree whether or not the grid has folded, so folding behind an open sheet never
-  // closes it or starts it again (its sent step stays on screen).
   return (
     <div className="ck-sim">
       {folded ? (
@@ -104,7 +89,7 @@ export function SimilarGrid({
                 match={m}
                 action={readOnly ? readOnlyAction(tileAction(m, merge)) : tileAction(m, merge)}
                 onPreview={() => setPreviewing(m)}
-                onTeamUp={() => teamUp.open(m.idea.id)}
+                onTeamUp={() => onTeamUp(m.idea.id)}
                 onWithdraw={onWithdraw}
               />
             ))}
@@ -123,7 +108,7 @@ export function SimilarGrid({
             matchReason={previewing?.reason}
             yours="draft"
             onClose={() => setPreviewing(null)}
-            onPrimary={readOnly || previewAction?.kind === "none" ? undefined : (id) => teamUp.open(id)}
+            onPrimary={readOnly || previewAction?.kind === "none" ? undefined : onTeamUp}
             primaryDone={
               previewAction?.kind === "waiting"
                 ? previewAction.label
@@ -134,7 +119,6 @@ export function SimilarGrid({
           />
         </>
       )}
-      {teamUp.sheet}
     </div>
   );
 }
