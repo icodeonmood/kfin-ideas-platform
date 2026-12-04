@@ -132,7 +132,7 @@ def test_bld_c274_every_letter_that_was_hidden_or_tagged_still_is(monkeypatch: p
     """Made-up texts with names of all the tables and unknown words in every mix, read as before BLD-C274 and then
     with it."""
     rnd = random.Random(274)
-    tables = [sorted(t) for t in (*tagger._lexicon(core=True), *tagger._lexicon())]
+    tables = [sorted(t) for t in (*tagger._first_lexicon(), *tagger._lexicon())]
     unknown = ["vabbureni", "jamburika", "lakkemadu", "tinkolesh"]
     colleagues = [f"{rnd.choice(tables[2])} {rnd.choice(tables[3])}".title() for _ in range(20)]
     d = Directory(
@@ -164,8 +164,7 @@ def test_bld_c274_every_letter_that_was_hidden_or_tagged_still_is(monkeypatch: p
         return letters(text, hidden), letters(text, tagger.detect(text, d))
 
     now = [read(t) for t in texts]
-    first = tagger._lexicon(core=True)
-    monkeypatch.setattr(tagger, "_lexicon", lambda *, core=False: first)
+    monkeypatch.setattr(tagger, "_lexicon", tagger._first_lexicon)
     monkeypatch.setattr(tagger, "_more_people", lambda *_a: [])
     before = [read(t) for t in texts]
     lost = [t for t, a, b in zip(texts, before, now, strict=True) if a[0] - b[0] or a[1] - b[1]]
@@ -178,3 +177,92 @@ def test_bld_c274_the_full_name_inside_a_longer_one_is_looked_for_as_before() ->
     tables read all four words as one name."""
     assert "Sunita Ravi Joshi" in detect.names_in("Jaipur Sunita Ravi Joshi")
     assert "Sunita Ravi Joshi" in detect.names_in("Murugan Sunita Ravi Joshi")
+
+
+def test_bld_c274_the_tables_are_read_from_disk_once() -> None:
+    """A sheet has thousands of names, and each one is looked up in the first tables and in all of them (lane F)."""
+
+    def look() -> None:
+        tagger.detect("Murugan Sunita Ravi Joshi 9876543210", NOBODY)
+        for value in ("Jaipur Sunita Ravi Joshi", "Murugan Dhanasekar Selvam"):
+            assert detect.in_name_tables(detect.names_in(f"Vizag {value}")[0])
+
+    def read() -> int:
+        return tagger._lexicon.cache_info().misses + tagger._first_lexicon.cache_info().misses
+
+    look()
+    before = read()
+    look()
+    assert read() == before
+
+
+# ---- what is carried from one text of a person to the next (BLD-C265, lane A's read) --------------------------------
+
+
+def readable(text: str, name: str, carried: str) -> list[int]:
+    """The places in `text` where a letter of `name` stays readable, with `carried` hidden in the person's other texts."""
+    found = detect.find(
+        None, text, gatekeeper=False, directory=NOBODY, carried={carried: ("name", "patterns")}
+    )
+    hidden = {i for f in found for i in range(f.start, f.end)}
+    places = [m.start() for m in re.finditer(re.escape(name), text)]
+    assert places
+    return [p for p in places if any(ch.isalpha() and p + i not in hidden for i, ch in enumerate(name))]
+
+
+@pytest.mark.parametrize(
+    ("carried", "text", "name"),
+    [
+        ("Deepak", "Deepak Vabbureni Dipali Karmakar A Naqvi Sunita Joshi today.", "Sunita Joshi"),
+        (
+            "Deepak",
+            "Deepak Vabbureni Dipali Karmakar A Naqvi Sunita Joshi today. Then Sunita Joshi left.",
+            "Sunita Joshi",
+        ),
+        (
+            "lakkemadu",
+            "Sunita Vabbureni Joshi Dipali told lakkemadu. Sunita Vabbureni Joshi left.",
+            "Sunita Vabbureni Joshi",
+        ),
+        # "Dipali" is a find by itself now, so the carried value counts as found here, and it reaches the next sentence.
+        ("Dipali. Sunita", "9876543210-Dipali. Sunita Vabbureni Joshi left.", "Sunita Vabbureni Joshi"),
+    ],
+)
+def test_bld_c274_a_full_name_beside_a_carried_one_is_hidden_however_far_the_tables_read(
+    carried: str, text: str, name: str
+) -> None:
+    """Beside a carried name only a name in our tables is hidden. One that the new names made longer was looked up whole, and
+    "A Naqvi Sunita Joshi" is none: "Sunita Joshi", hidden before, could be read."""
+    assert readable(text, name, carried) == []
+
+
+@pytest.mark.parametrize(
+    ("before", "now"),
+    [
+        ("Sunita Vabbureni Joshi", "Sunita Vabbureni Joshi Dipali"),
+        ("Sunita Vabbureni Joshi Prasad", "Sunita Vabbureni Joshi Prasad Karmakar"),
+    ],
+)
+def test_bld_c274_the_name_the_first_tables_read_is_carried_with_the_longer_one(
+    before: str, now: str
+) -> None:
+    """Hidden as "Sunita Vabbureni Joshi" before. With "Dipali" known it is hidden as one name of four words, and the person's
+    other texts still say the three."""
+    assert before in detect.names_in(now)
+
+
+@pytest.mark.parametrize(
+    "name", ["Lakkemadu-Dipali", "Lakkemadu-Sunita", "Lakkemadu_Dipali", "Lakkemadu/Dipali"]
+)
+def test_bld_c274_the_other_half_of_a_carried_name_with_a_hyphen_is_hidden(name: str) -> None:
+    """The tables read "Dipali Karmakar" and the rest of the carried name was hidden only word by word."""
+    assert readable(f"{name} Karmakar 9876543210 called.", name, name) == []
+
+
+def test_bld_c274_an_everyday_half_of_a_carried_name_is_not_looked_for() -> None:
+    """A value is looked for in the whole text, so "branch" would be hidden in every sentence."""
+    text = "Sunita Joshi/branch 9876543210 called. The branch is late."
+    found = detect.find(
+        None, text, gatekeeper=False, directory=NOBODY, carried={"Joshi/branch": ("name", "reviewer")}
+    )
+    assert [f.value for f in found] == ["Sunita Joshi", "9876543210"]

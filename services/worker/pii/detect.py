@@ -196,18 +196,24 @@ def clear_cache() -> None:
 
 # Widening what finds a name, here or in the tables under `names/`? Change `RULES` in `hide/backfill.py` too, or the
 # texts already stored keep showing the names only the new rules find (BLD-C263).
-@lru_cache(maxsize=2)
-def _lexicon(*, core: bool = False) -> tuple[frozenset[str], frozenset[str]]:
-    """The given names and the surnames we know; with `core`, only those of the first tables (see `_more_people`)."""
+def _name_table(name: str) -> frozenset[str]:
+    lines = (NAMES_DIR / name).read_text(encoding="utf-8").splitlines()
+    return frozenset(ln.strip().casefold() for ln in lines if ln.strip())
 
-    def read(name: str) -> frozenset[str]:
-        lines = (NAMES_DIR / name).read_text(encoding="utf-8").splitlines()
-        return frozenset(ln.strip().casefold() for ln in lines if ln.strip())
 
-    given, surnames = read("given.txt"), read("surnames.txt")
-    return (
-        (given, surnames) if core else (given | read("given_more.txt"), surnames | read("surnames_more.txt"))
-    )
+@lru_cache(maxsize=1)
+def _first_lexicon() -> tuple[frozenset[str], frozenset[str]]:
+    """The given names and the surnames of the first tables alone (see `_more_people`)."""
+    return _name_table("given.txt"), _name_table("surnames.txt")
+
+
+# No parameter for the first tables here: the cache would keep `_lexicon()` and each way of writing it apart, and a list of
+# thousands of names would be looked up in tables read from disk each time (BLD-C274, lane F).
+@lru_cache(maxsize=1)
+def _lexicon() -> tuple[frozenset[str], frozenset[str]]:
+    """The given names and the surnames we know."""
+    given, surnames = _first_lexicon()
+    return given | _name_table("given_more.txt"), surnames | _name_table("surnames_more.txt")
 
 
 _CAP_RUN = re.compile(r"\b[A-Z][a-z'’]+(?:\s+[A-Z][a-z'’]+){0,3}\b")
@@ -217,7 +223,7 @@ _HONORIFIC = re.compile(
 
 
 def _lexicon_people(text: str, stop: frozenset[str], *, core: bool = False) -> list[tuple[int, int, float]]:
-    given, surnames = _lexicon(core=core)
+    given, surnames = _first_lexicon() if core else _lexicon()
     out = []
     for run in _CAP_RUN.finditer(text):
         tokens = [
@@ -275,7 +281,7 @@ def _name_pairs(text: str, *, core: bool = False) -> list[tuple[int, int]]:
     ("ravi shankar kumar"). One word alone never counts: "asha", "kiran" and "prakash" are everyday words too. Two
     list words that happen to sit together are tagged even when they mean something else ("kar diya das baje": gave, ten
     o'clock): too much tagged is the safe way to be wrong, and a rule to tell them apart left real names visible."""
-    given, surnames = _lexicon(core=core)
+    given, surnames = _first_lexicon() if core else _lexicon()
     words = _latin_words(text)
     out: list[tuple[int, int]] = []
     i = 0
