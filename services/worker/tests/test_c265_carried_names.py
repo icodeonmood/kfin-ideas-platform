@@ -186,13 +186,14 @@ def test_bld_c265_a_carried_name_the_rules_find_a_piece_of_is_hidden_whole() -> 
 @pytest.mark.parametrize("found_by", ["gatekeeper", "reviewer"])
 def test_bld_c265_the_rest_of_a_carried_name_is_hidden_beside_a_piece_found_already(found_by: str) -> None:
     """Lane A's case. The piece stays as the assistant or the desk found it: that one is hidden for everyone."""
-    text = "We told Kiran Rao to wait."
-    piece = detect.Found(8, 13, "name", "Kiran", found_by)
+    text = "kiran raxqzv waits."  # nothing the rules read as a name here
+    assert detect.people_in(None, text, PEOPLE) == []
+    piece = detect.Found(0, 5, "name", "kiran", found_by)
     found = detect.find(
-        None, text, gatekeeper=False, directory=PEOPLE, gate=[piece], carried={"Kiran Rao": FOUND}
+        None, text, gatekeeper=False, directory=PEOPLE, gate=[piece], carried={"Kiran Raxqzv": FOUND}
     )
     assert [(f.value, f.found_by, f.carried) for f in found] == [
-        ("Kiran", found_by, False), ("Rao", "patterns", True),
+        ("kiran", found_by, False), ("raxqzv", "patterns", True),
     ]  # fmt: skip
 
 
