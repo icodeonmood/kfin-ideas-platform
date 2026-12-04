@@ -73,7 +73,7 @@ jobs:
           make migrate
           cd services/worker
           go() {
-            for seed in 41 42 43 44 45 46; do
+            for seed in 47 48 49 50 51 52; do
               SEQ_SEED=$seed SEQ_N=300 SEQ_OUT=/tmp/$1-$seed.jsonl uv run --frozen pytest -q -x tests/test_a_c265_sequences.py > /tmp/$1-$seed.log 2>&1 &
             done
             wait
@@ -91,7 +91,7 @@ jobs:
           git checkout -q FETCH_HEAD -- .
           git status --short | head -40
           go r8
-          for seed in 41 42 43 44 45 46; do
+          for seed in 47 48 49 50 51 52; do
             echo "######## seed $seed, train 64 against C277"; uv run --frozen python tests/a_c265_compare.py /tmp/t64-$seed.jsonl /tmp/new-$seed.jsonl
             echo "######## seed $seed, r8's rules against C277"; uv run --frozen python tests/a_c265_compare.py /tmp/r8-$seed.jsonl /tmp/new-$seed.jsonl
           done
