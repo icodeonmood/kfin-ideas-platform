@@ -100,7 +100,7 @@ def file_name(conn: Conn, att_id: str, idea_uuid: str) -> tuple[int, int] | None
         if row is None:
             return None
         by = str(row["added_by"] or "system:hide")
-        read = core.copy_reader(conn, idea_uuid=idea_uuid, by=by)
+        read = replace(core.copy_reader(conn, idea_uuid=idea_uuid, by=by), read=links)
         found = _mask_name(conn, idea_uuid, att_id, str(row["name"]), read, by)
         return len(found), _mask_elsewhere(conn, idea_uuid, _rules_only(found))
 
@@ -109,12 +109,14 @@ def name_after_check(
     conn: Conn, idea_uuid: str, att_id: str, name: str, gate: detect.Gate, *, by: str
 ) -> None:
     """A new file's name, read again once its text is hidden (`files.hide_file`, BLD-F122): what the gatekeeper named in either
-    is masked in it, and so is what that text now hides, such as the name in a quote of a name and a number. What is found
-    stays here, as a find in a file never spreads to the idea's other copies. `name`: as it is stored, under the file's
-    lock."""
+    is masked in it, and so is what that text now hides, such as the name in a quote of a name and a number. The rules have
+    read it already, and beside a mask they would take "KYC" for a name. What is found stays here, as a find in a file never
+    spreads to the idea's other copies. `name`: as it is stored, under the file's lock."""
     read = core.copy_reader(conn, idea_uuid=idea_uuid, by=by)
     named = {f.value: (f.kind, f.found_by) for f in gate.finds}
-    _mask_name(conn, idea_uuid, att_id, name, replace(read, known=named | read.known), by)
+    _mask_name(
+        conn, idea_uuid, att_id, name, replace(read, read=links, names=False, known=named | read.known), by
+    )
 
 
 def _mask_name(

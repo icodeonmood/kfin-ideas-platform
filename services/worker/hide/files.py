@@ -103,10 +103,10 @@ def text_of(pieces: list[tuple[str, str]]) -> str:
 
 
 def asked_of(name: str, pieces: list[tuple[str, str]]) -> str:
-    """What the gatekeeper reads of a file: its stored name, then its text. Nothing when there is no text: the rules alone
+    """What the gatekeeper reads of a file: the words of its stored name, then its text. Nothing when there is no text: the rules alone
     read the name of such a file (lane E, 4 Dec), so a picture with no words in it costs no call."""
     text = text_of(pieces)
-    return f"{name}{_SEP}{text}" if text else ""
+    return f"{links.spaced(name)}{_SEP}{text}" if text else ""
 
 
 def chunks(text: str) -> list[tuple[int, str]]:
@@ -197,11 +197,11 @@ def hide_file(
     return FileFinds(found)
 
 
-def hide_name(conn: Conn, idea_uuid: str, name: str, *, by: str, att_id: str, link: bool = False) -> str:
+def hide_name(conn: Conn, idea_uuid: str, name: str, *, by: str, att_id: str) -> str:
     """A file name or a link is shown on every row that lists the file: its details are hidden like any text
-    (patterns, names and the idea's hidden values; no model call, so adding a file never waits on one). `link`: it is an
-    address, read as typed and as it reads decoded (`hide.links`, BLD-F121). Returns the masked copy, which is what is
-    stored and shown."""
+    (patterns, names and the idea's hidden values; no model call, so adding a file never waits on one), read as typed, decoded,
+    and with spaces between its words (`hide.links`, BLD-F121, BLD-F123). Returns the masked copy, which is what is stored and
+    shown."""
     done, _ = _hide(
         conn,
         idea_uuid,
@@ -211,7 +211,7 @@ def hide_name(conn: Conn, idea_uuid: str, name: str, *, by: str, att_id: str, li
         source_id=f"{att_id}{NAME_SUFFIX}",
         gatekeeper=False,
         seal=False,
-        read=links if link else detect,
+        read=links,
     )
     return done.masked
 

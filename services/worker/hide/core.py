@@ -758,11 +758,19 @@ class CopyReader:
     known: dict[str, tuple[str, str]]
     carried: Carried
     shows: dict[str, bool]  # value the message shows -> only against the carrying
+    read: ModuleType = detect  # `hide.links` for the name of a file or a link
+    names: bool = True  # whether a name is looked for beside a detail
 
     def __call__(self, text: str) -> list[detect.Found]:
         """What to hide in `text`, which may be masked already; a mask in it stays as it is."""
-        found = detect.find(
-            self.conn, text, known=self.known, gatekeeper=False, carried=self.carried.values, masked=True
+        found = self.read.find(
+            self.conn,
+            text,
+            known=self.known,
+            gatekeeper=False,
+            names=self.names,
+            carried=self.carried.values,
+            masked=True,
         )
         return [f for f in found if not self._open(f)]
 
