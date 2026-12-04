@@ -143,7 +143,8 @@ def _masks_in(text: str) -> list[Found]:
 
 def _clear_of(text: str, start: int, end: int, masks: list[Found]) -> list[tuple[int, int]]:
     """The pieces of a name's place outside the masks: the rules can read "Kiran Rao Phone ••••10" as one name. Not a piece
-    with only the words people say beside a number: "Folio 12345678/89" is stored as "Folio Folio ••••89"."""
+    with only the words people say beside a number ("Folio 12345678/89" is stored as "Folio Folio ••••89"), or with no
+    letter and fewer than five digits ("4/7"): a longer number may be a customer's, after a mask someone typed."""
     from pii.detect import _ordinary
 
     pieces = [(start, end)]
@@ -155,7 +156,12 @@ def _clear_of(text: str, start: int, end: int, masks: list[Found]) -> list[tuple
     trimmed = [
         (s + len(p) - len(p.lstrip()), e - len(p) + len(p.rstrip())) for s, e in pieces if (p := text[s:e])
     ]
-    return [(s, e) for s, e in trimmed if {w.casefold() for w in word.findall(text[s:e])} - ordinary]
+    words = [(s, e, {w.casefold() for w in word.findall(text[s:e])} - ordinary) for s, e in trimmed]
+    return [
+        (s, e)
+        for s, e, said in words
+        if said and (any(ch.isalpha() for ch in text[s:e]) or sum(ch.isdigit() for ch in text[s:e]) > 4)
+    ]
 
 
 def noun(kind: str, *, article: bool = False) -> str:

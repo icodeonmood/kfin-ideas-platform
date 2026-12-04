@@ -178,7 +178,7 @@ def fresh(hdb: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     entity = f"{R7_ENTITY}:test-{uuid.uuid4().hex[:8]}"
     monkeypatch.setattr(backfill, "ENTITY", entity)
     monkeypatch.setattr(backfill, "SOME", f"{entity}:ideas")
-    monkeypatch.setattr(backfill, "_one", lambda *_a, **_k: None)
+    monkeypatch.setattr(backfill, "_tried", lambda *_a, **_k: None)
     clear()
     try:
         yield hdb

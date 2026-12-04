@@ -155,7 +155,7 @@ def test_bld_c252_queued_once_until_a_full_run_has_finished(
         assert backfill.queue_once(db) is not None
         db.execute("DELETE FROM jobs WHERE type = %s AND state = 'queued'", (backfill.JOB,))
         # A full run, every text stood in for (the test database holds other tests' texts): it finishes, and says so.
-        monkeypatch.setattr(backfill, "_one", lambda *_a, **_k: None)
+        monkeypatch.setattr(backfill, "_tried", lambda *_a, **_k: None)  # reads no text
         assert backfill.run(db, {}) == pass_counts()
     assert backfill.queue_once(db) is None
     assert count(db, "SELECT count(*) AS n FROM jobs WHERE type = %s AND state = 'queued'", backfill.JOB) == 0

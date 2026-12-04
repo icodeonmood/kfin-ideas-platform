@@ -13,6 +13,7 @@ import pytest
 from attachments.files import link_name
 from hide import detect, links
 from hide.core import layout
+from pii import detect as tagger
 from pii.vectors import in_script
 
 PHONE, FOLIO, PAN = "9876543210", "41255577/89", "ABCPK1234F"
@@ -81,6 +82,45 @@ def test_bld_f121_a_detail_hides_however_the_address_writes_it(address: str, mas
     assert shown(address) == masked
 
 
+def back_to(page: str) -> str:
+    """A sign-in address with a whole address inside it, as single sign-on and redirect pages write one."""
+    return f"{SITE}/signin?returnUrl={quote(page, safe='')}"
+
+
+@pytest.mark.parametrize("times", [1, 2, 3])
+@pytest.mark.parametrize(
+    ("words", "masks"),
+    [
+        (f"call {PHONE}", ["Phone ••••10"]),
+        ("call +91 98765 43210", ["Phone ••••10"]),
+        (f"फोन {in_script(PHONE)}", ["Phone ••••१०"]),
+        (f"folio {FOLIO}", ["Folio ••••89"]),
+        (f"PAN {PAN} and {PHONE}", ["PAN ••••4F", "Phone ••••10"]),
+    ],
+)
+def test_bld_f121_a_detail_in_an_address_inside_an_address_hides(
+    times: int, words: str, masks: list[str]
+) -> None:
+    """Each one is encoded once more than the one it stands in."""
+    address = f"https://mfs.example/q?x={quote_plus(words)}&y=1"
+    for _ in range(times - 1):
+        address = back_to(address)
+    got = shown(address)
+    assert [m for m in masks if m not in got] == [] and not find(got)
+    assert got.startswith(address[: address.index("x")]) and got.endswith(address[-4:])
+
+
+def test_bld_f121_the_digits_of_a_space_are_no_number() -> None:
+    address = back_to(back_to(f"{SITE}/folio%20list"))
+    assert "folio%252520list" in address and find(address) == []
+
+
+def test_bld_f121_what_one_reading_finds_hides_whatever_the_next_one_makes_of_it() -> None:
+    """Read once, "%2512345678" has "%12345678" in it, and "%12" is an escape to the next reading."""
+    for address in (f"{SITE}/folio%20%2512345678", f"{SITE}/q?n=folio+12345678%2589"):
+        assert "12345678" not in shown(address), address
+
+
 def test_bld_f121_the_value_is_the_one_the_person_reads() -> None:
     """It is kept under the same tag as in their messages, and is looked for in the idea's other copies."""
     (f,) = find(f"{SITE}/q?p=98765%2043210")
@@ -97,6 +137,24 @@ def test_bld_f121_a_name_beside_a_folio_hides_when_the_address_is_encoded() -> N
     assert ("name", "Sunita Joshi") in [(f.kind, f.value) for f in finds]
 
 
+@pytest.mark.parametrize(
+    ("address", "names"),
+    [  # decoded, the name model reads each of these whole, up to the folio or the PAN, as one person
+        ("http://intranet.kfintech.com:8080/lookup?name=Sunita+Joshi&pan=TYLCL१४४१D&q=R07", ["Sunita+Joshi"]),
+        ("https://mfs.kfintech.com/kyc/status/6914434/Sunita+Joshi?pan=FCOFH6988Y", ["Sunita+Joshi"]),
+        ("https://example.org/investor/search/Sunita%20Joshi?mobile=९३३७९७४६६६", ["Sunita", "Joshi"]),
+        ("www.amfiindia.com/Servicing/Transmission%20Cases?q=R07&q=nominee&pan=HNPPF7360G", []),
+        ("www.amfiindia.com/Reports/FY26/Branch?pan=TUPPY७६५६Z/CRGFC९०००N/Sunita+Joshi", ["Sunita+Joshi"]),
+        ("https://example.org/investor/search/Sunita+Joshi?folio=5350696/33&id=6919", ["Sunita+Joshi"]),
+    ],
+)
+def test_bld_f121_the_words_of_the_address_round_a_name_are_no_name(address: str, names: list[str]) -> None:
+    """As BLD-F119 has it for an address in a message."""
+    finds = links.find(None, address, gatekeeper=False, directory=tagger.Directory().compile())
+    assert [address[f.start : f.end] for f in finds if f.kind == "name"] == names
+    assert any(f.kind != "name" for f in finds)
+
+
 @pytest.mark.parametrize("space", ["%20", "+", " "])
 def test_bld_f121_a_value_carried_from_another_text_is_found_however_the_address_writes_it(
     space: str,
@@ -108,6 +166,9 @@ def test_bld_f121_a_value_carried_from_another_text_is_found_however_the_address
     assert (f.start, f.end, f.value, f.carried) == (*at, "Sunita Joshi", True)
     assert links.value_places(address, "Sunita Joshi") == [at]
     assert links.value_places(address, "Sunita Rao") == []
+    inside = back_to(address)
+    ((s, e),) = links.value_places(inside, "Sunita Joshi")
+    assert inside[s:e] == quote(address[slice(*at)], safe="")
 
 
 def test_bld_f121_nothing_is_left_of_a_detail_and_no_escape_is_cut() -> None:
@@ -129,6 +190,8 @@ def test_bld_f121_nothing_is_left_of_a_detail_and_no_escape_is_cut() -> None:
         address = f"{SITE}/{rnd.choice(['', 'q?x='])}" + rnd.choice("/&-").join(
             rnd.choice(ways)(w) for w in words
         )
+        for _ in range(rnd.choice([0, 0, 1, 2])):
+            address = back_to(address)
         _, at = links.decoded(address)
         finds = find(address)
         assert finds, address

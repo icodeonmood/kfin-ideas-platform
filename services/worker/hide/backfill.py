@@ -36,7 +36,8 @@ How it runs:
   re-check sweep does: a team-up decline reason or a draft's ask is kept under the idea's uuid.
 - Logs and audits counts only: texts, links, file names and desk texts read, new details, other copies changed, unreadable,
   failed. Safe to run again: a detail hidden before is found again with its own vault tag and is not new, and a mask is not
-  a find, so a second run changes nothing.
+  a find, so a second run changes nothing in a person's own words. In a desk text or a file's name, which are read as they
+  stand, it can hide a little more, never less: a new mask can be the detail that a name beside it needed.
 - The stored links come after the sealed words, then the files' names and the review desk's texts (`hide/stored.py`).
 """
 
