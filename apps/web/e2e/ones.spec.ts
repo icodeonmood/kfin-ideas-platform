@@ -32,6 +32,8 @@ async function sql<T = Record<string, unknown>>(text: string, values: unknown[] 
 
 type Person = { id: string; name: string; email: string };
 
+/** This spec's own part of the synthetic HR file, SYN-00100 to SYN-00129: never a persona or one of the first managers,
+ * and never someone one-profile.spec.ts signs in as or makes a One at the same time (BLD-G016). */
 function syntheticPeople(): Person[] {
   const csv = readFileSync(path.resolve(process.cwd(), "../../.data/hr/synthetic-hr.csv"), "utf8");
   return csv
@@ -40,7 +42,7 @@ function syntheticPeople(): Person[] {
     .slice(1)
     .map((line) => line.split(","))
     .map(([id, name, email]) => ({ id: id!, name: name!, email: email! }))
-    .filter((p) => Number(p.id.slice(4)) >= 60); // never a persona, and not the first few managers
+    .filter((p) => Number(p.id.slice(4)) >= 100 && Number(p.id.slice(4)) < 130);
 }
 
 async function as(browser: Browser, username: string): Promise<Page> {
