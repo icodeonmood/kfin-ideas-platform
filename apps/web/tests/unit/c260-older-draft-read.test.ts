@@ -260,7 +260,7 @@ async function settle(ms = 0) {
   });
 }
 
-async function mount(interview: boolean) {
+async function mount(interview: boolean, captureFirst = false) {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -271,6 +271,7 @@ async function mount(interview: boolean) {
         draftId: DRAFT,
         flags: interview ? { interview: true, voiceFirst: null } : null,
         interviewPlace: interview ? STARTED : null,
+        captureFirst,
       }),
     );
   });
@@ -896,5 +897,185 @@ describe("S-04B, L-HIDE.rules/6: after Hide it the screen shows what the server 
     await settle();
     expect(text()).toContain(NAMED);
     expect(named("Hide it")).toHaveLength(1);
+  });
+});
+
+describe("S-04B: a part changed by hand when the window crosses 640 px (BLD-D047)", () => {
+  // A phone turned on its side, a zoom or a window made narrow: the panel is drawn again as the phone's sheet, or back.
+  let phone: boolean;
+  let tellWidth: Set<() => void>;
+  const NAMED = "Refunds for Kiran Rao are late";
+  const MASKED = "Refunds for Name ••••ao are late";
+  const box = () => host.querySelector(".ed input") as HTMLInputElement;
+  const saves = () => vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "PATCH");
+  async function turn(to: "phone" | "desk") {
+    phone = to === "phone";
+    act(() => tellWidth.forEach((tell) => tell()));
+    await settle();
+    expect(host.querySelector(".dsheet") !== null).toBe(phone);
+  }
+  async function open(first: "phone" | "desk", captureFirst = false) {
+    phone = first === "phone";
+    server.draft = {
+      ...server.draft,
+      parts: {
+        ...filled,
+        title: { state: "filled", value: NAMED },
+        often: { state: "filled", value: "Each time the form comes back" },
+      },
+      hidden: ["h-1", "h-2"].map((id) => ({
+        id,
+        kind: "name",
+        masked: "Name ••••ao",
+        state: "shown",
+        reason: "made_up_example",
+      })) as Draft["hidden"],
+      ready: true,
+      run: { id: "r-1", state: "done" },
+    };
+    onHide = () => {
+      server.draft = {
+        ...server.draft,
+        hidden: server.draft.hidden.map((h) => ({ ...h, state: "hidden" as const })),
+        parts: { ...server.draft.parts, title: { state: "filled", value: MASKED } },
+      };
+    };
+    await mount(false, captureFirst);
+    if (phone) act(() => (host.querySelector(".dpeek") as HTMLButtonElement).click());
+  }
+  const named = (name: string) =>
+    [...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === name);
+  async function hideIt() {
+    act(() => (host.querySelector(".hidb") as HTMLButtonElement).click());
+    await act(async () => named("Hide it")[0]!.click());
+    await settle();
+  }
+
+  beforeEach(() => {
+    tellWidth = new Set();
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        get matches() {
+          return query === "(max-width: 640px)" && phone;
+        },
+        addEventListener: (_: string, tell: () => void) => tellWidth.add(tell),
+        removeEventListener: (_: string, tell: () => void) => tellWidth.delete(tell),
+      })),
+    );
+  });
+
+  for (const first of ["desk", "phone"] as const) {
+    const then = first === "desk" ? "phone" : "desk";
+    it.each([
+      ["Change the title", "Refunds take three weeks"],
+      ["Change How often", "Twice a week"],
+      ["Change Who it affects", "Distributors"],
+      ["Change Area", "Operations"],
+    ])(
+      `%s: words typed on a ${first} are in the box on a ${then} and back, and Done saves them`,
+      async (change, words) => {
+        await open(first);
+        act(() => button(change)!.click());
+        type(box(), words);
+        box().setSelectionRange(3, 5);
+        for (const to of [then, first, then] as const) {
+          await turn(to);
+          expect(box().value).toBe(words);
+          // The cursor is in the box again, at the same place, and the sheet that holds the box is open.
+          expect(document.activeElement).toBe(box());
+          expect([box().selectionStart, box().selectionEnd]).toEqual([3, 5]);
+          expect(box().closest("[hidden]")).toBeNull();
+        }
+        expect(saves()).toEqual([]);
+        await act(async () => button("Done")!.click());
+        await settle();
+        expect(saves().map(([, init]) => JSON.stringify(JSON.parse(String(init!.body))))).toEqual([
+          expect.stringContaining(words),
+        ]);
+      },
+    );
+  }
+
+  it("Change What it’s worth: what is picked stays the same way", async () => {
+    await open("desk");
+    act(() => button("Change What it’s worth")!.click());
+    const chip = () => named("Saves cost")[0]!;
+    act(() => chip().click());
+    await turn("phone");
+    expect(chip().getAttribute("aria-pressed")).toBe("true");
+    expect(chip().closest("[hidden]")).toBeNull();
+    await turn("desk");
+    expect(chip().getAttribute("aria-pressed")).toBe("true");
+    expect(saves()).toEqual([]);
+  });
+
+  it("the assistant off: a desk draws no panel; back on the phone the sheet is open with the words, and the cursor stays", async () => {
+    await open("phone", true);
+    act(() => button("Change the title")!.click());
+    type(box(), "Refunds take three weeks");
+    phone = false;
+    act(() => tellWidth.forEach((tell) => tell()));
+    await settle();
+    expect(host.querySelector(".ed")).toBeNull();
+    const main = host.querySelector("textarea")!;
+    act(() => main.focus());
+    await turn("phone");
+    expect(box().value).toBe("Refunds take three weeks");
+    expect(box().closest("[hidden]")).toBeNull();
+    expect(document.activeElement).toBe(main);
+    expect(saves()).toEqual([]);
+  });
+
+  it("the cursor stays where it was when that is another box", async () => {
+    await open("desk");
+    act(() => button("Change Area")!.click());
+    type(box(), "Operations");
+    const main = host.querySelector("textarea")!;
+    act(() => main.focus());
+    await turn("phone");
+    expect(box().value).toBe("Operations");
+    expect(document.activeElement).toBe(main);
+  });
+
+  it("a title opened before Hide it and left as it was is not saved back with the name, after a turn", async () => {
+    await open("desk");
+    act(() => button("Change the title")!.click());
+    expect(box().value).toBe(NAMED);
+    await hideIt();
+    await turn("phone");
+    expect(box().value).toBe(NAMED);
+    await act(async () => button("Done")!.click());
+    await settle();
+    expect(saves()).toEqual([]);
+    expect(host.querySelector(".ed")).toBeNull();
+    expect(text()).toContain(MASKED);
+    expect(text()).not.toContain("Kiran Rao");
+  });
+
+  it("what is typed stays while the draft is read after Hide it, with a turn in between", async () => {
+    await open("desk");
+    act(() => button("Change Area")!.click());
+    holdReads = true;
+    await hideIt();
+    type(box(), "Operations");
+    await turn("phone");
+    await release();
+    expect(box().value).toBe("Operations");
+    expect(text()).toContain(MASKED);
+    expect(text()).not.toContain("Kiran Rao");
+  });
+
+  it("Escape and Done drop the words with the box: opened again, it has the part's own", async () => {
+    await open("desk");
+    act(() => button("Change Area")!.click());
+    type(box(), "Operations");
+    await turn("phone");
+    act(() => box().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(host.querySelector(".ed")).toBeNull();
+    await turn("desk");
+    expect(host.querySelector(".ed")).toBeNull();
+    act(() => button("Change Area")!.click());
+    expect(box().value).toBe("Investor service");
   });
 });
