@@ -403,6 +403,17 @@ test.describe("S-04B, WCAG 1.4.3: the conversation never shows through the lines
     await expect(next, "a press on the button").toHaveAttribute("data-pressed", "yes");
     await resizeTo(page, { width: 360, height: 800 });
     await expectNoSeriousAxeIssues(page);
+
+    // A title of one line makes the sheet lower, and leaves room between it and the box's lines (BLD-D050).
+    await page.locator(".dpeek-t").evaluate((el) => (el.textContent = "Codes confuse people"));
+    const { room, open } = await page.evaluate(() => {
+      const dock = document.querySelector(".cdock")!;
+      const bottom = dock.getBoundingClientRect().bottom;
+      const sheet = document.querySelector(".dsheet")!.getBoundingClientRect().top;
+      return { room: sheet - bottom, open: sheet - bottom + parseFloat(getComputedStyle(dock, "::before").bottom) };
+    });
+    expect(room, "there is room between the lines and a lower sheet").toBeGreaterThan(0);
+    expect(open, "none of it shows the conversation").toBeLessThanOrEqual(0);
   });
 
   test("a long conversation, from a phone to 1,100 px; wider than that only the line's grey changes", async ({
