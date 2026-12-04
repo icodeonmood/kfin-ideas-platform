@@ -22,6 +22,7 @@ __all__ = ["hdb"]
 
 NAMES = ["Sunita Joshi", "Farhan Qureshi", "Kiran Raxqzv", "Asha"]
 NUMBERS = ["1234567/89", "7654321/12", "१२३४५६७/८९"]
+PARTS = ["Joshi", "Sunita", "Farhan", "Raxqzv", "Kiran"]  # BLD-C270: only a part of a name is found, or hidden by hand
 TEXTS = [
     "Folio {f} belongs to {a}. The form came back twice.",
     "We told {a} to wait a week.",
@@ -31,6 +32,9 @@ TEXTS = [
     "Folio {f} is for {a} and {b}.",
     "The statement for {f} came twice.",
     "{a} rang. We told {b} and {a} to wait.",
+    "{a}, {f}, called. {b} waits.",
+    "{a} {b} folio {f}.",
+    "{a}. Folio {f} is late.",
     "The form came back twice.",
 ]
 SLOTS = ["m1", "m2", "m3", "mine", "theirs"]
@@ -101,7 +105,7 @@ def test_the_same_presses(hdb: Any, monkeypatch: pytest.MonkeyPatch) -> None:
 
             for step in range(rnd.randint(5, 14)):
                 op = "save" if step < 2 else rnd.choice(OPS)
-                s, value = rnd.choice(SLOTS), rnd.choice([*NAMES, *NAMES, *NUMBERS])
+                s, value = rnd.choice(SLOTS), rnd.choice([*NAMES, *NAMES, *NUMBERS, *PARTS])
                 a, b = rnd.sample(NAMES[: rnd.choice([2, 2, 4])], 2)
                 if rnd.random() < 0.15:
                     a = a.lower()
@@ -142,7 +146,7 @@ def test_the_same_presses(hdb: Any, monkeypatch: pytest.MonkeyPatch) -> None:
                         rehidden.run(db, {"ideas": [iid]})
                     elif op == "recheck" and s in typed:
                         if which < 0.5:
-                            named.add(rnd.choice(NAMES))
+                            named.add(rnd.choice([*NAMES, *PARTS]))
                         recheck.run(db, {"idea_uuid": iid, "source": kind[s], "source_id": ids[s], "by": by[s]})
                 except HideError as exc:
                     did, err = False, exc.code if hasattr(exc, "code") else str(exc)

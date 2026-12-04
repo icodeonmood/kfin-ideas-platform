@@ -2,7 +2,7 @@ import json
 import sys
 
 old, new = ([json.loads(x) for x in open(p, encoding="utf-8")] for p in sys.argv[1:3])
-VALUES = ["Sunita Joshi", "Farhan Qureshi", "Kiran Raxqzv", "Asha", "1234567/89", "7654321/12", "१२३४५६७/८९"]
+VALUES = ["Sunita", "Joshi", "Farhan", "Qureshi", "Kiran", "Raxqzv", "Asha", "1234567/89", "7654321/12", "१२३४५६७/८९"]
 count = lambda text, v: text.lower().count(v.lower())  # noqa: E731
 assert len(old) == len(new)
 less, more, steps, parted, examples = 0, 0, 0, 0, []
