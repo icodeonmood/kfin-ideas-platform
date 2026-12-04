@@ -21,9 +21,13 @@ from pii.detect import Directory
         ("Jaipur सुनीता जोशी", ["सुनीता जोशी"]),
         ("रवि शर्मा / सुनीता जोशी", ["रवि शर्मा", "सुनीता जोशी"]),
         ("Sunita Joshi आशा", ["Sunita Joshi"]),
+        # A customer is written before this one with no comma, or a first name is.
+        ("Asha Farhan Qureshi", ["Farhan Qureshi"]),
+        ("Sunita Joshi Asha Ravi Kumar Sharma", ["Sunita Joshi", "Asha Ravi Kumar Sharma", "Kumar Sharma"]),
+        ("आशा रवि शर्मा", ["रवि शर्मा"]),
+        ("Ravi Kumar Sharma", ["Kumar Sharma"]),
         # The name is all of it.
         ("Sunita Joshi", []),
-        ("Ravi Kumar Sharma", []),
         ("सुनीता जोशी", []),
         # A place, a fund house or a first name alone is never looked for.
         ("Jaipur Sunita", []),
@@ -60,4 +64,12 @@ def test_bld_c272_a_full_name_is_not_cut_in_two(text: str, values: list[str]) ->
     no value held "Ravi Kumar Sharma"."""
     found = detect.find(None, text, gatekeeper=False, directory=Directory().compile())
     assert [f.value for f in found] == values
-    assert detect.names_in("Kiran Raxqzv Ravi Kumar Sharma") == ["Ravi Kumar Sharma"]
+    assert detect.names_in("Kiran Raxqzv Ravi Kumar Sharma") == ["Ravi Kumar Sharma", "Kumar Sharma"]
+
+
+def test_bld_c272_a_name_inside_one_the_person_shows_is_not_looked_for() -> None:
+    """They show "Ravi Kumar Sharma": hiding "Kumar Sharma" would hide two thirds of it."""
+    names = ["Ravi Kumar Sharma", "Kumar Sharma"]
+    assert detect.names_in("Jaipur Ravi Kumar Sharma", ["ravi  kumar sharma"]) == []
+    assert detect.names_in("Jaipur Ravi Kumar Sharma", ["Kumar Sharma"]) == ["Ravi Kumar Sharma"]
+    assert detect.names_in("Jaipur Ravi Kumar Sharma", ["Kumar", "Sunita Joshi"]) == names

@@ -12,6 +12,7 @@ import pytest
 from hide import backfill, desk, detect, hide_again, recheck, show
 from hide.core import details_for
 from hide.detect import mask
+from tests.test_bld_f121_masked_copies_db import a_file, name_of
 from tests.test_hide_store import conversation, hdb, idea, masked_in, masked_message, message, person
 
 pytestmark = pytest.mark.stack
@@ -33,6 +34,13 @@ def _the_gatekeeper_finds_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _title(db: Any, iid: str) -> str:
     return str(db.execute("SELECT title FROM ideas WHERE id = %s", (iid,)).fetchone()["title"])
+
+
+def _show_name(db: Any, iid: str, uid: str, mid: str) -> str:
+    """The person shows the name in this message. Returns the detail's id."""
+    (detail,) = [d for d in details_for(db, iid, "message", mid) if d["kind"] == "name"]
+    show(db, iid, str(detail["id"]), reason="made_up_example", by=uid)
+    return str(detail["id"])
 
 
 def _stored_before(db: Any, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str, str, str]:
@@ -116,23 +124,44 @@ def test_bld_c272_hide_it_reaches_the_name_alone(hdb: Any) -> None:
     uid, code = person(db)
     iid = idea(db, code, shared=True)
     mid, _ = message(db, iid, uid, WORDS)
-    (detail,) = [d for d in details_for(db, iid, "message", mid) if d["kind"] == "name"]
-    show(db, iid, str(detail["id"]), reason="made_up_example", by=uid)
+    detail = _show_name(db, iid, uid, mid)
     db.execute("UPDATE ideas SET title = %s WHERE id = %s", (f"{NAME} waits", iid))
-    hide_again(db, iid, str(detail["id"]), by=uid)
+    hide_again(db, iid, detail, by=uid)
     assert _title(db, iid) == f"{mask('name', NAME)} waits"
 
 
-def test_bld_c272_a_name_the_person_shows_stays_shown(hdb: Any) -> None:
-    """They showed "Sunita Joshi" in one message. The longer name in another does not hide it there again."""
+@pytest.mark.parametrize(("before", "name"), [("Jaipur", NAME), ("Kiran Raxqzv", "Ravi Kumar Sharma")])
+def test_bld_c272_a_name_the_person_shows_stays_shown(hdb: Any, before: str, name: str) -> None:
+    """They showed it in one message. The longer name in another does not hide it there again, nor a part of it ("Kumar
+    Sharma"): not in the copies made from their words, not at "Hide it", not in their next message."""
     db = hdb
     uid, code = person(db)
-    iid = idea(db, code)
-    shown, _ = message(db, iid, uid, f"Folio 1234567/89 belongs to {NAME}.")
-    (detail,) = [d for d in details_for(db, iid, "message", shown) if d["kind"] == "name"]
-    show(db, iid, str(detail["id"]), reason="made_up_example", by=uid)
-    message(db, iid, uid, WORDS, seq=2)
+    iid = idea(db, code, title=f"{name} waits")
+    shown, _ = message(db, iid, uid, f"Folio 1234567/89 belongs to {name}.")
+    _show_name(db, iid, uid, shown)
+    mid, _ = message(db, iid, uid, f"{before} {name} 6230017121.", seq=2)
+    detail = _show_name(db, iid, uid, mid)
+    hide_again(db, iid, detail, by=uid)
     backfill.run(db, {"ideas": [iid]})
-    assert NAME in masked_message(db, shown)
-    assert message(db, iid, uid, ALONE, seq=3)[1].masked == ALONE
-    assert desk.hidden_now(db, iid).masker(lambda: "")(f"{NAME} waits") == f"{NAME} waits"
+
+    assert masked_message(db, mid) == f"{mask('name', f'{before} {name}')} {mask('phone', '6230017121')}."
+    assert name in masked_message(db, shown)
+    assert _title(db, iid) == f"{name} waits"
+    alone = f"We told {name} to wait a week."
+    assert message(db, iid, uid, alone, seq=3)[1].masked == alone
+    assert desk.hidden_now(db, iid).masker(lambda: "")(f"{name} waits") == f"{name} waits"
+
+
+@pytest.mark.parametrize("shows", [False, True])
+def test_bld_c272_the_pass_finds_the_name_in_a_files_name(hdb: Any, shows: bool) -> None:
+    """The whole value is no name in our tables, so the pass looked for it nowhere else (BLD-F121)."""
+    db = hdb
+    uid, code = person(db)
+    iid = idea(db, code, title=f"{NAME} waits")
+    if shows:
+        mid, _ = message(db, iid, uid, f"Folio 1234567/89 belongs to {NAME}.")
+        _show_name(db, iid, uid, mid)
+    att = a_file(db, iid, uid, code, f"{READ} 6230017121.pdf", hide=False)
+    backfill.run(db, {"ideas": [iid]})
+    assert name_of(db, att) == f"{mask('name', READ)} {mask('phone', '6230017121')}.pdf"
+    assert _title(db, iid) == f"{NAME if shows else mask('name', NAME)} waits"
