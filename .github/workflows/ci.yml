@@ -80,7 +80,7 @@ jobs:
             tail -n 25 /tmp/$1-*.log
           }
           go new
-          git fetch -q --depth=1 origin 65513edc521ff6b9b3897f15dfdc56fbf7b62e63
+          git fetch -q --depth=1 origin e839a4ee4aec284018c5400416840134990db28a
           git checkout -q FETCH_HEAD -- .
           git status --short | head -40
           go old
