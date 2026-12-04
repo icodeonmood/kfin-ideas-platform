@@ -187,6 +187,40 @@ NEAR_MISSES = [
 ]
 
 
+def _long_email(rng: random.Random, local: int) -> str:
+    """An address with `local` characters before the "@" and the longest domain there can be (253)."""
+    letters = "abcdefghijklmnopqrstuvwxyz0123456789"
+    before = "".join(rng.choice(letters + "._%+-") for _ in range(local - 1)) + "a"
+    labels = ["".join(rng.choice(letters) for _ in range(61)) for _ in range(4)]
+    return f"{before}@{'.'.join(labels)}.com"[: local + 1 + 253]
+
+
+# Text made to be slow to read (BLD-F119): one piece many times over, after a start and before an end that does not
+# fit. Every pattern reads each line, in both engines, against the clock.
+SLOW_PIECES = (
+    "0", "1", "9", "20", "2000", "2000 ", "2000-", "1900 ", "2024 ", "1234 ", "1234-", "98765 ", "+91 ", "91", "1 ",
+    "1-", "1/", "12/", "1.", "1 Jan ", "2000-01-", "a", "a.", "a-", "A", "AB", "ABCDE1234", "IN", "IN0", "a@", "a@b.",
+    "@", "%40", "#", "no ", "9876500012 \u0967 ", "9876500012\u0967 ", "\u0967", "\u0968\u0966\u0966\u0966 ", "खाता ", "क\u094d", "\u200d", "जन्म",
+)  # fmt: skip
+SLOW_STARTS = ("", "account ", "folio ", "The SIP is ", "no ", "a@", "खाता ", "+")
+SLOW_ENDS = ("1", "x", "/")
+
+
+def slow_lines() -> list[dict[str, Any]]:
+    """Each line as its parts, in the order to read them: a few pieces first, so that a rule that doubles with each
+    one fails there in seconds and never hangs; then 4,000 characters; then 64,000, for one that grows with the square
+    of the length."""
+    lines = [
+        {"start": start, "piece": piece, "times": times, "end": end}
+        for start in SLOW_STARTS
+        for piece in SLOW_PIECES
+        for end in SLOW_ENDS
+        for times in (24, 4_000 // len(piece))
+    ]
+    lines += [{"start": "", "piece": p, "times": 64_000 // len(p), "end": "@"} for p in SLOW_PIECES]
+    return lines
+
+
 def _fours(number: str, gap: str) -> str:
     return gap.join(number[i : i + 4] for i in range(0, len(number), 4))
 
@@ -255,6 +289,9 @@ def build(n: int = 20, seed: int | None = None) -> dict[str, Any]:
                 text = template.format(v=typed, d=g.dob(rng))
                 blocked(f"fours_{vid}_{how}-{i}", text, pattern)
                 blocked(f"fours_{vid}_{how}_digits-{i}", in_script(text), pattern)
+    for i in range(n):
+        for local in (1, 63, 64, 65, 200):  # 64 is the most a real address has before the "@"
+            blocked(f"email_long_{local}-{i}", f"Mail {_long_email(rng, local)} about it", "email")
     for i, text in enumerate(GROUP_NEAR_MISSES):
         add(f"fours_near_miss-{i}", text, {"blocks": False, "warns": False, "patterns": []})
         add(f"fours_near_miss_digits-{i}", in_script(text), {"blocks": False, "warns": False, "patterns": []})
@@ -284,7 +321,7 @@ def build(n: int = 20, seed: int | None = None) -> dict[str, Any]:
         day = g.dob(rng)
         text = template.format(n=ten, s=six, d=day, hn=in_script(ten), hs=in_script(six), hd=in_script(day))
         add(f"hindi_near_miss-{i}", text, {"blocks": False, "warns": False, "patterns": []})
-    return {"kfin_domains": domains, "count": len(vectors), "vectors": vectors}
+    return {"kfin_domains": domains, "count": len(vectors), "vectors": vectors, "slow": slow_lines()}
 
 
 def main(argv: list[str] | None = None) -> int:

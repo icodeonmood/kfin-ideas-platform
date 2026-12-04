@@ -33,7 +33,7 @@ interface RawPattern {
 interface CompiledPattern {
   raw: RawPattern;
   regex: RegExp;
-  context: RegExp[];
+  context: RegExp | null;
 }
 
 const D = [
@@ -95,19 +95,26 @@ function scriptWords(words: string[]): string {
 }
 
 /**
- * A context word: whole when it is plain ASCII; in an Indian script, at the start of a word, which may go on ("खाता"
- * in "खाताधारक", not in "दिखाता"), unless the rules say that word is another one (BLD-F119).
+ * The context words as one regex: a plain ASCII word whole; a word in an Indian script at the start of a word, which may
+ * go on ("खाता" in "खाताधारक", not in "दिखाता"), unless the rules say that word is another one (BLD-F119). One and not
+ * one each: a text full of numbers asks for every number.
  */
-function keyword(k: string): RegExp {
-  if (isAscii(k)) return new RegExp(`(?<![A-Za-z0-9])${escapeRe(k)}(?![A-Za-z0-9])`, "i");
-  const not = scriptWords(rules.script_words_not);
-  return new RegExp(`(?<![${rules.script_word_chars}])(?!${not})(?:${scriptWords([k])})`);
+function contextRegex(words: string[]): RegExp {
+  const ascii = words.filter(isAscii).map(escapeRe);
+  const script = words.filter((w) => !isAscii(w));
+  const parts: string[] = [];
+  if (ascii.length) parts.push(`(?<![A-Za-z0-9])(?:${ascii.join("|")})(?![A-Za-z0-9])`);
+  if (script.length) {
+    const not = scriptWords(rules.script_words_not);
+    parts.push(`(?<![${rules.script_word_chars}])(?!${not})(?:${scriptWords(script)})`);
+  }
+  return new RegExp(parts.join("|"), "i");
 }
 
 const compiled: CompiledPattern[] = (rules.patterns as RawPattern[]).map((raw) => ({
   raw,
   regex: new RegExp(raw.regex, "g" + (raw.flags?.includes("i") ? "i" : "")),
-  context: (raw.context ?? []).map(keyword),
+  context: raw.context?.length ? contextRegex(raw.context) : null,
 }));
 
 // Each digit of an Indian script -> its 0-9. Every one is a single UTF-16 unit, so places stay the same.
@@ -124,10 +131,10 @@ export const foldDigits = (text: string): string => text.replace(scriptDigit, (c
 export const patternVersion: string = rules.version;
 export const logRules = rules.log_rules;
 
-function hasContext(text: string, start: number, end: number, keywords: RegExp[]): boolean {
+function hasContext(text: string, start: number, end: number, context: RegExp): boolean {
   const w = rules.context_window_chars;
   const around = text.slice(Math.max(0, start - w), start) + " " + text.slice(end, end + w);
-  return keywords.some((k) => k.test(around));
+  return context.test(around);
 }
 
 /**
@@ -139,8 +146,10 @@ export function scan(text: string, kfinDomains: string[] = []): PatternMatch[] {
   const found: PatternMatch[] = [];
   const reads = [...new Set([foldDigits(text), text])];
   for (const p of compiled) {
-    const spans: [number, number][] = [];
+    let whole: [number, number][] = []; // what the read before found, in order
     for (const read of reads) {
+      const spans: [number, number][] = [];
+      let at = 0;
       p.regex.lastIndex = 0;
       for (const m of read.matchAll(p.regex)) {
         const value = m[0];
@@ -150,8 +159,9 @@ export function scan(text: string, kfinDomains: string[] = []): PatternMatch[] {
         if (p.raw.checksum === "verhoeff" && !verhoeffValid(number)) continue;
         if (p.raw.checksum === "luhn" && !(number.length >= 13 && number.length <= 19 && luhnValid(number)))
           continue;
-        if (p.context.length && !hasContext(read, start, end, p.context)) continue;
-        if (spans.some(([s, e]) => s <= start && end <= e)) continue;
+        if (p.context && !hasContext(read, start, end, p.context)) continue;
+        while (at < whole.length && whole[at]![1] < end) at += 1;
+        if (at < whole.length && whole[at]![0] <= start) continue;
         spans.push([start, end]);
         let action: Action = p.raw.action;
         if (p.raw.warn_if_domain_in_env && domains.includes((value.split("@").pop() ?? "").toLowerCase())) {
@@ -166,6 +176,7 @@ export function scan(text: string, kfinDomains: string[] = []): PatternMatch[] {
           action,
         });
       }
+      whole = spans;
     }
   }
   const ids = new Set(found.map((f) => f.patternId));

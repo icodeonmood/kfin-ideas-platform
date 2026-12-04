@@ -17,7 +17,7 @@ import pytest
 from hide import backfill, detect
 from pii.detect import Directory
 from pii.log_rules import value_patterns
-from pii.patterns import Rules, fold_digits, load_rules, scan
+from pii.patterns import Rules, context_regex, fold_digits, load_rules, scan
 from pii.vectors import SCRIPT_ZEROS, build, in_script
 
 D = Directory().compile()
@@ -33,7 +33,8 @@ def digits(n: int, first: str = "1") -> str:
     return random.choice(first) + "".join(random.choice("0123456789") for _ in range(n - 1))
 
 
-R8_REGEX = {  # before an account or a folio could be typed in fours
+R8_REGEX = {
+    "email": r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",
     "bank_account": r"(?<![0-9])[0-9]{9,18}(?![0-9])",
     "folio": r"(?<![0-9])[0-9]{6,15}(?:/[0-9]{1,2})?(?![0-9])",
 }
@@ -41,19 +42,17 @@ R8_REGEX = {  # before an account or a folio could be typed in fours
 
 def r8_rules() -> Rules:
     """The rules as r8 had them: today's without the digits and the words in other scripts, without the words added in
-    English letters, and with r8's two regexes for an account and a folio."""
+    English letters, and with the three regexes BLD-F119 changed as they were."""
     rules = load_rules()
     patterns = []
     for p in rules.patterns:
-        kept = [
-            i for i, word in enumerate(p.words) if word.isascii() and word not in ADDED_IN_ENGLISH_LETTERS
-        ]
+        words = tuple(w for w in p.words if w.isascii() and w not in ADDED_IN_ENGLISH_LETTERS)
         patterns.append(
             replace(
                 p,
                 regex=re.compile(R8_REGEX[p.id]) if p.id in R8_REGEX else p.regex,
-                words=tuple(p.words[i] for i in kept),
-                context=tuple(p.context[i] for i in kept),
+                words=words,
+                context=context_regex(words, "", []) if words else None,
             )
         )
     return replace(rules, patterns=tuple(patterns), digits={})

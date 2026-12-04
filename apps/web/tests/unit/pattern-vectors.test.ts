@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { scan } from "@/lib/pii/patterns";
 
 type Found = { pattern: string; action: string; start: number; end: number };
+type Slow = { start: string; piece: string; times: number; end: string };
 type Vector = { id: string; text: string; python: Found[]; expect: { blocks: boolean; warns: boolean } };
 
 const worker = path.resolve(__dirname, "../../../../services/worker");
@@ -20,7 +21,7 @@ const data = JSON.parse(
     env: { ...process.env, APP_ENV: "test" },
     maxBuffer: 32 * 1024 * 1024,
   }),
-) as { kfin_domains: string[]; count: number; vectors: Vector[] };
+) as { kfin_domains: string[]; count: number; vectors: Vector[]; slow: Slow[] };
 
 const sorted = (xs: Found[]) =>
   [...xs].sort((a, b) => a.start - b.start || a.pattern.localeCompare(b.pattern) || a.end - b.end);
@@ -43,6 +44,16 @@ describe("shared pattern vectors (AT-B3-03)", () => {
     }
     expect(mismatches).toEqual([]);
   });
+
+  it("reads a long line at once, whatever is in it (BLD-F119)", () => {
+    expect(data.slow.length).toBeGreaterThan(1_000);
+    for (const line of data.slow) {
+      const text = line.start + line.piece.repeat(line.times) + line.end;
+      const start = performance.now();
+      scan(text);
+      expect(performance.now() - start, JSON.stringify(line)).toBeLessThan(2_000);
+    }
+  }, 60_000);
 
   it("blocks and warns as each vector expects", () => {
     for (const v of data.vectors) {
