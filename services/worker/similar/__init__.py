@@ -33,8 +33,8 @@ class IdeaNotFound(LookupError):
 
 def similar_for(conn: Conn, idea_uuid: str, title: str, summary: str) -> list[dict[str, Any]] | None:
     """The draft's similar part (L-SIMILAR.rules/4, BLD-C093): match the draft now (or reuse the last run when its
-    words changed too little), then return up to 8 SimilarMatch dicts as its sharer sees them. None when they could
-    not be looked for: the part then says "Couldn't check for similar ideas. The review desk will."
+    words changed too little), then return up to 8 SimilarMatch dicts as its sharer sees them, without what a draft
+    must not keep (`views.as_kept`). None when they could not be looked for: the part then says "Couldn't check for similar ideas. The review desk will."
     (L-SIMILAR.failure), never "none found". `title` and `summary` are the draft's newest title part.
 
     Never raises and never aborts the caller's transaction (BLD-C096): an unknown draft, a failed run or a failure
@@ -42,7 +42,7 @@ def similar_for(conn: Conn, idea_uuid: str, title: str, summary: str) -> list[di
     try:
         from similar.matching import MAX_MATCHES, match_idea
         from similar.preview import Viewer
-        from similar.views import matches_for
+        from similar.views import as_kept, matches_for
 
         run = match_idea(conn, idea_uuid, found_while="drafting", title=title, summary=summary)
         if run.state == "failed":
@@ -61,7 +61,7 @@ def similar_for(conn: Conn, idea_uuid: str, title: str, summary: str) -> list[di
     except Exception as exc:
         log.error("similar.read_failed", idea_uuid=idea_uuid, error_type=type(exc).__name__)
         return None
-    return None if found is None else found[:MAX_MATCHES]
+    return None if found is None else [as_kept(m) for m in found[:MAX_MATCHES]]
 
 
 def match_shared(conn: Conn, idea_uuid: str, *, found_while: str) -> int:

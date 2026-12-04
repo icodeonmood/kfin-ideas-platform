@@ -70,7 +70,7 @@ import {
   type InterviewStep,
   type Outgoing,
 } from "@/lib/compose/client";
-import { quoteRange, segments } from "@/lib/compose/hidden";
+import { believe, fromBeforeHide, quoteRange, segments } from "@/lib/compose/hidden";
 import {
   applyEvent,
   fromDraft,
@@ -302,6 +302,8 @@ export function Compose({
   /** The runs this screen has met, oldest first, and the run followed by each read that is out. */
   const runs = useRef<string[]>([]);
   const reading = useRef<(string | null)[]>([]);
+  /** The details hidden again here: a reply that still shows one is from before that (BLD-C264). */
+  const hidAgain = useRef(new Set<string>());
   const closed = useRef(false);
   useEffect(() => {
     closed.current = false;
@@ -351,6 +353,7 @@ export function Compose({
           const d = await client.get(id);
           if (closed.current || following.current !== run) return;
           if (shown.current !== before) continue;
+          believe(d.hidden, hidAgain.current);
           show(d);
           return;
         }
@@ -361,12 +364,23 @@ export function Compose({
     [client],
   );
 
+  /** The draft as it is now, unless a read of it is already out: that one asks again itself. */
+  const readAgain = useCallback(
+    (id: string) => {
+      if (!reading.current.includes(following.current)) readDraft(id, put).catch(() => undefined);
+    },
+    [put, readDraft],
+  );
+
   const adopt = useCallback(
     (d: Draft, runId?: string | null) => {
-      // The draft as it is now, unless a read of it is already out: that one asks again itself.
-      const readAgain = () => {
-        if (!reading.current.includes(following.current)) readDraft(d.id, put).catch(() => undefined);
-      };
+      // From before "Hide it": not shown, though the run it starts is followed. What it carries comes with the read.
+      if (fromBeforeHide(d.hidden, hidAgain.current)) {
+        shown.current += 1;
+        if (runId) follow(runId);
+        readAgain(d.id);
+        return;
+      }
       // From before the newest run this screen has met: not shown at all. It has neither that run's message nor its
       // building, and would turn "Move to Review" on early, or grey it for a run nothing here follows any more. A reply
       // that starts a run is never one of these.
@@ -375,7 +389,7 @@ export function Compose({
       const before = d.run?.id !== known.at(-1) && (!d.run || known.includes(d.run.id));
       if (known.length && !starts && before) {
         shown.current += 1; // it carries a change the read that is out may not have
-        readAgain();
+        readAgain(d.id);
         return;
       }
       const late = d.run?.state === "running" && d.run.id === over.current;
@@ -385,9 +399,9 @@ export function Compose({
         setSavedLabel(d.saved_labels?.status ?? null);
       }
       if (runId) follow(runId);
-      if (late) readAgain(); // it left before the run was over
+      if (late) readAgain(d.id); // it left before the run was over
     },
-    [put, follow, readDraft],
+    [put, follow, readAgain],
   );
 
   const failed = useCallback((err: unknown) => {
@@ -1127,12 +1141,16 @@ export function Compose({
         show: async (hid: string, reason: ShowReason) => {
           const d = await client.showHidden(draftId, hid, reason);
           shown.current += 1;
+          hidAgain.current.delete(hid);
           setLive((l) => ({ ...l, hidden: l.hidden.map((x) => (x.id === d.id ? d : x)) }));
         },
         hide: async (hid: string) => {
           const d = await client.hideHidden(draftId, hid);
           shown.current += 1;
+          hidAgain.current.add(hid);
           setLive((l) => ({ ...l, hidden: l.hidden.map((x) => (x.id === d.id ? d : x)) }));
+          // The server hid the value in the title, the parts and their other places too (BLD-C264).
+          readAgain(draftId);
         },
       }
     : null;

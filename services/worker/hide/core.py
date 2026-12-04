@@ -125,6 +125,15 @@ def lock(conn: Conn, idea_uuid: str) -> None:
     conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"hide:{idea_uuid}",))
 
 
+def try_lock(conn: Conn, idea_uuid: str) -> bool:
+    """`lock` without waiting: False when someone else holds it. For a transaction that already holds rows, which must
+    never wait for hide's lock (BLD-C067, BLD-C264)."""
+    row = conn.execute(
+        "SELECT pg_try_advisory_xact_lock(hashtext(%s)) AS got", (f"hide:{idea_uuid}",)
+    ).fetchone()
+    return bool(row and row["got"])
+
+
 def audit(
     conn: Conn, by: str, action: str, idea_uuid: str, after: dict[str, Any], reason: str | None = None
 ) -> None:

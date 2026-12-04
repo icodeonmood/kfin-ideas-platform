@@ -126,3 +126,17 @@ export function segments(text: string, spans: HiddenSpan[] | undefined): Segment
   if (at < text.length || out.length === 0) out.push({ text: text.slice(at), at });
   return out;
 }
+
+/** A reply that still shows a detail hidden again on this screen left the server before "Hide it": its title and parts
+ * can still hold the value, so it is never put on screen (BLD-C264). `hidAgain`: the details' ids. */
+export function fromBeforeHide(
+  hidden: readonly HiddenDetail[] | undefined,
+  hidAgain: ReadonlySet<string>,
+): boolean {
+  return (hidden ?? []).some((h) => h.state === "shown" && hidAgain.has(h.id));
+}
+
+/** After a read that left once "Hide it" was done: a detail it shows was shown again since, on another device. */
+export function believe(hidden: readonly HiddenDetail[] | undefined, hidAgain: Set<string>): void {
+  for (const h of hidden ?? []) if (h.state === "shown") hidAgain.delete(h.id);
+}
