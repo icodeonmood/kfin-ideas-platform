@@ -750,16 +750,17 @@ def _gatekeeper_skipped(
     )
 
 
-def preview(
+def read_copy(
     conn: Conn | None,
     text: str,
     *,
     idea_uuid: str | None = None,
     by: str | None = None,
     message: str | None = None,
-) -> Hidden:
-    """Spans and the masked copy of a text with no row of its own, with nothing stored and no model call: patterns, the
-    idea's already-hidden values, names, and with `by` (who typed it) what they hid in their other texts on the idea.
+) -> list[detect.Found]:
+    """What to hide in a text with no words of a person's behind it, with nothing stored and no model call: patterns, the
+    idea's already-hidden values, names, and with `by` (who typed it) what they hid in their other texts on the idea. The
+    text may be masked already; a mask in it stays as it is.
 
     `message`: the text is the English copy of this message, which `_hide` has read already. The copy then hides what the
     message hides. With no row there is no "Show it" here, so a name only the rules find stays readable while this message
@@ -786,11 +787,24 @@ def preview(
             and any(detect.same_value(v, f.value) and (f.carried or not only) for v, only in shows.items())
         )
 
-    found = [
+    return [
         f
         for f in detect.find(conn, text, known=known, gatekeeper=False, carried=carried.values, masked=True)
         if not open_here(f)
     ]
+
+
+def preview(
+    conn: Conn | None,
+    text: str,
+    *,
+    idea_uuid: str | None = None,
+    by: str | None = None,
+    message: str | None = None,
+) -> Hidden:
+    """Spans and the masked copy of a text with no row of its own, with nothing stored and no model call: what `read_copy`
+    finds in it."""
+    found = read_copy(conn, text, idea_uuid=idea_uuid, by=by, message=message)
     rows = [
         {"id": f"preview-{i}", "span_start": f.start, "span_end": f.end, "kind": f.kind,
          "masked": detect.mask(f.kind, f.value), "state": "hidden"}
