@@ -2,7 +2,7 @@ import json
 import sys
 
 old, new = ([json.loads(x) for x in open(p, encoding="utf-8")] for p in sys.argv[1:3])
-VALUES = ["Sunita Joshi", "Farhan Qureshi", "Kiran Raxqzv", "Asha", "1234567/89", "7654321/12"]
+VALUES = ["Sunita Joshi", "Farhan Qureshi", "Kiran Raxqzv", "Asha", "1234567/89", "7654321/12", "१२३४५६७/८९"]
 count = lambda text, v: text.lower().count(v.lower())  # noqa: E731
 assert len(old) == len(new)
 less, more, steps, parted, examples = 0, 0, 0, 0, []
@@ -30,7 +30,15 @@ print(f"presses where more is hidden: {more} | stories that parted (a press had 
 for label, rows in (("before", old), ("after", new)):
     texts = sum(len(r["same_again"]) for r in rows)
     print(f"{label}: saved again word for word, a different copy: {sum(not v for r in rows for v in r['same_again'].values())} of {texts}")
-for bad, case, i in [e for e in examples if e[0] != "parted"][:12] + [e for e in examples if e[0] == "parted"][:3]:
+    two = [(r, s, *v) for r in rows for s, v in r["twice"].items()]
+    moved = [(r, s, r["rounds"][0][s], r["rounds"][1][s]) for r in rows for s in r["rounds"][0]]
+    for what, all_ in (("saved twice running, a different copy", two), ("a second full round, a different copy", moved)):
+        off = [x for x in all_ if x[2] != x[3]]
+        print(f"{label}: {what}: {len(off)} of {len(all_)}")
+        for r, s, x, y in off[:6]:
+            print(f"    case {r['case']} {s} typed {r['steps'][-1]['typed'][s]!r}\n      first  {x}\n      second {y}")
+            print("      before that:", [(t["op"], t["slot"], t["value"], t["did"]) for t in r["steps"]])
+for bad, case, i in [e for e in examples if e[0] != "parted"][:12] + [e for e in examples if e[0] == "parted"][:8]:
     print("\n====", bad, "case", case)
     for x, y in zip(old[case]["steps"][: i + 1], new[case]["steps"][: i + 1], strict=True):
         print(f"  {x['op']:8}{x['slot']:7}{x['value']:14} did {x['did']!s:5}/{y['did']!s:5} {x['text'] if x['op'] in ('save', 'title') else ''} {y['err']}")

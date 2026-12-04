@@ -21,7 +21,7 @@ pytestmark = pytest.mark.stack
 __all__ = ["hdb"]
 
 NAMES = ["Sunita Joshi", "Farhan Qureshi", "Kiran Raxqzv", "Asha"]
-NUMBERS = ["1234567/89", "7654321/12"]
+NUMBERS = ["1234567/89", "7654321/12", "१२३४५६७/८९"]
 TEXTS = [
     "Folio {f} belongs to {a}. The form came back twice.",
     "We told {a} to wait a week.",
@@ -157,4 +157,20 @@ def test_the_same_presses(hdb: Any, monkeypatch: pytest.MonkeyPatch) -> None:
                 before = copy(s)
                 save(s, typed[s])
                 again[s] = before == copy(s)
-            out.write(json.dumps({"case": case, "steps": steps, "same_again": again}, ensure_ascii=False) + "\n")
+            # Nothing pressed and nothing else saved in between: a second save must give the same copy (lane C, 4 Dec)
+            twice, rounds = {}, []
+            for s in typed:
+                save(s, typed[s])
+                first = copy(s)
+                save(s, typed[s])
+                twice[s] = [first, copy(s)]
+            for _ in range(2):  # every text saved once more, in order: after the first full round nothing may move
+                for s in typed:
+                    save(s, typed[s])
+                rounds.append({s: copy(s) for s in typed})
+            out.write(
+                json.dumps(
+                    {"case": case, "steps": steps, "same_again": again, "twice": twice, "rounds": rounds}, ensure_ascii=False
+                )
+                + "\n"
+            )

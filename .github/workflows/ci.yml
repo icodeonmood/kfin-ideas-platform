@@ -80,9 +80,9 @@ jobs:
             tail -n 25 /tmp/$1-*.log
           }
           go new
-          git fetch -q --depth=1 origin 7be2353d43254be9b3d8ce05b56f12c676eeccfc
-          git checkout -q FETCH_HEAD -- draft/adapters.py draft/store.py hide
-          git status --short
+          git fetch -q --depth=1 origin e839a4ee4aec284018c5400416840134990db28a
+          git checkout -q FETCH_HEAD -- .
+          git status --short | head -40
           go old
           for seed in 1 2 3; do echo "######## seed $seed"; uv run --frozen python tests/a_c265_compare.py /tmp/old-$seed.jsonl /tmp/new-$seed.jsonl; done
 
