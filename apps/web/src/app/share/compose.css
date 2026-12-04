@@ -67,11 +67,12 @@
   color: var(--mute2);
 }
 
+/* On the box's blue glow --mute is 3.2:1 (F-COLOR.contrast/1, BLD-D050) */
 .cz .hpnote {
-  margin: 0;
+  margin: 4px 0 0;
   font-size: 13.5px;
   line-height: 1.45;
-  color: var(--mute);
+  color: var(--mute2);
   text-align: center;
 }
 
@@ -134,6 +135,8 @@
 /* ---------- C-PROMPT: the box ---------- */
 .cz .prompt {
   position: relative;
+  /* its last line's margin stays inside it */
+  display: flow-root;
   border-radius: var(--r-lg);
   background: var(--glass-prompt);
   -webkit-backdrop-filter: var(--glass-prompt-blur);
@@ -596,7 +599,8 @@
 
 .cz .mact .who {
   font: 600 12.5px/1 var(--ft);
-  color: var(--blue);
+  /* --blue is 3.5:1 on the page's light (F-COLOR.contrast/1, BLD-D050) */
+  color: var(--blueT);
 }
 
 .cz .mt-edit {
@@ -642,7 +646,8 @@
   margin: 0;
   font-size: 14px;
   line-height: 1.5;
-  color: #6c6c70;
+  /* the board's #6c6c70 is 3.4:1 on the page's light (F-COLOR.contrast/1, BLD-D050) */
+  color: var(--mute);
 }
 
 .cz .sdot {
@@ -687,7 +692,8 @@
   text-align: right;
   font-size: 12.5px;
   line-height: 1.4;
-  color: var(--mute);
+  /* the box's blue glow is under these words: --mute has 3.9:1 there (WCAG 1.4.3, BLD-D049) */
+  color: var(--mute2);
 }
 
 .cz .cz-gone {
@@ -1543,6 +1549,10 @@
   max-width: none;
 }
 
+.cz.capture.has .cdock::before {
+  max-width: none;
+}
+
 /* ---------- narrower: the draft below the words ---------- */
 @media (max-width: 1100px) {
   .cz .cmain {
@@ -1556,6 +1566,21 @@
 
   .cz .thread {
     overflow-y: visible;
+  }
+
+  /* The page scrolls here, so the conversation goes on behind the box and under the lines below it. They stand on the
+     page's own colour, from behind the box's round corners down. It is as wide as the box, and its top and sides fade
+     out over 20px, in the page's gutter (WCAG 1.4.3, BLD-D049) */
+  .cz .cdock::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: calc(8px + var(--r-lg)) 0 0;
+    max-width: 720px;
+    margin-inline: auto;
+    background: var(--paper);
+    box-shadow: 0 0 10px 10px var(--paper);
+    clip-path: inset(-20px -20px 0);
   }
 
   .cz .canvas {
@@ -1617,10 +1642,19 @@
     color: var(--mute);
   }
 
+  .cz .ccount {
+    color: var(--mute2);
+  }
+
   /* the dock, then the sheet's peek (~80 px), then the box. The dock's own height (`--dock-h`, BLD-D028) when it
      has measured itself, else the ~98 px it is drawn at (BLD-C241) */
   .cz .cdock {
     bottom: calc(var(--dock-h, calc(var(--ctl-full) + 42px)) + 80px);
+  }
+
+  /* a draft with a one-line title has a lower sheet: the ground goes on behind its round corners (BLD-D050) */
+  .cz .cdock::before {
+    bottom: calc(-1 * var(--r-lg));
   }
 
   .cz .rows {

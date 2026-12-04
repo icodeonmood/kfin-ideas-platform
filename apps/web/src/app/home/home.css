@@ -73,7 +73,8 @@
   margin: 12px 0 0;
   font-size: 13.5px;
   line-height: 1.45;
-  color: var(--mute);
+  /* on the box's blue glow --mute is 3.3:1 (F-COLOR.contrast/1, BLD-D050) */
+  color: var(--mute2);
   text-align: center;
 }
 
