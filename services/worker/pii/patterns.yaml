@@ -64,7 +64,7 @@ patterns:
     data_type: financial_account
     regex: '(?<![0-9])[0-9]{9,18}(?![0-9])'
     context: [
-      "a/c", "a/c no", "account", "acct", "bank", "ac no",  # English
+      "a/c", "a/c no", "account", "accounts", "acct", "accnt", "acc", "bank", "ac no",  # English
       "khata", "khaata", "khate", "khaate", "khaton", "khaaton",  # Hindi in English letters
       "खाता", "खाते", "खातों", "बैंक", "बैङ्क", "बेंक",  # Hindi, Nepali
       "अकाउंट", "अकाउण्ट", "अकाउन्ट", "अकाऊंट", "एकाउंट", "एकाउन्ट",  # the same
@@ -93,7 +93,7 @@ patterns:
     data_type: investor_account
     regex: '(?<![0-9])[0-9]{6,15}(?:/[0-9]{1,2})?(?![0-9])'
     context: [
-      "folio", "folio no", "folio number",  # English
+      "folio", "folios", "folio no", "folio number",  # English
       "foliyo",  # Hindi in English letters
       "फोलियो", "फोलिओ", "फॉलियो", "फ़ोलियो", "\u095Eोलियो",  # Hindi, Marathi; फ़ as two characters, then as one
       "ফোলিও", "ફોલિયો", "ଫୋଲିଓ",  # Bengali, Gujarati, Odia
@@ -140,7 +140,7 @@ patterns:
     regex: '(?<![0-9])(?:[0-9]{1,2}[/.-][0-9]{1,2}[/.-](?:19|20)[0-9]{2}|[0-9]{1,2}[ -](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[ -](?:19|20)[0-9]{2}|(?:19|20)[0-9]{2}-[0-9]{2}-[0-9]{2})(?![0-9])'
     flags: i
     context: [
-      "dob", "d.o.b", "born", "birth", "birthday", "date of birth",  # English
+      "dob", "d.o.b", "born", "birth", "birthday", "birthdate", "date of birth",  # English
       "janm", "janam", "janma", "janmdin", "janamdin", "janmtithi", "janamtithi", "paidaish",  # Hindi in English letters
       "जन्म", "जनम", "पैदाइश", "डीओबी", "डी.ओ.बी", "बर्थडे", "बर्थ डेट",  # Hindi, Marathi, Nepali
       "डेट ऑफ बर्थ", "डेट आफ बर्थ", "डेट ऑफ\u093C बर्थ", "डेट ऑ\u095E बर्थ",  # the same; फ़ as two characters, then as one

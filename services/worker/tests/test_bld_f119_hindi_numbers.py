@@ -19,7 +19,8 @@ from pii.patterns import Rules, fold_digits, load_rules, scan
 from pii.vectors import SCRIPT_ZEROS, build, in_script
 
 D = Directory().compile()
-HINDI_IN_ENGLISH_LETTERS = {
+ADDED_IN_ENGLISH_LETTERS = {
+    "accounts", "accnt", "acc", "folios", "birthdate",
     "khata", "khaata", "khate", "khaate", "khaton", "khaaton", "foliyo", "dmat", "d-mat", "de-mat", "dimat",
     "janm", "janam", "janma", "janmdin", "janamdin", "janmtithi", "janamtithi", "paidaish",
 }  # fmt: skip
@@ -31,13 +32,13 @@ def digits(n: int, first: str = "1") -> str:
 
 
 def r8_rules() -> Rules:
-    """The rules as r8 had them: today's without the digits and the words in other scripts, and without the Hindi words
-    in English letters."""
+    """The rules as r8 had them: today's without the digits and the words in other scripts, and without the words
+    added in English letters."""
     rules = load_rules()
     patterns = []
     for p in rules.patterns:
         kept = [
-            i for i, word in enumerate(p.words) if word.isascii() and word not in HINDI_IN_ENGLISH_LETTERS
+            i for i, word in enumerate(p.words) if word.isascii() and word not in ADDED_IN_ENGLISH_LETTERS
         ]
         patterns.append(
             replace(p, words=tuple(p.words[i] for i in kept), context=tuple(p.context[i] for i in kept))
@@ -75,6 +76,27 @@ def test_bld_f119_a_number_beside_a_hindi_word_hides_in_either_kind_of_digits(
     for value in (digits(n), in_script(digits(n))):
         # The value is what the person typed, in their own digits: the vault, the mask and their words keep it.
         assert hidden(f"{before}{value} गलत है") == [(kind, value)]
+
+
+@pytest.mark.parametrize(
+    ("before", "kind", "n"),
+    [
+        ("Acc no ", "account", 12),
+        ("Acc. ", "account", 12),
+        ("accnt ", "account", 12),
+        ("Folios ", "folio", 8),
+    ],
+)
+def test_bld_f119_short_and_plural_english_words_count_too(before: str, kind: str, n: int) -> None:
+    """Lane C's read: these were not hidden either. Two numbers after a plural are two details."""
+    one, two = digits(n), digits(n)
+    assert hidden(f"{before}{one} and {two} are late.") == [(kind, one), (kind, two)]
+
+
+def test_bld_f119_a_birthdate_in_one_word_is_tagged_before_a_model_call() -> None:
+    """A date of birth is no hidden kind (E-ENUMS.hidden), so people see it as before: the gateway tags it."""
+    text = "The birthdate 04/09/1980 is wrong."
+    assert [(m.pattern_id, text[m.start : m.end]) for m in scan(text)] == [("dob", "04/09/1980")]
 
 
 def test_bld_f119_a_phone_in_hindi_digits_hides_with_no_word_beside_it() -> None:

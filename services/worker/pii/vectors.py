@@ -55,6 +55,16 @@ CASES: list[tuple[str, str, Gen, tuple[tuple[str, ...], str] | None]] = [
     ("euin", "The EUIN {v} was missing on the form", _euin, (("euin",), "warn")),
 ]
 
+# English words added with the Hindi ones (BLD-F119), each with every number in the text.
+ENGLISH_CASES: list[tuple[str, str, Gen, str]] = [
+    ("acc_no", "Acc no {v} was closed", g.account, "bank_account"),
+    ("acc_dot", "Money went to Acc. {v} by mistake", g.account, "bank_account"),
+    ("accnt", "The accnt {v} is frozen", g.account, "bank_account"),
+    ("accounts", "Both accounts {v} and {w} were closed", g.account, "bank_account"),
+    ("folios", "Folios {v} and {w} are late", g.folio, "folio"),
+    ("birthdate", "The birthdate {v} does not match", g.dob, "dob"),
+]
+
 # The zero of each script people type in India (Unicode): Hindi and Marathi, Bengali and Assamese, Punjabi, Gujarati,
 # Odia, Tamil, Telugu, Kannada, Malayalam, Arabic, Urdu, Santali, Manipuri. Written out here, not read from the
 # rules, so a script the rules leave out fails.
@@ -150,6 +160,8 @@ NEAR_MISSES = [
     "Invoice {s} from the vendor was paid late",
     "About {n} SIP registrations a month go NIGO",
     "Version 2.4.1 of the app shipped on 2026-11-02",
+    "Both accounts teams met on 15/03/2026 about {s} cases",  # no birth word, and six digits are no account
+    "All folios were checked, acc to the team",
 ]
 
 
@@ -203,6 +215,10 @@ def build(n: int = 20, seed: int | None = None) -> dict[str, Any]:
     def blocked(vid: str, text: str, pattern: str) -> None:
         add(vid, text, {"blocks": True, "warns": False, "patterns": [pattern]})
 
+    for vid, template, gen, pattern in ENGLISH_CASES:
+        for i in range(n):
+            values = [gen(rng) for _ in range(1 + template.count("{w}"))]
+            blocked(f"english_{vid}-{i}", template.format(v=values[0], w=values[-1]), pattern)
     for vid, template, gen, pattern in HINDI_CASES:
         for i in range(n):
             value = gen(rng)
