@@ -16,13 +16,13 @@ from core.db import Conn
 from desk import clock, promises, queue, when
 from desk.questions import SetFacts
 from desk.store import (
-    CUSTOMER_DETAIL,
     DESK_SEES,
     FILES_CHECKED,
     IDEA_OWN,
     REVIEWERS,
     SHOWN_FILE,
     code_of,
+    has_detail,
     has_role,
     joined,
     now,
@@ -336,7 +336,7 @@ def _checked_files(
     return [
         {
             **f,
-            "customer_detail": f["file_state"] == CUSTOMER_DETAIL,
+            "customer_detail": has_detail(f),
             "checked": _checked(f),
             "check": file_check(f),
         }
@@ -398,7 +398,7 @@ def _questions(
                 "at": r["answered_at"].isoformat(), "by": by.first_name,
                 "line": f"{by.first_name} answered, {_said_at(r['answered_at'], at)}",
                 "files": [{"id": f["id"], "name": f["name"], "hidden": f["hidden_note"],
-                           "customer_detail": f["file_state"] == CUSTOMER_DETAIL, "checked": _checked(f),
+                           "customer_detail": has_detail(f), "checked": _checked(f),
                            "check": file_check(f)}
                           for f in files],
                 "files_removed": ANSWER_FILES_REMOVED if empty else None,

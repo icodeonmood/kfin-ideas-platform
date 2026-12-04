@@ -14,6 +14,8 @@ A file's life (`attachments.file_state`, E-ENUMS.file):
 3. The result: `checked`, or `personal_data_found` (DEC-107: it can still be sent, and opens only for the person
    who added it, the review desk and the Ones Committee), or `infected`, `locked`, `too_big`, `upload_failed`.
    A checked or found file moves to the clean bucket; the scan's verdict, not the bucket, decides who opens it.
+   A checked file closes again, as a found one, when a value is hidden on its idea later, until it has been read for
+   that value (`attachments/look.py`, BLD-B296).
    When the scanner, OCR, the store or the gatekeeper does not answer, the file stays `checking` and the job tries
    again; after its last try the file is `upload_failed`, with Try again. It is never `checked` without the
    gatekeeper (non-negotiable 4, DEC-103; BLD-C107). While `ai.all` or `agent.gatekeeper` is switched off, by a
@@ -76,7 +78,16 @@ from attachments.filetype import CONTAINER, CONTAINER_TYPES, kind_before_scan, l
 from core.config import get_settings
 from core.db import Conn
 from core.logging import get_logger
-from desk.store import CUSTOMER_DETAIL, DESK_SEES, FILES_CHECKED, READERS, code_of, has_role, own_codes
+from desk.store import (
+    CUSTOMER_DETAIL,
+    DESK_SEES,
+    FILES_CHECKED,
+    READERS,
+    code_of,
+    has_role,
+    own_codes,
+    state_shown,
+)
 from hide import core as hide_core
 from hide import files as hide_files
 from jobs.runner import JobWaits
@@ -86,6 +97,7 @@ from onepc.context import open_text, seal_text
 log = get_logger("files")
 
 JOB = "file.check"
+LOOK_JOB = "file.look"  # a checked file read again for a value hidden since (BLD-B296, `attachments/look.py`)
 OCR_TIMEOUT_S = 240.0
 CHECKING = "checking"
 VIEWABLE: tuple[str, ...] = ("checked", "hidden_checked", CUSTOMER_DETAIL)  # a stored copy that can be opened
@@ -381,7 +393,7 @@ def item_json(conn: Conn, row: dict[str, Any], *, uploader: bool, opens: bool) -
     """E-ENTITIES FileItem, plus `customer_detail` as lane B's rows carry it (DEC-107)."""
     from desk.store import person_by_code
 
-    state = effective_state(row)
+    state = state_shown(row) or effective_state(row)
     kind = str(row.get("kind") or "file")
     out: dict[str, Any] = {
         "id": row["id"], "kind": kind, "name": row["name"],
@@ -1248,8 +1260,8 @@ def drop(conn: Conn, row: dict[str, Any]) -> None:
     hide_files.forget(conn, str(row["id"]))
     # Its checks still waiting go too, so a job runner never picks up work for a file that is gone.
     conn.execute(
-        "DELETE FROM jobs WHERE type = %s AND state = 'queued' AND payload->>'attachment_id' = %s",
-        (JOB, str(row["id"])),
+        "DELETE FROM jobs WHERE type = ANY(%s) AND state = 'queued' AND payload->>'attachment_id' = %s",
+        ([JOB, LOOK_JOB], str(row["id"])),
     )
     conn.execute("DELETE FROM attachments WHERE id = %s", (row["id"],))
 

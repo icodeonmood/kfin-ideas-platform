@@ -221,12 +221,12 @@ def cast(db: Conn, repo: Path) -> Iterator[dict[str, Any]]:
                 store.delete(s.s3_bucket_quarantine, key)
                 store.delete(s.s3_bucket_clean, key)
     ids = [str(r["id"]) for r in rows]
-    # Every check job this test queued, its file removed or not: another module's `run_one` must never pick one up
+    # Every check and look this test queued, its file removed or not: another module's `run_one` must never pick one up
     # (test_b3_04_drafts_purge runs the next due job of any type).
     db.execute(
-        "DELETE FROM jobs WHERE type = %s AND (payload->>'attachment_id' = ANY(%s) OR (created_at >= %s AND NOT "
+        "DELETE FROM jobs WHERE type = ANY(%s) AND (payload->>'attachment_id' = ANY(%s) OR (created_at >= %s AND NOT "
         "EXISTS (SELECT 1 FROM attachments a WHERE a.id = jobs.payload->>'attachment_id')))",
-        (F.JOB, ids, started),
+        ([F.JOB, F.LOOK_JOB], ids, started),
     )
     for i in ideas:
         vault.purge_scope(db, scope_for(i))

@@ -843,6 +843,7 @@ def _files(conn: Conn, idea_uuid: str, owner: Owner) -> list[dict[str, Any]]:
     is the uploader's: the found line, and View on a checked file, one with a customer detail included (C-FILE.row,
     DEC-107: the sharer always opens their own checked file). `GET /files/:id/view` still checks rights itself."""
     from attachments.files import Viewer, effective_state, problem_line, rights
+    from desk.store import state_shown
 
     rows = conn.execute(
         "SELECT id, kind, name, mime, bytes, pages, item_count, file_state, state, hidden_note, link_scope, "
@@ -856,14 +857,14 @@ def _files(conn: Conn, idea_uuid: str, owner: Owner) -> list[dict[str, Any]]:
         row = dict(r)
         item: dict[str, Any] = {
             "id": r["id"], "kind": r["kind"], "name": r["name"], "type": r["mime"] or "", "size": int(r["bytes"]),
-            "state": r["file_state"] or r["state"], "added_by": {"id": owner.user_id},
+            "state": state_shown(row) or r["state"], "added_by": {"id": owner.user_id},
             "added_at": r["created_at"].isoformat(),
         }  # fmt: skip
         for key, col in (("pages", "pages"), ("count", "item_count"), ("hidden_note", "hidden_note"),
                          ("link_scope", "link_scope"), ("message_id", "message_id")):  # fmt: skip
             if r[col] is not None:
                 item[key] = str(r[col]) if key == "message_id" else r[col]
-        state = effective_state(row)
+        state = state_shown(row) or effective_state(row)
         problem = problem_line(row, state, uploader=True)
         if problem is not None:
             item["problem"] = problem

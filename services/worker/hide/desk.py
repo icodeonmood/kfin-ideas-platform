@@ -682,6 +682,10 @@ def _sweep(
     # 10. The review desk's own texts: sent questions, decision reasons, reversal and merge notes, the worth note
     # (lane B's writer, BLD-B278; non-negotiable 4).
     out.copies += _sweep_desk_texts(conn, idea_uuid, value, kind, found_by)
+    # 11. The idea's checked files close until each has been read for what is hidden now (lane B's, BLD-B296).
+    from attachments.look import close  # it imports this module
+
+    close(conn, idea_uuid)
     return out
 
 
