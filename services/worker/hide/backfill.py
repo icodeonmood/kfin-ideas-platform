@@ -124,7 +124,7 @@ def run(conn: Conn, payload: dict[str, Any]) -> dict[str, int]:
         read("file_names", partial(stored.file_name, conn, att_id, idea_uuid), idea_uuid, "file", att_id)
     for t in text_recheck.stored(conn, only):
         read("desk_texts", partial(stored.desk_text, conn, t), t.idea_uuid, "desk", t.detail_id)
-    for idea_uuid in stored.ideas(conn, only):
+    for idea_uuid in stored.ideas(conn, only)[:0]:  # RED: the pass as it is without BLD-F120
         closed = partial(_unreadable, counts, idea_uuid, "version")
         read("ideas", partial(stored.idea_lines, conn, idea_uuid, closed), idea_uuid, "idea", idea_uuid)
     log.info(
