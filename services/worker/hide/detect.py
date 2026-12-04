@@ -436,22 +436,20 @@ def to_utf16(text: str, offset: int) -> int:
     return sum(2 if ord(ch) > 0xFFFF else 1 for ch in text[: max(0, offset)])
 
 
-def non_overlapping(found: Iterable[Found], last: Iterable[Found] = ()) -> list[Found]:
+def non_overlapping(found: Iterable[Found]) -> list[Found]:
     """Highest priority first, then the longer span; in text order. What is left of a find beside a better one is hidden
-    too (`_parts`). `last`: finds that come after all the others."""
+    too (`_parts`)."""
     from pii.detect import settle
 
-    chosen = settle(found, lambda f: PRIORITY.get(f.found_by, 9), _parts)
-    first = set(chosen)
-    return settle([*chosen, *last], lambda f: 0 if f in first else 1, _parts) if last else chosen
+    return settle(found, lambda f: PRIORITY.get(f.found_by, 9), _parts)
 
 
-def _parts(f: Found, over: list[Found]) -> list[Found]:
+def _parts(f: Found, over: list[Found], *, person: bool = False) -> list[Found]:
     """What is left of a find beside the better ones in `over`, each part as a find of its own: the address the assistant
-    quoted with a phone in it (BLD-F119)."""
-    from pii.detect import left_over
+    quoted with a phone in it (BLD-F119). `person`: the rules read it as a name, so a web address is no part of it."""
+    from pii.detect import left_over, name_left_over
 
-    left = left_over(f.start, f.value, [(c.start, c.end) for c in over])
+    left = (name_left_over if person else left_over)(f.start, f.value, [(c.start, c.end) for c in over])
     named = any(ch.isalpha() for _, _, value in left for ch in value)
     return [
         replace(f, start=start, end=end, value=value)
@@ -462,24 +460,66 @@ def _parts(f: Found, over: list[Found]) -> list[Found]:
     ]
 
 
-_INITIALS = re.compile(r"(?:[^\W\d_]\.?\s*){2,}")  # "A. K.", and not "a/c"
+_TWO_INITIALS = re.compile(r"(?:(?<![^\W\d_])[^\W\d_](?![^\W\d_])\.?\s*){2,}")
+
+
+def _initials(text: str, f: Found, over: list[Found]) -> list[Found]:
+    """Two or more initials of `f` outside `over` ("A. K." of "A. K. Sharma"). A lone letter is none: "a" would be hidden all
+    over the idea. "a/c" is none either."""
+    left = _clear_of(text, f.start, f.end, over)
+    return [
+        replace(f, start=s, end=e, value=text[s:e]) for s, e in left if _TWO_INITIALS.fullmatch(text[s:e])
+    ]
+
+
+def _named(f: Found) -> list[Found]:
+    """`f` without the everyday words at its ends: the name model reads "Sunita Joshi rang" as one name. An everyday word has
+    no capital and is no name in our tables; in a script with no capitals, only one or two characters long ("ने")."""
+    from pii.detect import _lexicon, _ordinary
+
+    def everyday(w: str) -> bool:
+        if w != w.lower() or any(w in table for table in _lexicon()):
+            return False
+        return w != w.upper() or (len(w) < 3 and not w.isdigit())
+
+    word, _ = _ordinary()
+    kept = [w for w in word.finditer(f.value) if not everyday(w.group())]
+    if not kept:
+        return []
+    s, e = kept[0].start(), kept[-1].end()
+    return [replace(f, start=f.start + s, end=f.start + e, value=f.value[s:e])]
 
 
 def _outside(text: str, people: Iterable[Found], finds: list[Found]) -> list[Found]:
     """These names outside `finds`; of one that runs into a find, its rest. "Sunita" of "Sunita Joshi" stayed readable when
-    only "Joshi" was found, because the name was dropped whole (BLD-C270). Two initials are a rest too; a lone letter is not,
-    because "a" would be hidden all over the idea."""
+    only "Joshi" was found, because the name was dropped whole (BLD-C270)."""
     out: list[Found] = []
     for name in people:
         over = [f for f in finds if f.start < name.end and name.start < f.end]
         if not over:
             out.append(name)
             continue
-        out += _parts(name, over)
-        left = _clear_of(text, name.start, name.end, over)
-        out += [
-            replace(name, start=s, end=e, value=text[s:e]) for s, e in left if _INITIALS.fullmatch(text[s:e])
-        ]
+        out += [named for part in _parts(name, over, person=True) for named in _named(part)]
+        out += _initials(text, name, over)
+    return out
+
+
+def _with_names(text: str, parts: list[Found], names: list[Found]) -> list[Found]:
+    """The names, and what is left of beaten finds outside them: of "Joshi, 12 Lake View Road, 98…10", quoted in "Sunita
+    Joshi, 12 …", the full name is a detail, so that the idea's other texts are searched for it, and the address is one
+    beside it. One everyday word ("called") is none: the assistant's finds are hidden in everyone's texts on the idea."""
+    from pii.detect import left_over
+
+    out = list(names)
+    for part in parts:
+        over = [n for n in names if n.start < part.end and part.start < n.end]
+        if not over:
+            out.append(part)
+            continue
+        for s, e, value in left_over(part.start, part.value, [(n.start, n.end) for n in over]):
+            rest = replace(part, start=s, end=e, value=value)
+            out += [rest] if len(value.split()) > 1 else _named(rest)
+        out += _initials(text, part, over)
     return out
 
 
@@ -649,11 +689,11 @@ def find(
     found += [m for m in masks if m.kind != "name"]
     chosen = non_overlapping(found)
     if names and chosen:
-        # What is left of a find beside a better one gives way to a name it runs into: the name is then hidden whole.
         as_found = set(found)
         whole = [f for f in chosen if f in as_found]
-        near = _outside(text, names_near(text, everyone(), chosen), whole)
-        chosen = non_overlapping(whole + near, [f for f in chosen if f not in as_found])
+        # A find that lost to a better one is still a detail for the names in its sentence.
+        near = _outside(text, names_near(text, everyone(), chosen + found), whole)
+        chosen = non_overlapping(whole + _with_names(text, [f for f in chosen if f not in as_found], near))
     places = carried_finds(text, carried or {})  # never over a mask (`value_places`)
     places += [m for m in masks if m.kind == "name"]  # as a carried name: hides only a name in our tables
     if places:
