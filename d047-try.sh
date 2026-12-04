@@ -9,5 +9,6 @@ done
 echo "== LEFT (nothing: the app is main's)"; git --no-pager diff --stat 7be2353d -- src
 echo "== RED UNIT"
 npx vitest run tests/unit/c260-older-draft-read.test.ts tests/unit/s05-check.test.ts tests/unit/inbox-reader.test.ts tests/unit/s04-variants.test.ts tests/unit/vacc-teamup.test.ts
+for t in s04-variants vacc-teamup; do git show "7be2353d:apps/web/tests/unit/$t.test.ts" > "tests/unit/$t.test.ts"; done  # the build type-checks them
 echo "== END"
 exit 0
