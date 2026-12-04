@@ -130,10 +130,10 @@ def test_bld_c272_hide_it_reaches_the_name_alone(hdb: Any) -> None:
     assert _title(db, iid) == f"{mask('name', NAME)} waits"
 
 
-@pytest.mark.parametrize(("before", "name"), [("Jaipur", NAME), ("Kiran Raxqzv", "Ravi Kumar Sharma")])
+@pytest.mark.parametrize(("before", "name"), [("Jaipur", NAME), ("Kiran Raxqzv", "Asha Farhan Qureshi")])
 def test_bld_c272_a_name_the_person_shows_stays_shown(hdb: Any, before: str, name: str) -> None:
-    """They showed it in one message. The longer name in another does not hide it there again, nor a part of it ("Kumar
-    Sharma"): not in the copies made from their words, not at "Hide it", not in their next message."""
+    """They showed it in one message. The longer name in another does not hide it there again, nor a part of it ("Farhan
+    Qureshi"): not in the copies made from their words, not at "Hide it", not in their next message."""
     db = hdb
     uid, code = person(db)
     iid = idea(db, code, title=f"{name} waits")

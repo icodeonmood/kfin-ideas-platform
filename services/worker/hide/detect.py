@@ -375,7 +375,7 @@ def _full_names(text: str) -> list[tuple[int, int]]:
     return sorted({*_name_pairs(text), *hindi})
 
 
-def names_in(value: str) -> list[str]:
+def names_in(value: str, _shown: Iterable[str] = ()) -> list[str]:
     """The full names inside a longer one the rules found. The name model reads "Jaipur Sunita Joshi 62…21" as one name, and
     the idea's other texts say "Sunita Joshi" (BLD-C272). They are looked for there beside the value itself, never "Jaipur"
     or a first name alone."""
