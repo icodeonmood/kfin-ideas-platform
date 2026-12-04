@@ -182,8 +182,8 @@ export function EditIdea({
    * row that is still uploading, or failed in this browser, must not vanish. A save passes what it sent, so anything
    * changed while it was on its way stays as the person left it (`rebase`). */
   const take = useCallback(
-    (p: EditPageResponse, opts: { files?: boolean; sent?: EditState } = {}) => {
-      setPage(p);
+    (p: EditPageResponse, opts: { files?: boolean; sent?: EditState; sameDeclaration?: boolean } = {}) => {
+      setPage((old) => (opts.sameDeclaration && old ? { ...p, declaration: old.declaration } : p));
       const fresh = stateFrom(p);
       const sent = opts.sent;
       taken.current = fresh;
@@ -288,9 +288,7 @@ export function EditIdea({
    * and not saved stays, and so does the declaration they are reading. */
   const hidWithIt = async () => {
     const now = await readPage();
-    if (now && page && taken.current) {
-      take({ ...now, declaration: page.declaration }, { files: false, sent: taken.current });
-    }
+    if (now && taken.current) take(now, { files: false, sent: taken.current, sameDeclaration: true });
   };
 
   const hideAgain = async (id: string) => {

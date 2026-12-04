@@ -224,6 +224,8 @@ export function CheckIt({
   const helperTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** The latest picks and words, so a save that waits for typing to pause never sends picks from before a click. */
   const helpersNow = useRef<{ picks: string[]; text: string }>({ picks: [], text: "" });
+  /** What is on screen for them is not on the server: waiting for a pause, on its way, or its save failed. */
+  const helpersUnsaved = useRef(false);
 
   const applyFix = useCallback((fix: CheckDraft["fix"]) => {
     if (fix && fix.how && fix.included) {
@@ -239,7 +241,8 @@ export function CheckIt({
   }, []);
 
   /** After "Hide it": the words, the hidden list, the fix and the helper line as the server has them now. Nothing else on
-   * the page moves, and a line being typed keeps its own text. While a change is on its way its reply asks (`track`);
+   * the page moves, and what the person typed and the server does not have stays: a line being changed and the fix sheet
+   * keep their own text, and so do the helpers while they are not saved. While a change is on its way its reply asks (`track`);
    * one that happened during the read makes it ask again, READ_TRIES at most. */
   const readAgain = useCallback(async () => {
     for (let left = READ_TRIES; left > 0 && mustRead.current && writes.current === 0; left -= 1) {
@@ -251,7 +254,7 @@ export function CheckIt({
       believe(r.body.hidden, hidAgain.current);
       setDraft(r.body);
       applyFix(r.body.fix);
-      if (!helperTimer.current) applyHelpers(r.body.helpers);
+      if (!helpersUnsaved.current) applyHelpers(r.body.helpers);
     }
   }, [draftId, applyFix, applyHelpers]);
 
@@ -670,6 +673,7 @@ export function CheckIt({
       const r = await track(
         api.putHelpers(draftId, { picks: next.picks, text: next.text.trim() || undefined }),
       );
+      if (r.ok && helpersNow.current === next) helpersUnsaved.current = false;
       setHelpersError(r.ok ? null : C.failed);
     },
     [draftId, track],
@@ -678,6 +682,7 @@ export function CheckIt({
   const pickHelpers = (picks: string[]) => {
     const next = { ...helpersNow.current, picks };
     helpersNow.current = next;
+    helpersUnsaved.current = true;
     setHelpers(next);
     if (helperTimer.current) clearTimeout(helperTimer.current);
     void putHelpers(next);
@@ -686,6 +691,7 @@ export function CheckIt({
   const typeHelpers = (text: string) => {
     const next = { ...helpersNow.current, text };
     helpersNow.current = next;
+    helpersUnsaved.current = true;
     setHelpers(next);
     if (helperTimer.current) clearTimeout(helperTimer.current);
     helperTimer.current = setTimeout(() => {

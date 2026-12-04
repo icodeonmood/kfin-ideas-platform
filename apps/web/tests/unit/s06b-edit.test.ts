@@ -684,6 +684,115 @@ describe("S-06B screen: after Hide it the page shows what the server hid with it
     ]);
   });
 
+  /** Every field changed on the page, not saved: the three lines, the sorting and the fix. */
+  async function changeAll() {
+    for (const [pen, words] of Object.entries(MINE)) {
+      await click(button(pen));
+      const box = document.querySelector(".ck-w-edit .fld");
+      await type(box, words);
+      await act(async () => box!.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+      await settle();
+    }
+    await click(all('[role="radio"]').find((r) => text(r) === "Operations"));
+    await click(button("Change your fix"));
+    await type(document.querySelector(".ck-sheet textarea"), MY_FIX);
+    await click(button("Add my fix"));
+  }
+  const MINE = {
+    "Change the title": "Refunds take three weeks",
+    "Change what happens": "The form comes back twice.",
+    "Change how often": "Twice a week",
+  };
+  const MY_FIX = "Say the reason in the SMS itself.";
+  const sentAll = {
+    title: "Refunds take three weeks",
+    summary: "The form comes back twice.",
+    often: "Twice a week",
+    sorting: { area: "Operations" },
+    fix: expect.objectContaining({ how: MY_FIX }),
+    declaration_version: "1pc-2026-11",
+  };
+
+  it.each([
+    ["not saved yet", false],
+    ["whose save failed", true],
+  ])("every field changed here and %s stays after Hide it, and Save sends them all", async (_what, fails) => {
+    let down = fails;
+    await open([
+      (m, u) => {
+        if (m !== "PATCH" || u !== URL_EDIT) return undefined;
+        return down
+          ? { status: 500, body: { error: { code: "failed", message: "" } } }
+          : { body: { message: "Saved." } };
+      },
+    ]);
+    await changeAll();
+    if (fails) {
+      await click(button("Save changes"));
+      expect(saves()).toHaveLength(1);
+      down = false;
+    }
+    await hideIt();
+    expect(shownCount()).toBe(0);
+    for (const words of [...Object.values(MINE), MY_FIX]) expect(document.body.textContent).toContain(words);
+    expect(status()).toBe("Unsaved changes");
+    await click(button("Save changes"));
+    expect(saves().at(-1)!.body).toEqual(sentAll);
+  });
+
+  it("a line being changed and the fix sheet, open while the page is read, keep what is typed in them", async () => {
+    let land = () => undefined as void;
+    const out = new Promise<void>((go) => (land = go));
+    let hold = false;
+    await open([
+      (m, u) => (m === "GET" && u === URL_EDIT && hold ? { body: asHidden(), hold: out } : undefined),
+    ]);
+    await click(button("Change how often"));
+    await type(document.querySelector(".ck-w-edit .fld"), "Twice a week");
+    hold = true;
+    await hideIt();
+    await click(button("Change your fix"));
+    await type(document.querySelector(".ck-sheet textarea"), MY_FIX);
+    await act(async () => land());
+    await settle();
+    expect(document.body.textContent).toContain(MASKED);
+    expect(document.body.textContent).toContain("Twice a week");
+    expect(document.querySelector<HTMLTextAreaElement>(".ck-sheet textarea")!.value).toBe(MY_FIX);
+  });
+
+  it("a new declaration that came while the page was being read is the one Save sends", async () => {
+    let land = () => undefined as void;
+    const out = new Promise<void>((go) => (land = go));
+    let hold = false;
+    let refuse = true;
+    await open([
+      (m, u) => {
+        if (m !== "PATCH" || u !== URL_EDIT) return undefined;
+        if (!refuse) return { body: { message: "Saved." } };
+        refuse = false;
+        const error = {
+          code: "declaration_changed",
+          message: "Read it again.",
+          version: "1pc-2026-12",
+          text: "New.",
+        };
+        return { status: 409, body: { error } };
+      },
+      (m, u) => (m === "GET" && u === URL_EDIT && hold ? { body: asHidden(), hold: out } : undefined),
+    ]);
+    await retitle("Refunds take three weeks");
+    hold = true;
+    await hideIt();
+    await click(button("Save changes"));
+    await act(async () => land());
+    await settle();
+    await click(button("Save changes"));
+    expect(saves().map((c) => (c.body as { declaration_version: string }).declaration_version)).toEqual([
+      "1pc-2026-11",
+      "1pc-2026-12",
+    ]);
+  });
+
   it("a page read again for a save, that left before Hide it and lands after it, does not bring the name back", async () => {
     let land = () => undefined as void;
     const out = new Promise<void>((go) => (land = go));

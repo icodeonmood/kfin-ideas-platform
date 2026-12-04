@@ -1802,13 +1802,13 @@ describe("S-05 review fixes: hidden details (C-HIDDEN.list)", () => {
     const shownCount = () => buttons().filter((b) => nameOf(b) === "Hide it").length;
     const patched = () => calls.filter((c) => c.method === "PATCH" && c.url.includes("/parts/"));
 
-    /** The page with the name shown in two places; `state.draft` is what the server has. */
+    /** The page with the name shown in two places; `state.draft` is what the server has, `hidden` after "Hide it". */
     async function open(extra: Route[] = []) {
-      const state: { draft: unknown } = { draft: asShown() };
+      const state: { draft: unknown; hidden: unknown } = { draft: asShown(), hidden: asHidden() };
       await mount([
         (m, u) => {
           if (m !== "POST" || !u.endsWith("/hidden/h1/hide")) return undefined;
-          state.draft = asHidden();
+          state.draft = state.hidden;
           return { body: name("h1", "hidden") };
         },
         ...extra,
@@ -1890,6 +1890,127 @@ describe("S-05 review fixes: hidden details (C-HIDDEN.list)", () => {
       expect(document.body.textContent).toContain(MASKED);
       expect(document.body.textContent).not.toContain("Kiran Rao");
       expect(shownCount()).toBe(0);
+    });
+
+    // What the person typed and the server does not have is theirs: the read after Hide it never replaces it.
+    const FAILED = { status: 500, body: { error: { code: "failed", message: CHECK_COPY.failed } } };
+    const field = (selector: string) =>
+      document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+    async function type(box: HTMLInputElement | HTMLTextAreaElement, words: string) {
+      const proto = box instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(proto.prototype, "value")!.set!.call(box, words);
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    const radio = (words: string) =>
+      Array.from(document.querySelectorAll('[role="radio"]')).find((r) => text(r) === words);
+    const leave = async () => {
+      const box = field(".ck-w-edit .fld");
+      await act(async () => box.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+      await settle();
+    };
+    const helpersFail: Route = (m, u) => (m === "PUT" && u.endsWith("/helpers") ? FAILED : undefined);
+
+    it.each([
+      ["Change the title", "Refunds take three weeks"],
+      ["Change what happens", "The form comes back twice."],
+      ["Change how often", "Twice a week"],
+    ])("%s: a change whose save failed stays, and can be saved again", async (pen, words) => {
+      let down = true;
+      await open([
+        (m, u) => {
+          if (m !== "PATCH" || !u.includes("/parts/")) return undefined;
+          return down ? FAILED : { body: {} };
+        },
+      ]);
+      await click(button(pen));
+      await type(field(".ck-w-edit .fld"), words);
+      await leave();
+      expect(document.body.textContent).toContain(CHECK_COPY.failed);
+      await hideIt();
+      expect(shownCount()).toBe(0);
+      expect(field(".ck-w-edit .fld").value).toBe(words);
+      down = false;
+      await leave();
+      const sent = patched().map((c) => (c.body as { value: unknown }).value);
+      expect(sent.length).toBeGreaterThan(1);
+      expect(new Set(sent)).toEqual(new Set([words]));
+      expect(document.querySelector(".ck-w-edit")).toBeNull();
+      expect(document.body.textContent).toContain(words);
+    });
+
+    it("who would help: the words and the picks whose save failed stay", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      await open([helpersFail]);
+      await railTo("Who would help");
+      await click(button("Someone at a branch"));
+      await type(field(".ck-helpers input.fld"), "Someone who runs the refund desk");
+      await act(async () => vi.advanceTimersByTime(800));
+      await settle();
+      expect(document.body.textContent).toContain(CHECK_COPY.failed);
+      await railTo("Your words");
+      await hideIt();
+      await railTo("Who would help");
+      expect(field(".ck-helpers input.fld").value).toBe("Someone who runs the refund desk");
+      expect(button("Someone at a branch")!.getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("who would help: words saved before Hide it read as hidden, after a pick made while they waited too", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      const state = await open([
+        (m, u) => (m === "PUT" && u.endsWith("/helpers") ? { body: { picks: [], text: null } } : undefined),
+      ]);
+      await railTo("Who would help");
+      await type(field(".ck-helpers input.fld"), "Someone who knows Kiran Rao");
+      await click(button("Someone at a branch")); // sends the words with it, so nothing waits any more
+      await act(async () => vi.advanceTimersByTime(800));
+      await settle();
+      await railTo("Your words");
+      state.hidden = {
+        ...asHidden(),
+        helpers: { picks: ["Someone at a branch"], text: "Someone who knows Name ••••ao" },
+      };
+      await hideIt();
+      await railTo("Who would help");
+      expect(field(".ck-helpers input.fld").value).toBe("Someone who knows Name ••••ao");
+    });
+
+    it("the fix sheet: what is typed stays while the page is read, and after a save that failed", async () => {
+      let land = () => undefined as void;
+      const out = new Promise<void>((go) => (land = go));
+      let pressed = false;
+      await open([
+        (m, u) => (m === "PUT" && u.endsWith("/fix") ? FAILED : undefined),
+        (m, u) =>
+          m === "GET" && u === `/api/drafts/${DRAFT_ID}` && pressed
+            ? { body: asHidden(), hold: out }
+            : undefined,
+      ]);
+      pressed = true;
+      await hideIt();
+      await railTo("Your fix");
+      await click(button("Carry on with your fix"));
+      await type(field(".ck-sheet textarea"), "Say the reason in the SMS.");
+      await click(button("Add my fix"));
+      expect(text(document.querySelector(".ck-sheet"))).toContain(CHECK_COPY.failed);
+      await act(async () => land());
+      await settle();
+      expect(field(".ck-sheet textarea").value).toBe("Say the reason in the SMS.");
+      await click(button("Cancel"));
+      await click(button("Carry on with your fix")); // closed without saving: the server's copy, masked
+      expect(field(".ck-sheet textarea").value).toBe("Ask Name ••••ao to send the form again.");
+    });
+
+    it("the sorting: a choice made before Hide it stays", async () => {
+      const moved = { ...sorting(), area: { ...sorting().area, value: "Operations" } } as SortingResponse;
+      await open([(m, u) => (m === "PATCH" && u.endsWith("/sorting") ? { body: moved } : undefined)]);
+      await railTo("Sorting");
+      await click(radio("Operations"));
+      await railTo("Your words");
+      await hideIt();
+      await railTo("Sorting");
+      expect(radio("Operations")!.getAttribute("aria-checked")).toBe("true");
     });
   });
 

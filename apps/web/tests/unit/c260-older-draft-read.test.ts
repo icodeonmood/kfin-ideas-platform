@@ -141,6 +141,9 @@ let onAnotherDevice: boolean;
 /** The same for a message, and what "Hide it" changes on the draft besides the detail itself (BLD-C264). */
 let holdSends: boolean;
 let onHide: () => void;
+/** True while a part changed by hand cannot be saved. */
+let partsFail: boolean;
+const FAILED = "That did not save. Try again.";
 const ELSEWHERE = "This draft is open on your phone. Carry on here?";
 
 async function reply(body: unknown) {
@@ -160,6 +163,7 @@ beforeEach(() => {
   replies = [];
   onAnotherDevice = false;
   holdSends = false;
+  partsFail = false;
   onHide = () => undefined;
   const mem = new Map<string, string>();
   const store = {
@@ -209,6 +213,10 @@ beforeEach(() => {
         if (holdSends) await new Promise<void>((go) => replies.push(go));
         return new Response(sent, { status: 200 });
       }
+      if (method === "PATCH" && partsFail)
+        return new Response(JSON.stringify({ error: { code: "bad_value", message: FAILED } }), {
+          status: 422,
+        });
       if (method === "PATCH" && url === `/api/drafts/${DRAFT}/parts/area`) {
         const area = { state: "pinned" as const, value: String(body.value) };
         server.draft = { ...server.draft, parts: { ...server.draft.parts, area } };
@@ -746,7 +754,11 @@ describe("S-04B, L-HIDE.rules/6: after Hide it the screen shows what the server 
   async function open() {
     server.draft = {
       ...server.draft,
-      parts: { ...filled, title: { state: "filled", value: NAMED } },
+      parts: {
+        ...filled,
+        title: { state: "filled", value: NAMED },
+        often: { state: "filled", value: "Each time the form comes back" },
+      },
       hidden: [detail("h-1", "shown"), detail("h-2", "shown")],
       ready: true,
       run: { id: "r-1", state: "done" },
@@ -791,6 +803,47 @@ describe("S-04B, L-HIDE.rules/6: after Hide it the screen shows what the server 
     expect(text()).toContain(MASKED);
     expect((host.querySelector(".ed input") as HTMLInputElement).value).toBe("Operations");
     expect(host.querySelector("textarea")!.value).toBe(ANSWER);
+  });
+
+  it.each([
+    ["Change the title", "Refunds take three weeks"],
+    ["Change How often", "Twice a week"],
+    ["Change Who it affects", "Distributors"],
+    ["Change Area", "Operations"],
+  ])(
+    "%s: what is typed stays, while the draft is read and after a save that failed",
+    async (change, words) => {
+      await open();
+      partsFail = true;
+      act(() => button(change)!.click());
+      const input = () => host.querySelector(".ed input") as HTMLInputElement;
+      holdReads = true;
+      await hideIt();
+      type(input(), words);
+      await act(async () => button("Done")!.click());
+      await settle();
+      expect(text()).toContain(FAILED);
+      await release();
+      expect(text()).not.toContain("Kiran Rao");
+      expect(input().value).toBe(words);
+    },
+  );
+
+  it("Change What it’s worth: what is picked stays the same way", async () => {
+    await open();
+    partsFail = true;
+    act(() => button("Change What it’s worth")!.click());
+    const chip = () =>
+      [...host.querySelectorAll(".ed button")].find((b) => b.textContent?.trim() === "Saves cost")!;
+    holdReads = true;
+    await hideIt();
+    act(() => (chip() as HTMLButtonElement).click());
+    await act(async () => button("Done")!.click());
+    await settle();
+    expect(text()).toContain(FAILED);
+    await release();
+    expect(text()).not.toContain("Kiran Rao");
+    expect(chip().getAttribute("aria-pressed")).toBe("true");
   });
 
   it("a title opened before Hide it and left as it was is not saved back with the name", async () => {
