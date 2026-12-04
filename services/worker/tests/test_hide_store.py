@@ -79,6 +79,11 @@ def remove_made(conn: Any, since: Any) -> None:
     conn.execute(
         "DELETE FROM jobs WHERE type = 'hide.recheck' AND payload->>'idea_uuid' = ANY(%s::text[])", (ideas,)
     )
+    conn.execute(  # a hide looks through the idea's checked files (BLD-B296)
+        "DELETE FROM jobs WHERE type = 'file.look' AND payload->>'attachment_id' IN "
+        "(SELECT id FROM attachments WHERE idea_uuid = ANY(%s::uuid[]))",
+        (ideas,),
+    )
     conn.execute("DELETE FROM ideas WHERE id = ANY(%s::uuid[])", (ideas,))
     remove_people(conn, users)
 
