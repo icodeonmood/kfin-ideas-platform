@@ -31,8 +31,10 @@
   flex-wrap: wrap;
   border-bottom: 1px solid var(--rule);
 }
+/* The list turns into cards by its own width, so the panel is measured (BLD-B294) */
 .rd-panel {
   min-width: 0;
+  container: rdp / inline-size;
 }
 
 .rd-table {
@@ -112,11 +114,10 @@
   max-width: 300px;
 }
 
-/* On a phone the table becomes cards with the same facts (S-R1.rules/6). */
-@media (max-width: 640px) {
-  .rd {
-    gap: 20px;
-  }
+/* On a phone the table becomes cards with the same facts (S-R1.rules/6), and wherever else the list has too little room
+   for its columns (BLD-B294): under 708px, its width in an 880px window with the side bar folded. The table went past the
+   window there, and the whole page scrolled sideways: at 200% zoom, on a tablet held upright, beside an open side bar. */
+@container rdp (width < 708px) {
   .rd-table thead {
     position: absolute;
     width: 1px;
@@ -141,6 +142,19 @@
     border: 0;
     padding: 0;
     text-align: left;
+  }
+}
+/* The table's narrowest widths: "Remind" with a long first name goes on two lines, not past the window (BLD-B294) */
+@container rdp (708px <= width < 833px) {
+  .rd-act .btn {
+    max-width: 160px;
+    line-height: 1.2;
+    white-space: normal;
+  }
+}
+@media (max-width: 640px) {
+  .rd {
+    gap: 20px;
   }
   .rd-act .btn {
     width: 100%;
