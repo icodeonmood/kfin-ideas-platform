@@ -64,7 +64,7 @@ async function staysThrough(page: Page, box: () => Locator, words: () => string)
 }
 
 /** The open box at every width the suite checks: no serious accessibility fault, and no sideways scroll but at 720 px,
- * where Tell it and Check it scroll without any box open: their task bar needs 872 px (measured on main, 4 Dec 2026). */
+ * where Tell it and Check it scroll without any box open: their task bar needs 872 px (on main too; BLD-D048 mends it). */
 async function axeAtEachWidth(page: Page) {
   for (const width of WIDTHS) {
     await cross(page, { width, height: 740 });
