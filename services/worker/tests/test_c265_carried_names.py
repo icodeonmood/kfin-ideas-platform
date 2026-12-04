@@ -56,7 +56,7 @@ def test_bld_c265_a_given_name_and_a_surname_in_our_tables_is_a_persons_name(nam
     "words",
     [
         "Sunita", "Joshi", "", "Groww", "R07", "Vizag", "Vizag branch", "Bajaj Finserv", "Aditya Birla", "Angel One",
-        "Transaction Slip", "Flexi Cap Fund", "Anand Rathi", "Max Life", "Karol Bagh", "Thangaraj Muthusamy",
+        "Transaction Slip", "Flexi Cap Fund", "Anand Rathi", "Max Life", "Karol Bagh", "Vabbureni Muthusamy",
         "Sunita Joshi Associates", "Sunita Meera", "Joshi Sharma", "रवि", "शर्मा",
     ],
 )  # fmt: skip

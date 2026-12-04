@@ -10,6 +10,7 @@ Sources, in priority order (a higher-priority find wins an overlap; then the lon
    small model often labels Indian names as organisations or places). BLD-067.
 6. A known given name followed by a known surname in any case, the way a name typed in lower case looks ("ravi
    kumar"); one word alone never counts. BLD-C251, DEC-142.
+7. The names of the second tables (`names/*_more.txt`), read as in 5 and 6, where they take nothing from those. BLD-C274.
 
 Not tagged: KFin product and system names (the glossary), public competitor and vendor names, amounts, dates.
 """
@@ -195,13 +196,18 @@ def clear_cache() -> None:
 
 # Widening what finds a name, here or in the tables under `names/`? Change `RULES` in `hide/backfill.py` too, or the
 # texts already stored keep showing the names only the new rules find (BLD-C263).
-@lru_cache(maxsize=1)
-def _lexicon() -> tuple[frozenset[str], frozenset[str]]:
+@lru_cache(maxsize=2)
+def _lexicon(*, core: bool = False) -> tuple[frozenset[str], frozenset[str]]:
+    """The given names and the surnames we know; with `core`, only those of the first tables (see `_more_people`)."""
+
     def read(name: str) -> frozenset[str]:
         lines = (NAMES_DIR / name).read_text(encoding="utf-8").splitlines()
         return frozenset(ln.strip().casefold() for ln in lines if ln.strip())
 
-    return read("given.txt"), read("surnames.txt")
+    given, surnames = read("given.txt"), read("surnames.txt")
+    return (
+        (given, surnames) if core else (given | read("given_more.txt"), surnames | read("surnames_more.txt"))
+    )
 
 
 _CAP_RUN = re.compile(r"\b[A-Z][a-z'’]+(?:\s+[A-Z][a-z'’]+){0,3}\b")
@@ -210,8 +216,8 @@ _HONORIFIC = re.compile(
 )
 
 
-def _lexicon_people(text: str, stop: frozenset[str]) -> list[tuple[int, int, float]]:
-    given, surnames = _lexicon()
+def _lexicon_people(text: str, stop: frozenset[str], *, core: bool = False) -> list[tuple[int, int, float]]:
+    given, surnames = _lexicon(core=core)
     out = []
     for run in _CAP_RUN.finditer(text):
         tokens = [
@@ -262,14 +268,14 @@ def _spaced(text: str, a: tuple[int, int, str], b: tuple[int, int, str]) -> bool
     return a[1] < b[0] and text[a[1] : b[0]].strip(" \t\u00a0") == ""
 
 
-def _name_pairs(text: str) -> list[tuple[int, int]]:
+def _name_pairs(text: str, *, core: bool = False) -> list[tuple[int, int]]:
     """BLD-C251 (DEC-142): a name typed in lower case, as in "my client ravi kumar called" or Hinglish in Latin
     script ("devika raghunathan ne bataya"). The capitalised runs above never see it, so a known given name
     followed by one or more known surnames counts in any case, with at most two more given names between them
     ("ravi shankar kumar"). One word alone never counts: "asha", "kiran" and "prakash" are everyday words too. Two
     list words that happen to sit together are tagged even when they mean something else ("kar diya das baje": gave, ten
     o'clock): too much tagged is the safe way to be wrong, and a rule to tell them apart left real names visible."""
-    given, surnames = _lexicon()
+    given, surnames = _lexicon(core=core)
     words = _latin_words(text)
     out: list[tuple[int, int]] = []
     i = 0
@@ -434,7 +440,7 @@ def may_hold_names(text: str) -> bool:
 def _pair_people(text: str, never: set[str]) -> list[Found]:
     return [
         Found(s, e, "PERSON", text[s:e], priority=5)
-        for s, e in _name_pairs(text)
+        for s, e in _name_pairs(text, core=True)
         if text[s:e].casefold() not in never
     ]
 
@@ -450,20 +456,26 @@ def _deva_found(text: str, never: set[str]) -> list[Found]:
 
 
 @lru_cache(maxsize=1)
+def _stop_words() -> frozenset[str]:
+    """The common words that are never taken along with a name."""
+    from spacy.lang.en.stop_words import STOP_WORDS
+
+    return frozenset(STOP_WORDS) | {"ask", "call", "contact", "email", "tell", "meet", "thanks", "dear", "hi"}
+
+
+@lru_cache(maxsize=1)
 def _analyzer() -> Any:
     from presidio_analyzer import AnalyzerEngine, EntityRecognizer, RecognizerRegistry, RecognizerResult
     from presidio_analyzer.nlp_engine import NlpEngineProvider
     from presidio_analyzer.predefined_recognizers import SpacyRecognizer
-    from spacy.lang.en.stop_words import STOP_WORDS
-
-    stop = frozenset(STOP_WORDS) | {"ask", "call", "contact", "email", "tell", "meet", "thanks", "dear", "hi"}
 
     class KfinNameRecognizer(EntityRecognizer):
         def load(self) -> None:
             return None
 
         def analyze(self, text: str, entities: list[str], nlp_artifacts: Any = None) -> list[Any]:
-            results = [RecognizerResult("PERSON", s, e, score) for s, e, score in _lexicon_people(text, stop)]
+            known = _lexicon_people(text, _stop_words(), core=True)  # the others: `_more_people`
+            results = [RecognizerResult("PERSON", s, e, score) for s, e, score in known]
             results += [RecognizerResult("PERSON", s, e, score) for s, e, score in _devanagari_people(text)]
             results += [
                 RecognizerResult("PERSON", m.start(1), m.end(1), 0.9) for m in _HONORIFIC.finditer(text)
@@ -505,15 +517,42 @@ def _name_in(text: str, start: int, end: int) -> tuple[int, str]:
 
 
 def _people(text: str, never: set[str]) -> list[Found]:
+    found = _analyzer().analyze(text=text, language="en", entities=["PERSON"], score_threshold=0.5)
+    return _names_at(text, [(r.start, r.end) for r in found], never)
+
+
+def _names_at(text: str, places: Iterable[Span], never: set[str]) -> list[Found]:
     out = []
-    for r in _analyzer().analyze(text=text, language="en", entities=["PERSON"], score_threshold=0.5):
-        start, value = _name_in(text, r.start, r.end)
+    for s, e in places:
+        start, value = _name_in(text, s, e)
         if not value or value.casefold() in never or not any(ch.isalpha() for ch in value):
             continue
         if PLATFORM_ID.fullmatch(value):
             continue
         out.append(Found(start, start + len(value), "PERSON", value, priority=5))
     return out
+
+
+def _furthest(places: Iterable[Span]) -> Callable[[int], int]:
+    """For a place in the text: the furthest end of those of `places` that start at it or before it."""
+    at = sorted(places)
+    starts = [s for s, _ in at]
+    ends = [0, *accumulate((e for _, e in at), max)]
+    return lambda place: ends[bisect_right(starts, place)]
+
+
+def _more_people(text: str, never: set[str], known: list[Found]) -> list[Found]:
+    """What all our name tables find beside `known`, which is what the name model and the first tables found (BLD-C274).
+    Nothing of `known` is given up for it. A name that goes beyond every one it meets comes in their place: "Murugan Selvam"
+    for "Murugan". Any other gets only what they leave. "Abhilash Customer" is longer than the name model's "R. Abhilash", and
+    would let its "R." be read. "Akram Bijaya Venkataramana Verghese" goes when the last two are a colleague, and "Akram
+    Bijaya" must not go with it."""
+    places = {(s, e) for s, e, _ in _lexicon_people(text, _stop_words())} | set(_name_pairs(text))
+    reach = _furthest((f.start, f.end) for f in known)
+    return [
+        f if all(reach(edge - 1) <= edge for edge in (f.start, f.end)) else replace(f, priority=6)
+        for f in _names_at(text, sorted(places), never)
+    ]
 
 
 # ---- detection ---------------------------------------------------------------------------------------------
@@ -626,7 +665,7 @@ def _parts(f: Found, over: list[Found], d: Directory) -> list[Found]:
     "Rahul" of "Rahul Bajaj" beside "Bajaj Finserv" (BLD-C276). A part of a colleague's or a client's name ranks with the
     people's, and so does a client's whole name: it must not push a whole one out ("Suresh Birla", "Birla 9876543210")."""
     never = (2, 3) if f.type == "PERSON" else (2, 3, 4)
-    if f.priority not in (3, 4, 5) or any(c.priority in never for c in over):
+    if f.priority not in (3, 4, 5, 6) or any(c.priority in never for c in over):
         return []
     out: list[Found] = []
     for start, end, value in name_left_over(f.start, f.value, [(c.start, c.end) for c in over]):
@@ -655,15 +694,9 @@ def _people_first(found: list[Found]) -> list[Found]:
     customer's last name, also where a client is listed by it (BLD-C276). The longer name wins. Where nothing is left of it
     round the client's, the client is still tagged: a web address read as a name, or a name with a colleague's in it."""
     clients = {(f.start, f.end) for f in found if f.priority == 4}
-    people = sorted((f.start, f.end) for f in found if f.type == "PERSON" and (f.start, f.end) not in clients)
-    starts = [s for s, _ in people]
-    ends = list(accumulate((e for _, e in people), max))  # the furthest any name up to this one goes
-
-    def inside(f: Found) -> bool:
-        at = bisect_right(starts, f.start)
-        return at > 0 and f.end <= ends[at - 1]
-
-    return [replace(f, priority=5) if f.priority == 4 and inside(f) else f for f in found]
+    people = {(f.start, f.end) for f in found if f.type == "PERSON"} - clients
+    reach = _furthest(people)
+    return [replace(f, priority=5) if f.priority == 4 and f.end <= reach(f.start) else f for f in found]
 
 
 def detect(
@@ -709,13 +742,16 @@ def detect(
     for rx, typ in d._client_res:
         for m in rx.finditer(text):
             found.append(Found(m.start(), m.end(), typ, m.group(0), 4))
-    if people:  # BLD-C251 (DEC-142): names typed in lower case, whatever else the text holds
-        found.extend(_pair_people(text, d.never_person))
-    if people and any(ch.isupper() for ch in text):
-        found.extend(_people(text, d.never_person))
-    elif people and may_hold_names(text):
-        # Hindi in Devanagari has no capital letters, so the gate above never opens for it (the review of BLD-C247):
-        # the table alone, without the English NER model, which reads nothing in this script but noise.
-        found.extend(_deva_found(text, d.never_person))
+    if people:
+        names = _pair_people(
+            text, d.never_person
+        )  # BLD-C251 (DEC-142): in lower case, whatever else the text holds
+        if any(ch.isupper() for ch in text):
+            names += _people(text, d.never_person)
+        elif may_hold_names(text):
+            # Hindi in Devanagari has no capital letters, so the gate above never opens for it (the review of BLD-C247):
+            # the table alone, without the English NER model, which reads nothing in this script but noise.
+            names += _deva_found(text, d.never_person)
+        found += names + _more_people(text, d.never_person, names)
 
     return settle(_people_first(found), lambda f: f.priority, lambda f, over: _parts(f, over, d))

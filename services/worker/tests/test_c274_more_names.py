@@ -1,0 +1,180 @@
+"""BLD-C274: the name tables know southern, eastern, north-eastern, western, Punjabi, Muslim, Christian and Parsi names, and no
+name that was hidden whole before shows a part since (L-HIDE.detect, non-negotiable 4). The names are lane G's."""
+
+from __future__ import annotations
+
+import random
+import re
+from pathlib import Path
+
+import pytest
+
+from hide import detect
+from pii import detect as tagger
+from pii.detect import Directory, normalise_name
+
+NOBODY = Directory().compile()
+TEXTS = [
+    "{} 9876543210 asked why the SIP failed.",
+    "Folio 1234567/89 belongs to {}.",
+    "Mail from {}, asha40@gmail.com, came today.",
+    "nominee {} PAN ABCPK1234L",
+]
+# The kind of the new word (given, surname, both), where the unknown word stands (before, after), and the name. The unknown
+# word is made up from syllables, so no table will ever hold it. Each of the 960 texts was hidden whole before the new names.
+THREE = [
+    line.split("\t")
+    for line in (Path(__file__).parent / "fixtures" / "c274_three_words.tsv").read_text("utf-8").splitlines()
+]
+
+
+def shown(names: list[str]) -> list[str]:
+    """The texts in which a letter of the name stays readable for others."""
+    out = []
+    for name in names:
+        for text in TEXTS:
+            full = text.format(name)
+            at = full.index(name)
+            hidden = {
+                i
+                for f in detect.find(None, full, gatekeeper=False, directory=NOBODY)
+                for i in range(f.start, f.end)
+            }
+            if any(ch.isalpha() and at + i not in hidden for i, ch in enumerate(name)):
+                out.append(full)
+    return out
+
+
+@pytest.mark.parametrize("kind", ["given", "surname", "both"])
+@pytest.mark.parametrize("unknown", ["before", "after"])
+def test_bld_c274_a_name_that_was_hidden_whole_stays_whole(kind: str, unknown: str) -> None:
+    """A run of capitalised words is read from its first and last known word. "Xyz Mehtab Dhillon" was whole because Dhillon
+    takes both words before it; with Mehtab known too, "Xyz" would show."""
+    names = [name for k, where, name in THREE if (k, where) == (kind, unknown)]
+    assert len(names) == 40
+    assert shown(names) == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Murugan Selvam", "Karuppaiah Dhanasekar", "Sreelatha Thekkeveettil", "Venkaiah Nallamothu", "Lingegowda Holla",
+        "Dipali Karmakar", "Brundaban Dalabehera", "Zodinpuii Chhuanawma", "Keneilhou Leishangthem", "Baljeet Dhillon",
+        "Nirav Bhojwani", "Shriniwas Deodhar", "Badruddin Naqvi", "Benedict Noronha", "Pirojsha Cawasji",
+    ],
+)  # fmt: skip
+def test_bld_c274_a_name_from_each_region_is_hidden_whole_in_either_case(name: str) -> None:
+    assert shown([name, name.lower()]) == []
+
+
+@pytest.mark.parametrize(
+    "name", ["Dipali Vabbureni", "Vabbureni Karmakar", "Badruddin Vabbureni", "Vabbureni Naqvi"]
+)
+def test_bld_c274_a_new_name_takes_the_unknown_word_beside_it_as_todays_do(name: str) -> None:
+    assert shown([name]) == []
+
+
+def test_bld_c274_one_new_name_in_lower_case_is_no_name() -> None:
+    """Two known names side by side are one in any case; a single word is not, as before (BLD-C251)."""
+    text = "dipali ne bola folio 1234567/89 late hai"
+    assert [f.value for f in detect.find(None, text, gatekeeper=False, directory=NOBODY)] == ["1234567/89"]
+
+
+@pytest.mark.parametrize("name", ["given", "surnames"])
+def test_bld_c274_the_new_tables_hold_single_lower_case_words_that_the_first_do_not(name: str) -> None:
+    words = (tagger.NAMES_DIR / f"{name}_more.txt").read_text("utf-8").splitlines()
+    first = (tagger.NAMES_DIR / f"{name}.txt").read_text("utf-8").split()
+    assert words == sorted(set(words)) and not set(words) & set(first)
+    assert all(re.fullmatch(r"[a-z]{3,}|[a-z]'[a-z]{2,}", w) for w in words)
+    everyday = tagger._ordinary()[1] | {
+        "branch",
+        "redemption",
+        "statement",
+        "sathe",
+        "waris",
+        "varsha",
+        "kadu",
+    }
+    assert not everyday & set(words)
+
+
+# ---- what today's tables and the name model find is never given up for a new name's sake ---------------------------
+
+
+def hidden_in(text: str) -> list[str]:
+    return [f.value for f in detect.find(None, text, gatekeeper=False, directory=NOBODY)]
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("R. Abhilash Customer 9876543210 again.", "R. Abhilash"),
+        ("A. K. Vandana Edward Yesterday 9876543210 again.", "A. K. Vandana Edward"),
+        ("folio 1234567/89 of S. Chandrakala Yesterday.", "S. Chandrakala"),
+    ],
+)
+def test_bld_c274_the_initials_before_a_new_name_stay_hidden_with_it(text: str, name: str) -> None:
+    """The name model reads "R. Abhilash". The tables read "Abhilash Customer", which is longer, and "R." by itself is no detail."""
+    assert name in hidden_in(text)
+
+
+@pytest.mark.parametrize("between", ["\n", " "])
+def test_bld_c274_a_customer_beside_a_colleague_is_still_tagged(between: str) -> None:
+    """Four capitalised words in a row are one find of the tables, and a find with a colleague in it is dropped whole. It must
+    not take the customer's own find with it."""
+    customer, colleague = "Akram Bijaya", "Venkataramana Verghese"
+    d = Directory(employee_names={normalise_name(colleague): "E1"}).compile()
+    found = tagger.detect(f"{customer}{between}{colleague}\n9876543210", d)
+    assert [(f.type, f.value) for f in found][:2] == [("PERSON", customer), ("KFIN_EMPLOYEE", colleague)]
+
+
+def test_bld_c274_every_letter_that_was_hidden_or_tagged_still_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Made-up texts with names of all the tables and unknown words in every mix, read as before BLD-C274 and then
+    with it."""
+    rnd = random.Random(274)
+    tables = [sorted(t) for t in (*tagger._lexicon(core=True), *tagger._lexicon())]
+    unknown = ["vabbureni", "jamburika", "lakkemadu", "tinkolesh"]
+    colleagues = [f"{rnd.choice(tables[2])} {rnd.choice(tables[3])}".title() for _ in range(20)]
+    d = Directory(
+        employee_names={normalise_name(c): f"E{i}" for i, c in enumerate(colleagues)},
+        clients={"Sundaram": "CLIENT_AMC", "Bajaj Finserv": "CLIENT_AMC"},
+        never_person={"sundaram", "bajaj finserv"},
+    ).compile()
+
+    def name() -> str:
+        words = [rnd.choice(rnd.choice([*tables, unknown])) for _ in range(rnd.choice([1, 2, 2, 3, 3, 4]))]
+        said = " ".join(words) if rnd.random() < 0.2 else " ".join(words).title()
+        before = rnd.choice(["", "", "", "R. ", "A. K. ", "Mrs. ", "Branch "])
+        return before + said + rnd.choice(["", "", "", " Statement", " Sundaram", "'s"])
+
+    texts = []
+    for _ in range(400):
+        people = [name(), rnd.choice([name(), rnd.choice(colleagues)])]
+        rnd.shuffle(people)
+        detail = rnd.choice(["9876543210", "folio 1234567/89", "asha40@gmail.com"])
+        texts.append(
+            rnd.choice([" ", "\n", ", ", " and "]).join([*people, detail]) + rnd.choice([".", " again."])
+        )
+
+    def letters(text: str, found: list[detect.Found] | list[tagger.Found]) -> set[int]:
+        return {i for f in found for i in range(f.start, f.end) if text[i].isalnum()}
+
+    def read(text: str) -> tuple[set[int], set[int]]:
+        hidden = detect.find(None, text, gatekeeper=False, directory=d)
+        return letters(text, hidden), letters(text, tagger.detect(text, d))
+
+    now = [read(t) for t in texts]
+    first = tagger._lexicon(core=True)
+    monkeypatch.setattr(tagger, "_lexicon", lambda *, core=False: first)
+    monkeypatch.setattr(tagger, "_more_people", lambda *_a: [])
+    before = [read(t) for t in texts]
+    lost = [t for t, a, b in zip(texts, before, now, strict=True) if a[0] - b[0] or a[1] - b[1]]
+    assert lost == []
+    assert sum(b[0] > a[0] for a, b in zip(before, now, strict=True)) > 50  # and the new tables do find more
+
+
+def test_bld_c274_the_full_name_inside_a_longer_one_is_looked_for_as_before() -> None:
+    """BLD-C272 looks for the names inside "Jaipur Sunita Ravi Joshi" in the idea's other texts. With a new name in front, the
+    tables read all four words as one name."""
+    assert "Sunita Ravi Joshi" in detect.names_in("Jaipur Sunita Ravi Joshi")
+    assert "Sunita Ravi Joshi" in detect.names_in("Murugan Sunita Ravi Joshi")

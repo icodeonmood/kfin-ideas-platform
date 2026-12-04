@@ -372,7 +372,7 @@ def _full_names(text: str) -> list[tuple[int, int]]:
     from pii.detect import _devanagari_people, _name_pairs
 
     hindi = [(s, e) for s, e, _ in _devanagari_people(text) if in_name_tables(text[s:e])]
-    return sorted({*_name_pairs(text), *hindi})
+    return sorted({*_name_pairs(text), *_name_pairs(text, core=True), *hindi})
 
 
 def names_in(value: str, shown: Iterable[str] = ()) -> list[str]:
