@@ -26,7 +26,7 @@ from attachments.files import problem_line
 from core import killswitch
 from core.db import Conn
 from desk.listen import _EMPTY as S_R2_EMPTY
-from desk.store import CUSTOMER_DETAIL
+from desk.store import CUSTOMER_DETAIL, closed_to_look, state_shown
 from hide.files import FOUND_WHO
 from ideapage import adapters, read
 from ideapage.shape import at_desk, my_ideas_label, public_idea, safe_back, similar_tiles
@@ -130,8 +130,10 @@ def _file(f: dict[str, Any], viewer_code: str | None = None) -> dict[str, Any]:
     detail found gives the person who added it C-FILE.row's found line as `problem` (lane C's `problem_line`, else its
     second sentence alone, `FOUND_WHO`; BLD-B289), "Found a phone number on page 2. Only you, the review desk and the
     Ones Committee can open it.". Nobody else gets a line: only the worker knows who added the file."""
-    state = f["file_state"] or ("checked" if f["state"] == "clean" else "checking")
     uploader = viewer_code is not None and f.get("uploaded_by_code") == viewer_code
+    state = state_shown(f) or ("checked" if f["state"] == "clean" else "checking")
+    if closed_to_look(f) and not uploader:
+        state = "checking"
     found = (
         (problem_line(f, state, uploader=True) or FOUND_WHO)
         if uploader and state == CUSTOMER_DETAIL
