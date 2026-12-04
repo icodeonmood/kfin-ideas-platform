@@ -143,14 +143,18 @@ def _masks_in(text: str) -> list[Found]:
 
 
 def _clear_of(text: str, start: int, end: int, masks: list[Found]) -> list[tuple[int, int]]:
-    """The pieces of a name's place outside the masks: the rules can read "Kiran Rao Phone ••••10" as one name."""
+    """The pieces of a name's place outside the masks: the rules can read "Kiran Rao Phone ••••10" as one name. Not a piece
+    that is only the word typed before a number: "Folio 12345678/89" is stored as "Folio Folio ••••89"."""
     pieces = [(start, end)]
     for m in masks:
         pieces = [(a, b) for s, e in pieces for a, b in ((s, min(e, m.start)), (max(s, m.end), e)) if a < b]
+    if pieces == [(start, end)]:
+        return pieces
+    said = {*" ".join((*config().labels.values(), *config().nouns.values())).casefold().split(), "aadhar"}
     trimmed = [
         (s + len(p) - len(p.lstrip()), e - len(p) + len(p.rstrip())) for s, e in pieces if (p := text[s:e])
     ]
-    return [(s, e) for s, e in trimmed if any(ch.isalnum() for ch in text[s:e])]
+    return [(s, e) for s, e in trimmed if set(re.findall(r"\w+", text[s:e].casefold())) - said]
 
 
 def noun(kind: str, *, article: bool = False) -> str:
