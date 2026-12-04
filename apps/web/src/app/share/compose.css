@@ -1558,6 +1558,16 @@
     overflow-y: visible;
   }
 
+  /* The page scrolls here, so the conversation goes on behind the box and under the lines below it. They stand on the
+     page's own colour, as wide as the conversation, from behind the box's round corners down (WCAG 1.4.3, BLD-D049) */
+  .cz .cdock {
+    background: linear-gradient(var(--paper), var(--paper)) 50% 100% / min(100%, 720px) calc(100% - 8px - var(--r-lg)) no-repeat;
+  }
+
+  .cz.capture .cdock {
+    background-size: 100% calc(100% - 8px - var(--r-lg));
+  }
+
   .cz .canvas {
     position: static;
     max-height: none;
