@@ -23,7 +23,7 @@ import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore }
 
 import { IconTick } from "@/components/shell/icons";
 import { Taskbar, type SaveState } from "@/components/shell/taskbar";
-import type { TeamUpSent } from "@/components/teamup/teamup-sheet";
+import { useTeamUpSheet, type TeamUpSent } from "@/components/teamup/teamup-sheet";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { FieldMsg } from "@/components/ui/field";
 import { Loading, SkeletonRows } from "@/components/ui/skeleton";
@@ -78,9 +78,10 @@ import {
   SendRows,
   SortingBody,
   WordsBody,
+  type LineEdits,
   type SendState,
 } from "./parts";
-import { ProofBody } from "./proof";
+import { NO_LINK, ProofBody, type LinkBox } from "./proof";
 import { SimilarGrid } from "./similar";
 import { useProof } from "./use-proof";
 
@@ -125,6 +126,13 @@ export function usePhone(): boolean {
     () => typeof window.matchMedia === "function" && window.matchMedia(PHONE).matches,
     () => false,
   );
+}
+
+/** The part whose text box has the cursor, as the page stands. */
+function partTypedIn(): PartNo | null {
+  const box = document.activeElement?.closest<HTMLElement>(".fld");
+  const part = box?.closest<HTMLElement>("[data-part]")?.dataset.part;
+  return part ? (Number(part) as PartNo) : null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -202,6 +210,11 @@ export function CheckIt({
   const [replay, setReplay] = useState(0);
   /** Submit's `not_ready` for the title or what happens, shown under that line on part 1. */
   const [wordErrors, setWordErrors] = useState<Partial<Record<"title" | "summary", string>>>({});
+
+  // What is being typed, and not on the server yet. Here, above the phone's one page and the desk's one part at a time: a
+  // window that crosses the width between them takes every box away and draws it again (BLD-D047).
+  const lines = useState<LineEdits>({});
+  const link = useState<LinkBox>(NO_LINK);
 
   const [save, setSave] = useState<SaveState>("saved");
   const [savedAt, setSavedAt] = useState<Date | string | null>(null);
@@ -445,6 +458,8 @@ export function CheckIt({
 
   useEffect(() => {
     if (!moved.current || phone) return;
+    // A width change leaves the cursor in the box being typed in, or in the sheet open over the page (BLD-D047).
+    if (document.activeElement?.closest('.fld, [role="dialog"]')) return;
     heading.current?.focus();
   }, [part, phone]);
 
@@ -607,6 +622,27 @@ export function CheckIt({
     const r = await track(api.keepSeparate(draftId, false));
     if (r.ok) setKept(false);
   };
+
+  // The sheet is the page's, so it stays open, with its note, while the grid folds behind it and while the window crosses
+  // the phone's width (BLD-D047). Focus goes back to the button that opened it; once the grid has folded ("Keep mine
+  // separate"), to "Show them again"; else to what stands where "Team up" was, marked with teamUpOpener (WCAG 2.4.3,
+  // BLD-F074).
+  const showAgainButton = useRef<HTMLButtonElement>(null);
+  const teamUp = useTeamUpSheet({
+    onSent: (sent) => void teamUpSent(sent),
+    onWithdrawn: () => void loadSimilar(),
+    draftId,
+    draftTitle: String(draft?.parts?.title?.value ?? ""),
+    returnFocus: () => showAgainButton.current,
+  });
+
+  // The window became a desk's, which shows one part at a time: it opens on the part the person is busy with.
+  const [drawnFor, setDrawnFor] = useState(phone);
+  if (drawnFor !== phone) {
+    setDrawnFor(phone);
+    const busyWith = phone ? null : teamUp.isOpen ? 3 : sheetOpen ? 5 : partTypedIn();
+    if (busyWith) setPart(busyWith);
+  }
 
   // --- Part 5: the fix ---------------------------------------------------------------------------------------------
 
@@ -988,6 +1024,7 @@ export function CheckIt({
           onAttached={() => go(4)}
           hidden={hiddenTile}
           readOnly={readOnly}
+          edits={lines}
         />
       ),
       foot: readOnly ? (
@@ -1044,15 +1081,14 @@ export function CheckIt({
         ) : (
           <>
             <SimilarGrid
-              draftId={draftId}
               draftTitle={title}
               draftSummary={summary}
               load={similar}
               merge={mv}
               keptSeparate={kept}
               onShowAgain={() => void showAgain()}
-              onSent={(sent) => void teamUpSent(sent)}
-              onWithdrawn={() => void loadSimilar()}
+              showAgain={showAgainButton}
+              onTeamUp={teamUp.open}
               onWithdraw={(a) => withdraw(a, "grid")}
               readOnly={readOnly}
             />
@@ -1082,6 +1118,7 @@ export function CheckIt({
           onRemove={(k) => void removeFile(k)}
           showHelps={!phone}
           canHide={blackout}
+          link={link}
         />
       ),
       foot: (
@@ -1231,6 +1268,13 @@ export function CheckIt({
       onAdd={addFix}
     />
   );
+  // One place in all three layouts below, so neither sheet closes, or starts again, as one takes over from another.
+  const sheets = (
+    <>
+      {sheet}
+      {teamUp.sheet}
+    </>
+  );
 
   const close = firstUp && !compareDone && !readOnly ? strongMatch(similar) : null;
   if (phone && close) {
@@ -1257,7 +1301,7 @@ export function CheckIt({
             }}
           />
         </div>
-        {sheet}
+        {sheets}
       </div>
     );
   }
@@ -1306,7 +1350,7 @@ export function CheckIt({
             );
           })}
         </div>
-        {sheet}
+        {sheets}
       </div>
     );
   }
@@ -1382,7 +1426,7 @@ export function CheckIt({
           </div>
         </div>
       </div>
-      {sheet}
+      {sheets}
     </div>
   );
 }
