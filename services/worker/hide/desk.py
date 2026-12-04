@@ -4,7 +4,7 @@
 units when the browser sends them). It is masked at once in that text and, as whole words in any case, in every
 other copy of the idea (`_sweep`): messages (and their English copy), answers, conversation messages, the title,
 summary, how-often line and helper line, the parts, the fix, the desk's questions, the saved versions, the
-similar-idea reasons, the draft's receipts and the team-up texts others read about the idea (a team-up note on it,
+similar-idea reasons, the draft's receipts, the names of files, the links (BLD-F122) and the team-up texts others read about the idea (a team-up note on it,
 its lead's decline reason and a draft's ask to it, BLD-C235). Each changed copy gets a `hidden_details` row, the
 value is stored sealed, the action is audited and the sharer is told (`detail_hidden_by_desk`). A selection must be
 at least three characters with a letter or digit in it, and at most 300 (`selection_too_long` above that). When the
@@ -32,12 +32,13 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
+from types import ModuleType
 from typing import Any, NamedTuple
 
 from core.crypto import CryptoError, decrypt_json, encrypt_json
 from core.db import Conn
 from core.logging import get_logger
-from hide import detect
+from hide import detect, links
 from hide.core import (
     SHOW_REASONS,
     VAULT_TYPE,
@@ -56,6 +57,7 @@ from hide.core import (
     scope_for,
     spans_of,
 )
+from hide.files import NAME_SUFFIX
 from onepc.context import open_text, seal_text, sealed_context
 from pii import vault
 
@@ -373,16 +375,28 @@ class Swept:
     rehidden: int = 0  # the owner's "Show it" undone because the desk hid the same value
 
 
-def _sweep_sealed(
-    conn: Conn, idea_uuid: str, src: Sealed, value: str, kind: str, found_by: str, out: Swept, *, again: bool
-) -> int:
-    """One text with the owner's words: a detail per new place, rebuilt from the words. Returns 1 when it changed."""
-    details = details_for(conn, idea_uuid, src.source, src.id)
+def _sweep_places(
+    conn: Conn,
+    idea_uuid: str,
+    source: str,
+    source_id: str,
+    words: str,
+    value: str,
+    kind: str,
+    found_by: str,
+    out: Swept,
+    *,
+    again: bool,
+    read: ModuleType = detect,
+) -> list[dict[str, Any]] | None:
+    """A detail for each new place of `value` in what a person typed. Returns the text's details to make its masked copy from,
+    None when nothing changed. `read`: `links` for an address."""
+    details = details_for(conn, idea_uuid, source, source_id)
     flipped = False
 
     def is_value(d: dict[str, Any]) -> bool:
         s, e = d.get("span_start"), d.get("span_end")
-        return d["state"] == "shown" and s is not None and detect.same_value(value, src.owner_text[s:e])
+        return d["state"] == "shown" and s is not None and read.same_value(value, words[s:e])
 
     if found_by == "reviewer" and not again:
         for i, d in enumerate(details):
@@ -396,19 +410,58 @@ def _sweep_sealed(
         conn.execute("DELETE FROM hidden_details WHERE id = ANY(%s::uuid[])", (list(marks),))
         details = [d for d in details if str(d["id"]) not in marks]
     taken = [(int(d["span_start"]), int(d["span_end"])) for d in details if d.get("span_start") is not None]
-    new = [
-        (s, e)
-        for s, e in detect.value_places(src.owner_text, value)
-        if all(e <= a or s >= b for a, b in taken)
-    ]
+    new = [(s, e) for s, e in read.value_places(words, value) if all(e <= a or s >= b for a, b in taken)]
     for s, e in new:
-        details.append(
-            _new_detail(conn, idea_uuid, src.source, src.id, s, e, kind, src.owner_text[s:e], found_by)
-        )
-    if new or flipped:
-        _write_sealed(conn, idea_uuid, src, details)
-        return 1
-    return 0
+        written = words[s:e] if read is detect else value  # an address writes it "Kiran%20Rao"
+        details.append(_new_detail(conn, idea_uuid, source, source_id, s, e, kind, written, found_by))
+    return details if new or flipped else None
+
+
+def _sweep_files(
+    conn: Conn,
+    idea_uuid: str,
+    value: str,
+    kind: str,
+    found_by: str,
+    out: Swept,
+    plain: Callable[[str, str], None],
+    *,
+    again: bool,
+) -> None:
+    """The name of each file and link on the idea, and the address of each link (BLD-F122). Nothing else of a file changes: it
+    opens for whoever its checks said (DEC-107).
+
+    A link's address is kept as it was typed, so it gets a detail per place, as a message does. A file's name is kept only as
+    its masked copy and is masked in place, and so is the name of a link whose address will not open."""
+    for f in conn.execute(
+        "SELECT id, kind, name, url_encrypted FROM attachments WHERE idea_uuid = %s ORDER BY id FOR UPDATE",
+        (idea_uuid,),
+    ).fetchall():
+        att_id, name = str(f["id"]), str(f["name"])
+        source_id = f"{att_id}{NAME_SUFFIX}"
+        address = open_text("attachments", "url_encrypted", att_id, f["url_encrypted"])
+        if address is not None:
+            details = _sweep_places(
+                conn, idea_uuid, "file", source_id, address, value, kind, found_by, out, again=again, read=links
+            )  # fmt: skip
+            if details is not None:
+                name_link(conn, att_id, address, details)
+                out.copies += 1
+            continue
+        places = (links if f["kind"] == "link" else detect).value_places(name, value)
+        for s, e in reversed(places):
+            name = name[:s] + detect.mask(kind, value) + name[e:]
+        if places:
+            conn.execute("UPDATE attachments SET name = %s WHERE id = %s", (name, att_id))
+            plain("file", source_id)
+
+
+def name_link(conn: Conn, att_id: str, address: str, details: list[dict[str, Any]]) -> None:
+    """A link's row is named after its address as everyone reads it: made again when its details change."""
+    from attachments.files import URL_MAX, link_name, parse_link  # it imports this package
+
+    name = link_name(layout(address, details)[0], parse_link(address)[1])[:URL_MAX]
+    conn.execute("UPDATE attachments SET name = %s WHERE id = %s AND name <> %s", (name, att_id, name))
 
 
 # ---- previews other ideas keep (BLD-C264) ---------------------------------------------------------------------
@@ -570,6 +623,8 @@ def _sweep(
             _copy_detail(conn, idea_uuid, source, source_id, kind, value, found_by)
         out.copies += 1
 
+    _sweep_files(conn, idea_uuid, value, kind, found_by, out, plain, again=again)
+
     # 1. Messages, answers and conversation messages: rebuilt from the owner's words.
     english = _has_column(conn, "idea_messages", "text_en_encrypted")  # lane C's drafts add an English copy
     for source in ("message", "answer", "conversation"):
@@ -580,7 +635,12 @@ def _sweep(
                     _write_in_place(conn, src, in_place)
                     plain(source, src.id)
             else:
-                out.copies += _sweep_sealed(conn, idea_uuid, src, value, kind, found_by, out, again=again)
+                details = _sweep_places(
+                    conn, idea_uuid, source, src.id, src.owner_text, value, kind, found_by, out, again=again
+                )
+                if details is not None:
+                    _write_sealed(conn, idea_uuid, src, details)
+                    out.copies += 1
             if source == "message" and english:
                 row = conn.execute(
                     "SELECT text_en_encrypted FROM idea_messages WHERE id = %s", (src.id,)
@@ -939,6 +999,13 @@ def _owner_of(conn: Conn, idea: dict[str, Any], detail: dict[str, Any]) -> str |
     if source in ("answer", "conversation"):
         found = load_sealed(conn, str(idea["id"]), source, str(detail["source_id"]))
         return found[0].owner_user if found else None
+    if source == "file":  # whoever added it (BLD-F122), as `core.carried_values` has it
+        row = conn.execute(
+            "SELECT coalesce(a.uploaded_by_user, cm.user_id) AS added_by FROM attachments a LEFT JOIN contributor_map cm "
+            "ON cm.contributor_code = a.uploaded_by_code WHERE a.id = %s",
+            (str(detail["source_id"]).partition(":")[0],),
+        ).fetchone()
+        return str(row["added_by"]) if row and row["added_by"] else None
     return str(idea["sharer_user_id"]) if idea.get("sharer_user_id") else None
 
 
@@ -959,6 +1026,13 @@ def _rewrite(
         found = load_sealed(conn, idea_uuid, source, sid)
         if found:
             _write_sealed(conn, idea_uuid, found[0], details_after())
+        return
+    if source == "file" and sid.endswith(NAME_SUFFIX):
+        att_id = sid.removesuffix(NAME_SUFFIX)
+        link = conn.execute("SELECT url_encrypted FROM attachments WHERE id = %s", (att_id,)).fetchone()
+        address = open_text("attachments", "url_encrypted", att_id, link["url_encrypted"]) if link else None
+        if address is not None:  # a file's name is kept only as its masked copy
+            name_link(conn, att_id, address, details_after())
         return
     if source in ("title", "part"):
         value = _value_of(conn, idea_uuid, detail)

@@ -79,6 +79,7 @@ from core.logging import get_logger
 from desk.store import CUSTOMER_DETAIL, DESK_SEES, FILES_CHECKED, READERS, code_of, has_role, own_codes
 from hide import core as hide_core
 from hide import files as hide_files
+from hide import stored
 from jobs.runner import JobWaits
 from jobs.runner import log as jobs_log
 from onepc.context import open_text, seal_text
@@ -932,7 +933,7 @@ def check(conn: Conn, att_id: str) -> str:
 def _check(conn: Conn, att_id: str) -> str:
     s = get_settings()
     found = conn.execute(
-        "SELECT id, idea_uuid, store_key, file_state, uploaded_by_user, uploaded_by_code, checks "
+        "SELECT id, idea_uuid, name, store_key, file_state, uploaded_by_user, uploaded_by_code, checks "
         "FROM attachments WHERE id = %s AND kind = 'file'",
         (att_id,),
     ).fetchone()
@@ -979,7 +980,8 @@ def _check(conn: Conn, att_id: str) -> str:
     # (BLD-C107). It cannot run: the file stays checking (non-negotiable 4, DEC-103). Switched off meanwhile, or the
     # day's budget spent: it waits without using a try (BLD-C225). The gateway failing: a try, as before.
     try:
-        gate = hide_files.gate_for(conn, str(row["idea_uuid"]), hide_files.text_of(got.pieces))
+        asked = hide_files.asked_of(str(row["name"]), got.pieces)
+        gate = hide_files.gate_for(conn, str(row["idea_uuid"]), asked)
     except hide_files.GatekeeperWaits as exc:
         if str(exc) in ("switched_off", "daily_budget"):  # the assistant is off, not failing
             raise _gatekeeper_wait(conn, att_id, budget=str(exc) == "daily_budget") from None
@@ -989,11 +991,13 @@ def _check(conn: Conn, att_id: str) -> str:
         # already run above, so nothing waits on a model under it.
         hide_core.lock(conn, str(row["idea_uuid"]))
         live = conn.execute(
-            "SELECT file_state FROM attachments WHERE id = %s FOR UPDATE", (att_id,)
+            "SELECT file_state, name FROM attachments WHERE id = %s FOR UPDATE", (att_id,)
         ).fetchone()
         if live is None or live["file_state"] != CHECKING:  # removed, or checked by another run, meanwhile
             return str(live["file_state"]) if live else "missing"
         finds = hide_files.hide_file(conn, str(row["idea_uuid"]), got.pieces, by=by, att_id=att_id, gate=gate)
+        # Found in its name alone, it is no detail in the file, as for one the rules find there when it is added (DEC-107).
+        stored.named_by_gatekeeper(conn, str(row["idea_uuid"]), att_id, str(live["name"]), gate, by=by)
         state = CUSTOMER_DETAIL if finds.count else "checked"
         store.put(s.s3_bucket_clean, row["store_key"], data)
         store.delete(s.s3_bucket_quarantine, row["store_key"])

@@ -8,7 +8,8 @@ else. A file has no "your words" copy: `file` is not a sealed source.
 The gatekeeper reads every file, however long (non-negotiable 4, DEC-103): `gate_for` asks it about the text one
 piece at a time (about 8,000 characters, overlapping so a name cut by a boundary is whole in the next piece), each
 piece through the gateway (`run_agent`, which tags the patterns' finds before sending), and every value it names is
-then hidden wherever it appears in the file. When it cannot run, the file waits (`GatekeeperWaits`): the check job
+then hidden wherever it appears in the file. The first piece starts with the file's name as it is stored, so a name only the
+gatekeeper finds is masked there too (`asked_of`, BLD-F122). When it cannot run, the file waits (`GatekeeperWaits`): the check job
 tries again, and the file is never `checked` on the patterns alone. That holds whoever switched `ai.all` or
 `agent.gatekeeper` off, a person or a process: a file never skips the gatekeeper, so it is never opened by the crew
 without it (BLD-C107, lane E's check of non-negotiable 4, 18 Nov).
@@ -101,6 +102,13 @@ def text_of(pieces: list[tuple[str, str]]) -> str:
     return _join(pieces)[0]
 
 
+def asked_of(name: str, pieces: list[tuple[str, str]]) -> str:
+    """What the gatekeeper reads of a file: its stored name, then its text. Nothing when there is no text: the rules alone
+    read the name of such a file (lane E, 4 Dec), so a picture with no words in it costs no call."""
+    text = text_of(pieces)
+    return f"{name}{_SEP}{text}" if text else ""
+
+
 def chunks(text: str) -> list[tuple[int, str]]:
     """(offset, piece) for the gatekeeper: pieces of at most `CHUNK_CHARS`, each overlapping the one before by
     `CHUNK_OVERLAP`."""
@@ -175,11 +183,12 @@ def hide_file(
 ) -> FileFinds:
     """Detect and store the details in a file's text, in the caller's transaction. Re-running it on the same file
     (a retry) keeps the same rows. `by` is the users.id of whoever added the file: the one person who may read the
-    values. `gate`: `gate_for` on this text, asked before the caller took its locks (asked here when not given; it
-    may raise `GatekeeperWaits`). Returns kinds and pages only."""
+    values. `gate`: `gate_for` on this text, its name in front or not, asked before the caller took its locks (asked here
+    when not given; it may raise `GatekeeperWaits`). Returns kinds and pages only."""
     text, starts, where = _join(pieces)
     if gate is None:
         gate = gate_for(conn, idea_uuid, text)
+    gate = _placed(text, {f.value: f.kind for f in gate.finds})
     done = hide_into(conn, idea_uuid, text, by=by, source="file", source_id=att_id, seal=False, gate=gate)
     found: list[tuple[str, int | None]] = []
     for span in done.spans:

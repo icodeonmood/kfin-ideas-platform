@@ -126,6 +126,11 @@ def find(
     return sorted(finds, key=lambda f: f.start)
 
 
+def same_value(value: str, address: str) -> bool:
+    """`detect.same_value` for a piece of an address: one of its readings is `value`."""
+    return any(detect.same_value(value, text) for text, _ in _readings(address))
+
+
 def value_places(address: str, value: str) -> list[Place]:
     """`detect.value_places` for an address: every place of `value` in any reading, the one decoded furthest first."""
     places: list[Place] = []

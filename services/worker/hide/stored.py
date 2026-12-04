@@ -61,12 +61,10 @@ def link(conn: Conn, att_id: str, idea_uuid: str) -> tuple[int, int] | None:
     """One link: hide what today's rules find in its address, make its row's name again, and mask each new detail in the
     idea's other copies. Only adds, so what the person who added it chose to show stays. Returns (new details, other
     copies changed), None when the link is gone; raises CryptoError when its address will not open."""
-    from attachments.files import URL_MAX, link_name, parse_link
-
     with conn.transaction():
         desk.lock_copies(conn, idea_uuid)
         row = conn.execute(
-            f"SELECT a.name, a.url_encrypted, {_ADDED_BY}",
+            f"SELECT a.url_encrypted, {_ADDED_BY}",
             (att_id, idea_uuid),
         ).fetchone()
         if row is None:
@@ -76,13 +74,12 @@ def link(conn: Conn, att_id: str, idea_uuid: str) -> tuple[int, int] | None:
             raise CryptoError("open_failed")
         source_id = f"{att_id}{NAME_SUFFIX}"
         before = {str(d["vault_tag"]) for d in details_for(conn, idea_uuid, "file", source_id)}
-        done, kept = _hide(
+        _, kept = _hide(
             conn, idea_uuid, address, by=str(row["added_by"] or "system:hide"), source="file", source_id=source_id,
             gatekeeper=False, seal=False, add_only=True, read=links,
         )  # fmt: skip
-        name = link_name(done.masked, parse_link(address)[1])[:URL_MAX]
-        if kept and name != row["name"]:
-            conn.execute("UPDATE attachments SET name = %s WHERE id = %s", (name, att_id))
+        if kept:
+            desk.name_link(conn, att_id, address, kept)
         fresh = [d for d in kept if str(d["vault_tag"]) not in before or d.get("new_find")]
         # The value as it reads decoded, from the vault: the address may write its space as "%20".
         values = vault.mapping(conn, scope_for(idea_uuid)) if fresh else {}
@@ -107,6 +104,22 @@ def file_name(conn: Conn, att_id: str, idea_uuid: str) -> tuple[int, int] | None
 
         source_id, by = f"{att_id}{NAME_SUFFIX}", str(row["added_by"] or "system:hide")
         return _mask_copy(conn, idea_uuid, "file", source_id, str(row["name"]), by=by, write=write)
+
+
+def named_by_gatekeeper(
+    conn: Conn, idea_uuid: str, att_id: str, name: str, gate: detect.Gate, *, by: str
+) -> None:
+    """Mask in a new file's name what the gatekeeper named in it or in the file's text (BLD-F122). `name`: as it is stored,
+    read under the file's lock."""
+    named = {f.value: (f.kind, f.found_by) for f in gate.finds}
+    found = detect.non_overlapping(detect.known_finds(name, named))
+    if not found:
+        return
+    source_id = f"{att_id}{NAME_SUFFIX}"
+    conn.execute("UPDATE attachments SET name = %s WHERE id = %s", (_masked(name, found), att_id))
+    for f in found:
+        desk._copy_detail(conn, idea_uuid, "file", source_id, f.kind, f.value, f.found_by)
+    _detected(conn, idea_uuid, found, by=by, about={"source": "file", "source_id": source_id})
 
 
 def desk_text(conn: Conn, t: Text) -> tuple[int, int] | None:
