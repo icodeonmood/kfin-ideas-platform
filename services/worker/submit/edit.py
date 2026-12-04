@@ -27,6 +27,7 @@ from typing import Any
 
 from core.crypto import CryptoError, decrypt_json, encrypt_json
 from core.db import Conn
+from desk.store import state_shown
 from hide.core import detail_view
 from onepc.context import sealed_context
 from similar.preview import DESK_ROLES
@@ -117,7 +118,7 @@ def _fix(conn: Conn, idea_uuid: str) -> dict[str, Any] | None:
 
 def _files(conn: Conn, idea_uuid: str) -> list[dict[str, Any]]:
     rows = conn.execute(
-        "SELECT id, kind, name, file_state, state, hidden_note, link_scope FROM attachments WHERE idea_uuid = %s "
+        "SELECT id, kind, name, file_state, state, checks, hidden_note, link_scope FROM attachments WHERE idea_uuid = %s "
         "AND parent_id IS NULL AND answer_id IS NULL AND purpose = 'idea' AND conversation_entry_id IS NULL "
         "AND state <> 'rejected' ORDER BY created_at",
         (idea_uuid,),
@@ -127,7 +128,7 @@ def _files(conn: Conn, idea_uuid: str) -> list[dict[str, Any]]:
             "id": r["id"],
             "kind": r["kind"],
             "name": r["name"],
-            "state": r["file_state"] or ("checked" if r["state"] == "clean" else "checking"),
+            "state": state_shown(r) or ("checked" if r["state"] == "clean" else "checking"),
             **({"hidden_note": r["hidden_note"]} if r["hidden_note"] else {}),
             **({"link_scope": r["link_scope"]} if r["link_scope"] else {}),
         }
