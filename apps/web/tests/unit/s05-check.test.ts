@@ -3188,7 +3188,14 @@ describe("S-05 what is being typed when the window crosses 720 px (BLD-D047)", (
     });
 
     it(`who would help, typed on a ${first}: a desk opens on that part, and the cursor is in the box`, async () => {
-      await open(first);
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      await open(first, [
+        (m, u) =>
+          m === "PUT" && u.endsWith("/helpers")
+            ? { body: { picks: [], text: null, line: "", part: { rail: "Added" } } }
+            : undefined,
+        ...base(),
+      ]);
       await to("Who would help");
       const helps = () => document.querySelector<HTMLInputElement>(".ck-helpers input.fld")!;
       await type(helps(), "Someone who writes the SMS texts");
@@ -3197,6 +3204,10 @@ describe("S-05 what is being typed when the window crosses 720 px (BLD-D047)", (
         expect(helps().value).toBe("Someone who writes the SMS texts");
         expect(document.activeElement).toBe(helps());
       }
+      // This part saves itself once the typing pauses, as before: once, with the words.
+      await act(async () => vi.advanceTimersByTime(800));
+      await settle();
+      expect(saves().map((c) => c.body)).toEqual([{ picks: [], text: "Someone who writes the SMS texts" }]);
     });
 
     it(`the note to the lead, opened on a ${first}: the sheet stays open with the note; on close focus is on Team up`, async () => {
