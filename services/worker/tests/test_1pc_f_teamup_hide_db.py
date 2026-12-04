@@ -6,8 +6,9 @@ Each text is shown to the other side, stored, and sent onward (the Inbox notice,
 merge) as the masked copy only; the person who typed it reads their own words back through lane C's `own_words`.
 A customer's name only the gatekeeper finds is made up for each test and found by a stand-in for
 `hide.detect.gatekeeper_finds`, the way lane C's own tests stand in for it; folio, PAN and phone are made up too and
-caught by the shared patterns. Synthetic people only (non-negotiable 11): the pack's fictional cast. Everything made
-is removed afterwards except `audit_log`, whose trigger refuses DELETE.
+caught by the shared patterns. The names model has a stand-in as well (`people`, BLD-F118). Synthetic people only
+(non-negotiable 11): the pack's fictional cast. Everything made is removed afterwards except `audit_log`, whose trigger
+refuses DELETE.
 """
 
 from __future__ import annotations
@@ -80,6 +81,21 @@ def db(db: Conn) -> Iterator[Conn]:
 @pytest.fixture
 def inbox(monkeypatch: pytest.MonkeyPatch) -> f.Inbox:
     return f.record_inbox(monkeypatch)
+
+
+@pytest.fixture(autouse=True)
+def people(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Stand in for the names model (`hide.detect.people_in`): it reads the words put in this list as people, and
+    nothing else (BLD-F118). The real one is a statistical model, and these tests make up a surname on every run:
+    beside about 1 surname in 5,000 it read "rang twice" as a person, which then hid beside the customer's name, so a
+    test that counts details failed now and then. The model has its own tests (`test_hide_detect.py`, `test_c251_*`)."""
+    words: list[str] = []
+
+    def people_in(conn: Conn | None, text: str, d: Any = None) -> list[tuple[int, int]]:
+        return [m.span() for w in words for m in re.finditer(re.escape(w), text)]
+
+    monkeypatch.setattr(detect, "people_in", people_in)
+    return words
 
 
 @pytest.fixture
@@ -475,14 +491,23 @@ def test_l_hide_detect_bld_f097_with_the_assistant_off_the_note_still_hides_what
     )
 
 
+@pytest.mark.parametrize("beside", [[], ["rang twice"]], ids=["the_name_alone", "and_words_beside_it"])
 def test_l_hide_detect_bld_f097_a_gatekeeper_failure_is_audited_and_the_recheck_rewrites_the_note(
-    db: Conn, cast: dict[str, Any], inbox: f.Inbox, monkeypatch: pytest.MonkeyPatch
+    db: Conn,
+    cast: dict[str, Any],
+    inbox: f.Inbox,
+    people: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    beside: list[str],
 ) -> None:
     """The gateway fails while Kavya's note is hidden: the patterns still hide the folio and phone, lane C audits
     `hide.gatekeeper_skipped` with IDs and the code only and queues a `hide.recheck` job for source `teamup`. Ravi
     merges Kavya's idea in, so the note is carried into `merges.note_encrypted`. Once the gateway is back, the
     re-check finds the customer's name and lane F's writer (`adapters.write_masked`, through lane C's new `teamup`
-    branch in `hide/recheck.py`) rewrites both stored copies; Kavya still reads her own words."""
+    branch in `hide/recheck.py`) rewrites both stored copies; Kavya still reads her own words. BLD-F118: so too when
+    the names model reads other words in the name's sentence as a person (`beside`). They stay while nothing else is
+    hidden in that sentence, and hide with the name after the re-check (L-HIDE.detect)."""
+    people += beside
     folio, _, phone = made_up()
     name = "Kiran Ra" + "".join(secrets.choice(string.ascii_lowercase) for _ in range(4))
     note = f"{name} rang twice about this. Folio {folio}, call {phone} after 6, about the R07 SMS."
@@ -498,6 +523,7 @@ def test_l_hide_detect_bld_f097_a_gatekeeper_failure_is_audited_and_the_recheck_
     before = requests.read(db, rid, cast["ravi"]["id"])["note"]
     _masked_only(before, folio, phone)
     assert name in before  # only the gatekeeper finds it
+    assert "rang twice" in before  # no other detail in its sentence yet
     skipped = db.execute(
         "SELECT after FROM audit_log WHERE action = 'hide.gatekeeper_skipped' AND entity = %s",
         (f"idea:{lead['id']}",),
@@ -523,8 +549,12 @@ def test_l_hide_detect_bld_f097_a_gatekeeper_failure_is_audited_and_the_recheck_
     assert "Name ••••" in after and "Folio ••••89" in after and "Phone ••••10" in after
     assert _stored(db, "teamup_requests", "note_encrypted", rid) == after
     assert _stored(db, "merges", "note_encrypted", str(m["id"])) == after
-    found = {r["kind"]: r["found_by"] for r in _details(db, lead["id"], rid)}
-    assert found == {"name": "gatekeeper", "folio": "patterns", "phone": "patterns"}
+    assert ("rang twice" in after) is (not beside)
+    found = sorted((r["kind"], r["found_by"]) for r in _details(db, lead["id"], rid))
+    assert found == sorted(
+        [("folio", "patterns"), ("name", "gatekeeper"), ("phone", "patterns")]
+        + [("name", "patterns") for _ in beside]
+    )
     assert requests.my_state(db, lead["idea_id"], cast["kavya"]["id"])["request"]["note"] == note
     _nowhere_in_clear(db, name, folio, phone)
 

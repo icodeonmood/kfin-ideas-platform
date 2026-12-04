@@ -1267,7 +1267,7 @@ def _similar_parts(conn: Conn, p: dict[str, dict[str, str]], m: dict[str, Made])
     from core import killswitch
     from draft import parts as dp
     from similar.preview import Viewer
-    from similar.views import matches_for
+    from similar.views import as_kept, matches_for
 
     for key, made in m.items():
         if made.spec.status != "draft":
@@ -1276,7 +1276,7 @@ def _similar_parts(conn: Conn, p: dict[str, dict[str, str]], m: dict[str, Made])
         if found:
             conn.execute(
                 "UPDATE idea_parts SET value = %s WHERE idea_uuid = %s AND key = 'similar'",
-                (Jsonb(found), made.uuid),
+                (Jsonb([as_kept(x) for x in found]), made.uuid),
             )
             # The run's receipt counts them, as `draft.runs.finish` does: "Found 1 similar idea from colleagues. …"
             # sits before "Your draft is ready. …" (BLD-E064)

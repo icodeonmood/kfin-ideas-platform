@@ -580,6 +580,7 @@ function PartEditor({
   onCancel(): void;
 }) {
   const [text, setText] = useState(typeof initial === "string" ? initial : "");
+  const [opened] = useState(text);
   const [picked, setPicked] = useState<string[]>(Array.isArray(initial) ? initial : []);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -588,6 +589,11 @@ function PartEditor({
     const value = kind === "brings" ? picked : text.trim();
     if ((kind === "brings" && !picked.length) || (kind === "text" && !text.trim())) {
       setError(PANEL_COPY.fewWords);
+      return;
+    }
+    // Left as it was opened while the part itself changed ("Hide it" masked it, BLD-C264): the old words are not saved.
+    if (kind === "text" && value === opened.trim() && opened !== initial) {
+      onCancel();
       return;
     }
     setBusy(true);

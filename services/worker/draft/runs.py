@@ -8,6 +8,9 @@ the part is still this run's and still `updating`: a newer run, or the person's 
 
 With `ai.all` (or `agent.draft-part`) off, no agent part runs: each part being rebuilt is left as it was, or marked
 `failed` when it has nothing yet, so the screen offers to fill it by hand (DEC-105, `C-DRAFT-LOADER.failure`).
+
+A run reads the masked words when it starts, so a value the person was showing then can be in its answers. What it
+writes is masked again by what is hidden at that moment, under hide's lock (`_as_hidden_now`, BLD-C264).
 A run still going after `run_stale_seconds` (a worker restart) is settled the same way on the next read.
 """
 
@@ -16,6 +19,7 @@ from __future__ import annotations
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, wait
+from functools import partial
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -28,6 +32,8 @@ from draft.config import PART_KEYS, rules
 from gateway import AgentFailed, run_agent
 from gateway.checks import KIND_FIELDS
 from gateway.core import DROPPED
+from hide import core as hide_core
+from hide import desk as hide_desk
 from onepc import enums
 from onepc.context import open_text
 from pii import vault
@@ -271,9 +277,12 @@ def execute(run_id: str) -> None:
             k for k in run["parts"] if k in waiting and (k == "similar" or (ai and k in parts.AGENT_PARTS))
         ]
         futures = [_PART_POOL.submit(_run_part, run_id, idea_uuid, k, said) for k in todo]
-        _, pending = wait(futures, timeout=RUN_TIMEOUT_S)
+        done, pending = wait(futures, timeout=RUN_TIMEOUT_S)
         for f in pending:
             f.cancel()
+        for f in done:
+            if (failed := f.exception()) is not None:
+                log.error("draft.part_error", run_id=run_id, error_type=type(failed).__name__)
         for k in todo:  # a part that never answered is settled, not left spinning
             _settle(conn, idea_uuid, k, run_id)
         finish(conn, run_id, before=before)
@@ -369,10 +378,76 @@ def _run_part(run_id: str, idea_uuid: str, key: str, said: list[dict[str, Any]])
             code = exc.code
         took = max(1, int((time.monotonic() - started) * 1000))
         landed = _write(conn, run_id, idea_uuid, key, state, value, why, quote, took, timed=code is None)
+        if key == "similar" and landed and state == "filled":
+            _settle_previews(conn, idea_uuid, value)
         log.info(
             "draft.part_done", run_id=run_id, part=key, state_code=state, error_code=code, latency_ms=took,
             landed=landed, kind_dropped=kind_dropped,
         )  # fmt: skip
+
+
+def _preview_ideas(conn: Conn, matches: Any) -> dict[str, str]:
+    """Reference -> uuid of the ideas a similar part holds previews of."""
+    refs = [str((m.get("idea") or {}).get("id")) for m in matches or [] if isinstance(m, dict)]
+    rows = conn.execute("SELECT id, idea_id FROM ideas WHERE idea_id = ANY(%s)", (refs,)).fetchall()
+    return {str(r["idea_id"]): str(r["id"]) for r in rows}
+
+
+def _settle_previews(conn: Conn, idea_uuid: str, matches: Any) -> None:
+    """The stored list checked once more against each idea in it, one at a time under that idea's hide lock, with no
+    other lock held: that idea's own check after Send can hold it for seconds, and nobody else may wait for it."""
+    for other in sorted(_preview_ideas(conn, matches).values()):
+        for attempt in (1, 2):
+            try:
+                hide_desk.settle_preview(conn, other, idea_uuid)
+                break
+            except Exception as exc:  # the other ideas in the list are still checked
+                log.error(
+                    "draft.preview_not_settled", idea_id=idea_uuid, other_idea_id=other,
+                    error_type=type(exc).__name__, attempt=attempt,
+                )  # fmt: skip
+
+
+def _said_now(conn: Conn, idea_uuid: str) -> str:
+    """The person's masked messages as they are now, with their English copies: what a part is built from."""
+    return "\n".join(t for w in words(conn, idea_uuid) for t in (w["text"], w.get("english")) if t)
+
+
+def _as_hidden_now(
+    conn: Conn, idea_uuid: str, key: str, value: Any, why: str | None, quote: str | None
+) -> tuple[Any, str | None, str | None]:
+    """One part's result with every value hidden on the idea at this moment masked in it, for the caller to write in
+    the same transaction, under hide's lock. Only free text: who, area and value hold labels of our own lists. A title
+    or summary the person set is theirs: it is taken from the row as it is now, where "Hide it" may have masked it
+    since this run read it. The previews of other ideas are masked by what is hidden on each of those. A value that was
+    only found, not chosen, stays where its source still shows it (`HiddenNow.masker`): the person's masked messages for
+    what was built from them, an idea's own lines for its preview and its reason."""
+    hidden = hide_desk.hidden_now(conn, idea_uuid)
+    hide = hidden.masker(lambda: _said_now(conn, idea_uuid))
+    if key == "title" and isinstance(value, dict):
+        theirs = parts.pinned_fields(value)
+        if theirs:
+            row = conn.execute(
+                "SELECT value FROM idea_parts WHERE idea_uuid = %s AND key = 'title' FOR UPDATE", (idea_uuid,)
+            ).fetchone()
+            now = row["value"] if row and isinstance(row["value"], dict) else {}
+            value = {**value, **{f: now.get(f) for f in theirs & parts.pinned_fields(now)}}
+        texts = {"title", "summary", "kind_quote"} - theirs
+        value = {k: hide(v) if k in texts and isinstance(v, str) else v for k, v in value.items()}
+    elif key == "often" and isinstance(value, str):
+        value = hide(value)
+    elif key == "similar" and isinstance(value, list):
+        hide = hidden.masker(partial(hide_desk.own_lines, conn, idea_uuid))
+        hides = {
+            ref: hide_desk.hidden_now(conn, other).masker(partial(hide_desk.own_lines, conn, other))
+            for ref, other in _preview_ideas(conn, value).items()
+        }
+        value = [
+            hide_desk.mask_preview(m, hides.get(str((m.get("idea") or {}).get("id")), lambda t: t))
+            for m in value
+        ]
+        value = [{**m, "reason": hide(m["reason"])} if isinstance(m.get("reason"), str) else m for m in value]
+    return value, hide(why) if why else why, hide(quote) if quote else quote
 
 
 def _write(
@@ -382,8 +457,11 @@ def _write(
     """One part's result, written only while the part is still this run's and `updating`. `keep` settles it back to
     what it showed. The run's `part_ms` (the loader's means, and the stream's "this part has landed") records the
     time of an answer that was used, 0 for a part that failed or was dropped (the means leave those out), and
-    nothing for a write a newer run or the person's own change overtook (BLD-C033)."""
+    nothing for a write a newer run or the person's own change overtook (BLD-C033). Hide's lock comes first (BLD-C067):
+    the person may have pressed "Hide it" since the run read their words (BLD-C264)."""
     with conn.transaction():
+        hide_core.lock(conn, idea_uuid)
+        value, why, quote = _as_hidden_now(conn, idea_uuid, key, value, why, quote)
         if state == "keep":
             # Keeps a value it had; failed only when there was none.
             landed = _settle(conn, idea_uuid, key, run_id)
@@ -472,6 +550,17 @@ def area_label(value: object) -> str | None:
 
 
 def finish(conn: Conn, run_id: str, *, before: dict[str, Any] | None) -> None:
+    """The run's receipt and next prompts, from the parts as they are now. Read and written under hide's lock: the
+    receipt quotes the title, and "Hide it" in between would leave the value in it (BLD-C264)."""
+    run = conn.execute("SELECT idea_uuid FROM draft_runs WHERE id = %s", (run_id,)).fetchone()
+    if run is None:
+        return
+    with conn.transaction():
+        hide_core.lock(conn, str(run["idea_uuid"]))
+        _finish(conn, run_id, before=before)
+
+
+def _finish(conn: Conn, run_id: str, *, before: dict[str, Any] | None) -> None:
     run = conn.execute(
         "SELECT r.idea_uuid, r.message_id, r.parts, i.channel, "
         "(SELECT count(*) FROM draft_runs o WHERE o.idea_uuid = r.idea_uuid AND o.started_at < r.started_at) AS earlier "

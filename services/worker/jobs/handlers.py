@@ -396,6 +396,16 @@ def hide_names_backfill(conn: Conn, payload: dict[str, Any]) -> None:
     backfill.run(conn, payload)
 
 
+@handler("hide.rehidden_sweep")
+def hide_rehidden_sweep(conn: Conn, payload: dict[str, Any]) -> None:
+    """BLD-C264: once, with no model call, mask the copies "Hide it" and "Hide this" left on ideas they were pressed on
+    before. Queued at worker start until a full run has finished (`hide.rehidden.queue_once`); a failure is tried again
+    by the runner, safely."""
+    from hide import rehidden
+
+    rehidden.run(conn, payload)
+
+
 @on_dead("hide.recheck")
 def hide_recheck_gave_up(conn: Conn, payload: dict[str, Any]) -> None:
     """The re-check's last attempt failed: audited with IDs and the code only (BLD-C067)."""

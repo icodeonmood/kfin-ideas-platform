@@ -154,6 +154,14 @@ def matches_for(conn: Conn, key: str, viewer: Viewer) -> list[dict[str, Any]] | 
     return out
 
 
+def as_kept(match: dict[str, Any]) -> dict[str, Any]:
+    """One match as a draft's similar part keeps it (`idea_parts`), for the panel on Tell it and its preview card. Not
+    the person's own team-up request, whose note is their own words unmasked, nor the review desk's comparison, which
+    quotes the other idea: `matches_for` gives both afresh to those who may read them (BLD-C264)."""
+    idea = {k: v for k, v in match["idea"].items() if k not in ("compare", "compare_with")}
+    return {**{k: v for k, v in match.items() if k != "my_request"}, "idea": idea}
+
+
 def keep_separate(conn: Conn, key: str, viewer: Viewer, *, on: bool = True) -> dict[str, Any] | None:
     """ "Keep mine separate" on Check it (L-SIMILAR.rules/8, C-SIMGRID.grid/4): recorded on the draft and on each
     similar idea found so far, for the reviewer ("2 found while she wrote. She kept hers separate."). `on=False` is

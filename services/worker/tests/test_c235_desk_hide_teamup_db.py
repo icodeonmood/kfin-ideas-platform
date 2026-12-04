@@ -317,3 +317,184 @@ def test_l_hide_bld_c067_bld_c235_hides_lock_comes_before_the_first_row_lock(
         adapters.decline_id(w["rid"]),
         adapters.ask_id(w["mrid"]),
     }
+
+
+# ---- BLD-C264: the sharer's "Hide it" reaches the same texts --------------------------------------------------
+
+
+def _shown_again(db: Conn, idea_uuid: str, uid: str, name: str) -> str:
+    """The name beside a folio in a message of the idea, hidden by the rules and then shown by its typer. Returns the
+    detail's id."""
+    from hide import show
+    from tests.test_hide_store import made_up, message
+
+    mid, _ = message(
+        db, idea_uuid, uid, f"Folio {made_up()[0]} belongs to {name}. It came back twice.", seq=9
+    )
+    row = db.execute(
+        "SELECT id FROM hidden_details WHERE idea_uuid = %s AND source_id = %s AND kind = 'name'",
+        (idea_uuid, mid),
+    ).fetchone()
+    assert row is not None
+    show(db, idea_uuid, str(row["id"]), reason="made_up_example", by=uid)
+    return str(row["id"])
+
+
+def test_l_hide_rules_6_bld_c264_hide_it_masks_the_note_the_reason_and_the_ask(
+    db: Conn, cast: dict[str, Any], inbox: f.Inbox, name: str
+) -> None:
+    from hide import hide_again
+
+    w = _world(db, cast, name)
+    hid = _shown_again(db, w["lead"], cast["ravi"]["id"], name)
+    hide_again(db, w["lead"], hid, by=cast["ravi"]["id"])
+    for key, text in _copies(db, cast, w).items():
+        assert text is not None and name.lower() not in text.lower(), key
+    # Found by the rules, not by the desk, and each typer still reads their own words.
+    assert {r["found_by"] for r in _teamup_rows(db, w["lead"]) + _teamup_rows(db, w["draft"])} == {"patterns"}
+    assert requests.read(db, w["rid"], cast["kavya"]["id"])["note"] == w["note"]
+    assert requests.read(db, w["rid"], cast["ravi"]["id"])["lead_reason"] == w["reason"]
+
+
+def test_l_hide_bld_c239_bld_c264_a_drafts_hide_it_locks_the_idea_its_ask_is_read_on(
+    db: Conn, cast: dict[str, Any], inbox: f.Inbox, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An open draft's ask is kept under the draft and swept by the desk under the other idea's lock, so the draft's
+    "Hide it" takes both, in uuid order, before any row."""
+    from hide import hide_again
+
+    draft = str(f.draft(db, cast["asha"])["id"])
+    ask = f"{name} wrote to our Pune desk about the same SMS and the code it gives."
+    mrid = drafts.ask(db, draft, cast["asha"]["id"], {"other_idea_id": cast["lead"]["idea_id"], "note": ask})[
+        "id"
+    ]
+    hid = _shown_again(db, draft, cast["asha"]["id"], name)
+    calls = _spy(db, monkeypatch)
+    hide_again(db, draft, hid, by=cast["asha"]["id"])
+
+    assert name not in str(_stored(db, "merge_requests", "note_encrypted", mrid))
+    assert own_words(db, "teamup", adapters.ask_id(mrid), idea_uuid=draft) == ask
+    first_row = next(i for i, c in enumerate(calls) if c[0] == "row")
+    both = sorted([draft, str(cast["lead"]["id"])])
+    assert [u for kind, u in calls[:first_row] if kind == "hide"][:2] == both
+    assert {u for kind, u in calls if kind == "hide"} == set(both)
+
+
+# ---- the desk's hide on Ravi's idea is not a hide on Asha's draft (BLD-C264, from lanes A and B's reads) -----------
+
+
+def _asked(db: Conn, c: dict[str, Any], name: str) -> tuple[str, str]:
+    """A name no rule finds in Ravi's message on his idea, and in the ask Asha's open draft sent to it. Returns Ravi's
+    message and the draft."""
+    from tests.test_hide_store import message
+
+    mid, _ = message(db, str(c["lead"]["id"]), c["ravi"]["id"], _ravi_says(name))
+    draft = str(f.draft(db, c["asha"])["id"])
+    ask = f"{name} wrote to our Pune desk about the same SMS and the code it gives."
+    drafts.ask(db, draft, c["asha"]["id"], {"other_idea_id": c["lead"]["idea_id"], "note": ask})
+    return mid, draft
+
+
+def _ravi_says(name: str) -> str:
+    return f"Investors such as {name} call our branch because the SMS gives a code and not a reason."
+
+
+def _hidden_on_ravis_idea(db: Conn, c: dict[str, Any], mid: str, draft: str, name: str) -> None:
+    """Meera hides the name on Ravi's idea. The ask is masked with it, by a row kept under Asha's draft."""
+    assert _teamup_rows(db, draft) == []
+    start = _ravi_says(name).index(name)
+    desk_hide(db, str(c["lead"]["id"]), source_kind="message", source_id=mid, start=start, end=start + len(name),
+              by=c["meera"]["id"])  # fmt: skip
+    assert [(r["found_by"], r["state"]) for r in _teamup_rows(db, draft)] == [("reviewer", "hidden")]
+
+
+def _name_rows(db: Conn, idea_uuid: str) -> list[tuple[str, str, str]]:
+    return [
+        (str(r["source"]), str(r["found_by"]), str(r["state"]))
+        for r in db.execute(
+            "SELECT source, found_by, state FROM hidden_details WHERE idea_uuid = %s AND kind = 'name' "
+            "AND source <> 'teamup' ORDER BY created_at, id",
+            (idea_uuid,),
+        ).fetchall()
+    ]
+
+
+def _typed_again(db: Conn, c: dict[str, Any], draft: str, name: str) -> None:
+    """She types the name again: what the desk hid is hidden in it, and marked as found by the reviewer."""
+    from tests.test_hide_store import masked_message, message
+
+    mid, _ = message(db, draft, c["asha"]["id"], f"We told {name} to wait a week.", seq=10)
+    assert name not in masked_message(db, mid)
+    assert _name_rows(db, draft)[-1] == ("message", "reviewer", "hidden")
+
+
+@pytest.mark.parametrize("typed_again", [False, True])
+def test_bld_c264_the_desks_hide_on_another_idea_leaves_what_she_shows_on_her_own(
+    db: Conn, cast: dict[str, Any], inbox: f.Inbox, name: str, typed_again: bool
+) -> None:
+    from hide import rehidden
+    from tests.test_c264_chosen_db import _keep, _kept, _match, _written
+
+    asha = cast["asha"]["id"]
+    mid, draft = _asked(db, cast, name)
+    _shown_again(db, draft, asha, name)
+    _hidden_on_ravis_idea(db, cast, mid, draft, name)
+    if typed_again:
+        _typed_again(db, cast, draft, name)
+
+    title = f"Refunds for {name} are late"
+    built: dict[str, Any] = {"title": title, "summary": None, "pinned": []}
+    assert _written(db, draft, "title", built) == built
+
+    # She sends it, and it sits in a colleague's stored list, so the one-time job looks at it.
+    db.execute(
+        "UPDATE ideas SET title = %s, status = 'with_review_desk', idea_id = next_idea_ref() WHERE id = %s",
+        (title, draft),
+    )
+    ref = str(db.execute("SELECT idea_id FROM ideas WHERE id = %s", (draft,)).fetchone()["idea_id"])
+    near = str(f.draft(db, cast["kavya"])["id"])
+    match = _match(ref, title)
+    _keep(db, near, match)
+    out = rehidden.run(db, {"ideas": [draft, near]})
+    assert db.execute("SELECT title FROM ideas WHERE id = %s", (draft,)).fetchone()["title"] == title, out
+    assert _kept(db, near) == match and out["ideas"] == 1 and out["copies"] == 0
+
+
+def test_bld_c264_a_name_the_desk_hid_on_another_idea_stays_hidden_where_she_shows_it_nowhere(
+    db: Conn, cast: dict[str, Any], inbox: f.Inbox, name: str
+) -> None:
+    from tests.test_c264_chosen_db import _written
+
+    mid, draft = _asked(db, cast, name)
+    _hidden_on_ravis_idea(db, cast, mid, draft, name)
+    _typed_again(db, cast, draft, name)
+    built = {"title": f"Refunds for {name} are late", "summary": f"{name} waits a week.", "pinned": []}
+    mask = detect.mask("name", name)
+    assert _written(db, draft, "title", built) == {
+        "title": f"Refunds for {mask} are late", "summary": f"{mask} waits a week.", "pinned": [],
+    }  # fmt: skip
+
+
+def test_bld_c264_what_she_hid_herself_is_swept_as_hers_not_as_the_desks(
+    db: Conn, cast: dict[str, Any], inbox: f.Inbox, name: str
+) -> None:
+    """She typed the name alone, where no rule finds it, then showed and hid it in another message before BLD-C264. The
+    job hides it in the first one too, found as her own detail was: the desk never looked at her draft."""
+    from hide import rehidden
+    from tests.test_c264_chosen_db import _old_hide_it
+    from tests.test_hide_store import masked_message, message
+
+    asha = cast["asha"]["id"]
+    mid, draft = _asked(db, cast, name)
+    alone, _ = message(db, draft, asha, f"We told {name} to wait a week.")
+    hid = _shown_again(db, draft, asha, name)
+    hers = db.execute("SELECT source_id, found_by FROM hidden_details WHERE id = %s", (hid,)).fetchone()
+    assert hers["found_by"] == "patterns"
+    _old_hide_it(db, draft, str(hers["source_id"]), hid, asha)
+    _hidden_on_ravis_idea(db, cast, mid, draft, name)
+    assert name in masked_message(db, alone)
+
+    rehidden.run(db, {"ideas": [draft]})
+
+    assert name not in masked_message(db, alone)
+    assert _name_rows(db, draft) == [("message", "patterns", "hidden")] * 2

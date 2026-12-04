@@ -36,6 +36,7 @@ import type {
   SortingResponse,
   UploadConfig,
 } from "@/lib/contracts";
+import { believe, fromBeforeHide } from "@/lib/compose/hidden";
 import { flagEvent } from "@/lib/flags-client";
 
 import { CheckFirstPhone } from "./check-first";
@@ -58,6 +59,7 @@ import {
   placeIn,
   prevIn,
   proofCounts,
+  READ_TRIES,
   rowView,
   similarRail,
   sortingCount,
@@ -213,24 +215,69 @@ export function CheckIt({
   const idemKey = useRef<string | null>(null);
   const queued = useRef(false);
   const writes = useRef(0);
+  /** Every change on its way or back, counted, so a read of the draft can tell that something newer happened while it
+   * was out (as Tell it does, BLD-C260). */
+  const changes = useRef(0);
+  /** "Hide it" was pressed and the draft has not been read since; and the details hidden again here (BLD-C264). */
+  const mustRead = useRef(false);
+  const hidAgain = useRef(new Set<string>());
   const helperTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** The latest picks and words, so a save that waits for typing to pause never sends picks from before a click. */
   const helpersNow = useRef<{ picks: string[]; text: string }>({ picks: [], text: "" });
+  /** What is on screen for them is not on the server: waiting for a pause, on its way, or its save failed. */
+  const helpersUnsaved = useRef(false);
+
+  const applyFix = useCallback((fix: CheckDraft["fix"]) => {
+    if (fix && fix.how && fix.included) {
+      setFixPart({ kind: "added", line: C.fix.included(fix.ready_count), fixLine: oneLine(fix.how) });
+    } else if (fix) setFixPart({ kind: "started" });
+    setFixForm(fixFormFrom(fix));
+  }, []);
+
+  const applyHelpers = useCallback((h: CheckDraft["helpers"]) => {
+    const saved = { picks: h?.picks ?? [], text: h?.text ?? "" };
+    helpersNow.current = saved;
+    setHelpers(saved);
+  }, []);
+
+  /** After "Hide it": the words, the hidden list, the fix and the helper line as the server has them now. Nothing else on
+   * the page moves, and what the person typed and the server does not have stays: a line being changed and the fix sheet
+   * keep their own text, and so do the helpers while they are not saved. While a change is on its way its reply asks (`track`);
+   * one that happened during the read makes it ask again, READ_TRIES at most. */
+  const readAgain = useCallback(async () => {
+    for (let left = READ_TRIES; left > 0 && mustRead.current && writes.current === 0; left -= 1) {
+      const before = changes.current;
+      const r = await api.draft(draftId);
+      if (!r.ok || !r.body) return;
+      if (changes.current !== before) continue;
+      mustRead.current = false;
+      believe(r.body.hidden, hidAgain.current);
+      setDraft(r.body);
+      applyFix(r.body.fix);
+      if (!helpersUnsaved.current) applyHelpers(r.body.helpers);
+    }
+  }, [draftId, applyFix, applyHelpers]);
 
   /** A write the task bar's save status follows: "Saving…", then "Saved at 1:38 pm" (C-TASKBAR.save). */
-  const track = useCallback(async <T,>(p: Promise<Call<T>>): Promise<Call<T>> => {
-    touched.current = true;
-    writes.current += 1;
-    setSave("saving");
-    const r = await p;
-    writes.current -= 1;
-    if (r.ok) {
-      setSavedAt(new Date());
-      setSavedLabel(null);
-      if (writes.current === 0) setSave("saved");
-    } else if (writes.current === 0) setSave(navigator.onLine ? "saved" : "offline");
-    return r;
-  }, []);
+  const track = useCallback(
+    async <T,>(p: Promise<Call<T>>): Promise<Call<T>> => {
+      touched.current = true;
+      writes.current += 1;
+      changes.current += 1;
+      setSave("saving");
+      const r = await p;
+      writes.current -= 1;
+      changes.current += 1;
+      if (r.ok) {
+        setSavedAt(new Date());
+        setSavedLabel(null);
+        if (writes.current === 0) setSave("saved");
+      } else if (writes.current === 0) setSave(navigator.onLine ? "saved" : "offline");
+      void readAgain(); // only when "Hide it" is still waiting for a read
+      return r;
+    },
+    [readAgain],
+  );
 
   /** J-SIMILAR/6a, L-MERGE.request/5 (BLD-C155): merged into another idea, so nothing here changes or sends. */
   const readOnly = Boolean(draft?.merged_into) || merge?.state === "accepted";
@@ -325,14 +372,8 @@ export function CheckIt({
       loadProof(body.files ?? []);
       const asked = body.merge_request;
       if (asked && asked.state !== "none") setMerge((m) => m ?? { ...asked, after: null });
-      const fix = body.fix;
-      if (fix && fix.how && fix.included) {
-        setFixPart({ kind: "added", line: C.fix.included(fix.ready_count), fixLine: oneLine(fix.how) });
-      } else if (fix) setFixPart({ kind: "started" });
-      setFixForm(fixFormFrom(fix));
-      const saved = { picks: body.helpers?.picks ?? [], text: body.helpers?.text ?? "" };
-      helpersNow.current = saved;
-      setHelpers(saved);
+      applyFix(body.fix);
+      applyHelpers(body.helpers);
       const waiting = merged ? null : sendQueue.load(draftId);
       if (merged) sendQueue.clear(draftId); // a send kept on this device has nothing left to send
       if (waiting) {
@@ -343,7 +384,7 @@ export function CheckIt({
       }
       void loadSimilar();
     },
-    [loadSimilar, loadProof, draftId, flags],
+    [loadSimilar, loadProof, applyFix, applyHelpers, draftId, flags],
   );
 
   useEffect(() => {
@@ -413,7 +454,9 @@ export function CheckIt({
     const r = await track(api.part(draftId, key, value));
     if (!r.ok) return false;
     if (key !== "often") setWordErrors((e) => ({ ...e, [key]: undefined }));
-    const next = (r.body as { draft?: CheckDraft } | null)?.draft;
+    const reply = (r.body as { draft?: CheckDraft } | null)?.draft;
+    const old = fromBeforeHide(reply?.hidden, hidAgain.current);
+    const next = old ? undefined : reply; // from before "Hide it": only the line just saved is shown from it
     setDraft(
       (d) =>
         next ?? (d ? { ...d, parts: { ...d.parts, [key]: { ...d.parts[key], value, state: "pinned" } } } : d),
@@ -426,13 +469,22 @@ export function CheckIt({
 
   const showHidden = async (id: string, reason: ShowReason) => {
     const r = await track(api.showHidden(draftId, id, reason));
-    if (r.ok && r.body) updateHidden(r.body);
+    if (r.ok && r.body) {
+      hidAgain.current.delete(id);
+      updateHidden(r.body);
+    }
     return r.ok;
   };
 
   const hideAgain = async (id: string) => {
     const r = await track(api.hideAgain(draftId, id));
-    if (r.ok && r.body) updateHidden(r.body);
+    if (r.ok && r.body) {
+      updateHidden(r.body);
+      // The server hid the value in the title, the fix and their other places too (BLD-C264).
+      hidAgain.current.add(id);
+      mustRead.current = true;
+      void readAgain();
+    }
     return r.ok;
   };
 
@@ -621,6 +673,7 @@ export function CheckIt({
       const r = await track(
         api.putHelpers(draftId, { picks: next.picks, text: next.text.trim() || undefined }),
       );
+      if (r.ok && helpersNow.current === next) helpersUnsaved.current = false;
       setHelpersError(r.ok ? null : C.failed);
     },
     [draftId, track],
@@ -629,6 +682,7 @@ export function CheckIt({
   const pickHelpers = (picks: string[]) => {
     const next = { ...helpersNow.current, picks };
     helpersNow.current = next;
+    helpersUnsaved.current = true;
     setHelpers(next);
     if (helperTimer.current) clearTimeout(helperTimer.current);
     void putHelpers(next);
@@ -637,6 +691,7 @@ export function CheckIt({
   const typeHelpers = (text: string) => {
     const next = { ...helpersNow.current, text };
     helpersNow.current = next;
+    helpersUnsaved.current = true;
     setHelpers(next);
     if (helperTimer.current) clearTimeout(helperTimer.current);
     helperTimer.current = setTimeout(() => {

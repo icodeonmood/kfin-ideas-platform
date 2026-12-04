@@ -166,6 +166,8 @@ function EditLine({
 }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(value);
+  /** The line as it was when the person opened it: "Hide it" can mask it meanwhile (BLD-C264). */
+  const [opened, setOpened] = useState(value);
   const [localError, setError] = useState<string | null>(null);
   const error = localError ?? serverError ?? null;
   const [busy, setBusy] = useState(false);
@@ -175,7 +177,7 @@ function EditLine({
     const v = text.trim();
     if (k === "title" && (v.length < 1 || v.length > 70)) return setError(C.words.titleNeeded);
     if (k === "summary" && !v) return setError(C.words.summaryNeeded);
-    if (v === value.trim()) {
+    if (v === value.trim() || v === opened.trim()) {
       setEditing(false);
       setError(null);
       return;
@@ -259,6 +261,7 @@ function EditLine({
               aria-describedby={error ? `${id}-m` : undefined}
               onClick={() => {
                 setText(value);
+                setOpened(value);
                 setEditing(true);
               }}
             >
@@ -273,6 +276,7 @@ function EditLine({
               aria-describedby={error ? `${id}-m` : undefined}
               onClick={() => {
                 setText(value);
+                setOpened(value);
                 setEditing(true);
               }}
             >

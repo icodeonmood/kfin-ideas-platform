@@ -548,7 +548,7 @@ def test_gap_seed_j_similar_1_l_similar_rules_4_each_draft_carries_the_matches_c
     none. "Checked and matched" counts what was found by the check (L-SIMILAR.rules/5); F2's later link is not."""
     from draft.store import Device, Owner, view
     from similar.preview import Viewer
-    from similar.views import matches_for
+    from similar.views import as_kept, matches_for
 
     tanvi = p_id(db, "tanvi")
     code = _one(db, "SELECT contributor_code FROM contributor_map WHERE user_id = %s", tanvi)
@@ -562,7 +562,8 @@ def test_gap_seed_j_similar_1_l_similar_rules_4_each_draft_carries_the_matches_c
     for key in ("T1", "T2", "N2", "G2"):  # the drafts that found R1: their parts are what S-05 shows now
         owner = p_id(db, club_seed.IDEAS[key].owner)
         stored = _one(db, part_of, made[key].uuid)
-        assert stored and stored == matches_for(db, made[key].uuid, Viewer.of(db, str(owner))), key
+        now = matches_for(db, made[key].uuid, Viewer.of(db, str(owner))) or []
+        assert stored and stored == [as_kept(x) for x in now], key
         assert [x["idea"]["id"] for x in stored] == [made["R1"].ref], key
     assert _one(db, part_of, made["I2"].uuid) == []
 

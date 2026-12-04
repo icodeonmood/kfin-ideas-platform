@@ -82,6 +82,13 @@ the worker converts against the text the reviewer read (the web app never holds 
 
 `desk_hide`, `show`, `hide_again` (`hide/desk.py`) serve `POST /api/desk/ideas/:id/hide` and
 `POST /api/drafts/:id/hidden/:hid/show|hide`. Files are `hide/files.py`.
+`hide_again` masks the value in every copy made while it was shown, as the desk's hide does (BLD-C264).
+
+`desk.hidden_now(conn, idea_uuid) -> HiddenNow`
+    What is hidden on the idea at this moment; `.masker(source)` gives the function that masks it in a text made from
+    `source()`: always what a person or the desk chose to hide, and what was only found unless `source()` still shows it.
+    For a writer that read the idea earlier (a draft's build, a match): take `core.lock` first (`core.try_lock` when you
+    already hold rows), mask what you made, and store it in the same transaction (BLD-C264).
 """
 
 from __future__ import annotations
