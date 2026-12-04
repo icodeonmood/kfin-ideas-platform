@@ -235,6 +235,30 @@ def readable(text: str, name: str, carried: str) -> list[int]:
             "folio 2304992/67, Vinod Khan-J. Musunuri Rani Annmary Somasundaram Vinod Khan",
             "Vinod Khan",
         ),
+        # The rules find the carried name by themselves now, exactly as it is carried,
+        (
+            "Shampa Chamkaur Puthiyaveettil",
+            "folio 3906696/47, T. Shampa Chamkaur Puthiyaveettil Arun Bedi.",
+            "Arun Bedi",
+        ),
+        # or with the next customer, who is named again in a sentence with no detail,
+        (
+            "D. Sushil",
+            "ABCPK9020L D. Sushil Chitra Chhuanawma Sengupta N. Thangarajan left. Folio 0519636/85. Chitra Chhuanawma Sengupta,",
+            "Chitra Chhuanawma Sengupta",
+        ),
+        # or they find that customer, beside a carried name, by themselves.
+        (
+            "N. Thangarajan",
+            "mayilsamy ABCPK9020L D. Sushil Chitra Chhuanawma Sengupta N. Thangarajan venkateswararao satwinder. "
+            "folio 0519636/85. Chitra Chhuanawma Sengupta,",
+            "Chitra Chhuanawma Sengupta",
+        ),
+        (
+            "Chinnaswamy Reena Raghavan",
+            "9727571751, Chinnaswamy Reena Raghavan Arnav Varma. wrote Guwahati Chinnaswamy Reena Raghavan_",
+            "Chinnaswamy",
+        ),
         # "Dipali" is a find by itself now, so the carried value counts as found here, and it reaches the next sentence.
         ("Dipali. Sunita", "9876543210-Dipali. Sunita Vabbureni Joshi left.", "Sunita Vabbureni Joshi"),
     ],
