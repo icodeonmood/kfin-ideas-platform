@@ -13,14 +13,17 @@
  */
 import {
   forwardRef,
+  useCallback,
   useEffect,
   useId,
   useImperativeHandle,
   useRef,
   useState,
+  type Dispatch,
   type MouseEvent,
   type ReactNode,
   type RefObject,
+  type SetStateAction,
 } from "react";
 
 import { HiddenDetails, type HiddenActions } from "@/components/compose/hidden";
@@ -36,6 +39,7 @@ import { BRINGS_LABEL, type Brings, type DraftPartKey, type Part, type SimilarMa
 import { labelOnce } from "@/lib/compose/hidden";
 import { allIn, hasValue, type Live } from "@/lib/compose/live";
 import { LOADER_TITLE, loaderLine } from "@/lib/compose/loader";
+import { useKeepCursor } from "@/lib/keep-cursor";
 
 export const PANEL_COPY = {
   heading: "Your draft",
@@ -125,6 +129,32 @@ export function factText(key: FactKey | "title", p: Part<unknown>): string {
  * the draft as usual. */
 export type PanelInterview = { stage: "intro" } | { stage: "asking"; card: ReactNode; soFar: string };
 
+/** A part being changed by hand: what stands in its box, and the part as it was when the person opened it ("Hide it" can
+ * mask it meanwhile, BLD-C264). One thing, so all of it goes together on Done and Escape. The screen keeps it, because the
+ * panel is drawn again when the window crosses the phone's width, and not at all on a desk with Capture first (BLD-D047). */
+export type PartEdit = {
+  key: EditKey;
+  text: string;
+  opened: string;
+  picked: string[];
+  error: string | null;
+};
+export type PartEditState = [PartEdit | null, Dispatch<SetStateAction<PartEdit | null>>];
+
+/** A part as its box opens. */
+function openPart(key: EditKey, live: Live): PartEdit {
+  const text = partText(key, live);
+  return { key, text, opened: text, picked: key === "value" ? partPicks(live) : [], error: null };
+}
+function partText(key: EditKey, live: Live): string {
+  const p = live.parts[key] as Part<unknown>;
+  return key !== "value" && hasValue(p) ? factText(key, p) : "";
+}
+function partPicks(live: Live): string[] {
+  const picks = live.parts.value.value;
+  return Array.isArray(picks) ? picks : [];
+}
+
 export type PanelProps = {
   live: Live;
   /** The words have reached the point where parts form (L-DRAFT.parts/3); before that, slots wait. */
@@ -135,6 +165,8 @@ export type PanelProps = {
   onMove?(e: MouseEvent<HTMLAnchorElement>): void;
   /** Set and pin a part (PATCH /api/drafts/:id/parts/:part). Rejects with the refusal's words, if any. */
   onChangePart?(part: DraftPartKey | "summary", value: unknown): Promise<void>;
+  /** The part being changed by hand, kept by the screen; without it the panel keeps it itself. */
+  partEdit?: PartEditState;
   hidden: HiddenActions | null;
   onFocusDetail?(id: string | null): void;
   /** A filled part was focused: underline its phrase in the person's text (C-DRAFT-PANEL.behaviour/3). */
@@ -196,9 +228,20 @@ export function panelStatus(live: Live): string {
 }
 
 export const DraftPanel = forwardRef<PanelHandle, PanelProps>(function DraftPanel(props, ref) {
-  const { live, readiness, moveHref, onMove, phone, offline } = props;
-  const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState<EditKey | null>(null);
+  const { live, readiness, moveHref, onMove, offline, onChangePart } = props;
+  const phone = Boolean(props.phone);
+  const own = useState<PartEdit | null>(null);
+  const [edit, setEdit] = props.partEdit ?? own;
+  /** "Change" was pressed on this panel: only then does the box take the cursor as it opens. */
+  const [pressed, setPressed] = useState(false);
+  const openBox = useCallback(
+    (key: EditKey) => {
+      setPressed(true);
+      setEdit((e) => (e?.key === key ? e : openPart(key, live)));
+    },
+    [setEdit, live],
+  );
+  const [open, setOpen] = useState(edit !== null);
   const peekRef = useRef<HTMLButtonElement>(null);
   const bodyId = useId();
   const status = panelStatus(live);
@@ -214,6 +257,13 @@ export const DraftPanel = forwardRef<PanelHandle, PanelProps>(function DraftPane
     openedForQuestions.current = true;
     setOpen(true);
   }, [phone, asking]);
+  // The window became a phone's with a box open, or a question waiting: the sheet opens with it, in the same update, so the
+  // cursor can go in it.
+  const [drawnFor, setDrawnFor] = useState(phone);
+  if (drawnFor !== phone) {
+    setDrawnFor(phone);
+    if (phone && (edit || asking)) setOpen(true);
+  }
   // "All 6 parts are in" only when every part shows a value or asks to be added; never because the run ended.
   const all = allIn(live);
 
@@ -221,12 +271,12 @@ export const DraftPanel = forwardRef<PanelHandle, PanelProps>(function DraftPane
     ref,
     () => ({
       editTitle: () => {
-        if (!props.onChangePart) return;
+        if (!onChangePart) return;
         setOpen(true);
-        setEditing("title");
+        openBox("title");
       },
     }),
-    [props.onChangePart],
+    [onChangePart, openBox],
   );
 
   const move =
@@ -240,7 +290,7 @@ export const DraftPanel = forwardRef<PanelHandle, PanelProps>(function DraftPane
       </Button>
     );
 
-  const slots = { ...props, editing, setEditing };
+  const slots = { ...props, edit, setEdit, openBox, pressed };
   const questions = iv ? (
     <div className="cvb">
       {iv.stage === "intro" ? (
@@ -372,30 +422,37 @@ export const DraftPanel = forwardRef<PanelHandle, PanelProps>(function DraftPane
   );
 });
 
-type SlotProps = PanelProps & { editing: EditKey | null; setEditing(k: EditKey | null): void };
+type SlotProps = PanelProps & {
+  edit: PartEdit | null;
+  setEdit: PartEditState[1];
+  openBox(key: EditKey): void;
+  pressed: boolean;
+};
 
 /** "Change" as a disclosure: focus comes back to its button (`button`) when its editor closes (Done or Escape). */
 function useChange(
   key: EditKey,
   props: SlotProps,
   button: RefObject<HTMLButtonElement | null>,
-): { open: boolean; editorId: string; toggle(): void; close(): void } {
+): { open: PartEdit | null; editorId: string; toggle(): void; close(): void } {
   const back = useRef(false);
   const editorId = useId();
-  const open = props.editing === key && Boolean(props.onChangePart);
+  const { edit, setEdit, openBox } = props;
+  const open = edit?.key === key && props.onChangePart ? edit : null;
+  const isOpen = open !== null;
   useEffect(() => {
-    if (!open && back.current) {
+    if (!isOpen && back.current) {
       back.current = false;
       button.current?.focus();
     }
-  }, [open, button]);
+  }, [isOpen, button]);
   return {
     open,
     editorId,
-    toggle: () => props.setEditing(open ? null : key),
+    toggle: () => (open ? setEdit(null) : openBox(key)),
     close: () => {
       back.current = true;
-      props.setEditing(null);
+      setEdit((e) => (e?.key === key ? null : e));
     },
   };
 }
@@ -438,7 +495,10 @@ function TitleSlot(props: SlotProps) {
           <div id={change.editorId}>
             <PartEditor
               label="Title"
-              initial={hasValue(title) ? String(title.value) : ""}
+              edit={change.open}
+              setEdit={props.setEdit}
+              onOpen={props.pressed}
+              now={partText("title", live)}
               maxLength={70}
               onCancel={change.close}
               onSave={async (v) => {
@@ -467,7 +527,7 @@ function TitleSlot(props: SlotProps) {
             ref={changeRef}
             type="button"
             className="tb"
-            aria-expanded={change.open}
+            aria-expanded={change.open !== null}
             aria-controls={change.open ? change.editorId : undefined}
             onClick={change.toggle}
           >
@@ -504,15 +564,10 @@ function FactRow({ fact, ...props }: SlotProps & { fact: { key: FactKey; label: 
         <PartEditor
           label={fact.label}
           kind={fact.key === "value" ? "brings" : "text"}
-          initial={
-            fact.key === "value"
-              ? Array.isArray(p.value)
-                ? (p.value as string[])
-                : []
-              : filled
-                ? factText(fact.key, p)
-                : ""
-          }
+          edit={change.open}
+          setEdit={props.setEdit}
+          onOpen={props.pressed}
+          now={partText(fact.key, props.live)}
           onCancel={change.close}
           onSave={async (v) => {
             const value = fact.key === "who" && typeof v === "string" ? [v] : v;
@@ -551,7 +606,7 @@ function FactRow({ fact, ...props }: SlotProps & { fact: { key: FactKey; label: 
             ref={changeRef}
             type="button"
             className="tb"
-            aria-expanded={change.open}
+            aria-expanded={change.open !== null}
             aria-controls={change.open ? change.editorId : undefined}
             onClick={change.toggle}
           >
@@ -567,45 +622,53 @@ function FactRow({ fact, ...props }: SlotProps & { fact: { key: FactKey; label: 
 function PartEditor({
   label,
   kind = "text",
-  initial,
+  edit,
+  setEdit,
+  onOpen,
+  now,
   maxLength,
   onSave,
   onCancel,
 }: {
   label: string;
   kind?: "text" | "brings";
-  initial: string | string[];
+  edit: PartEdit;
+  setEdit: PartEditState[1];
+  onOpen: boolean;
+  /** The part's words as the draft has them now. */
+  now: string;
   maxLength?: number;
   onSave(value: unknown): Promise<void>;
   onCancel(): void;
 }) {
-  const [text, setText] = useState(typeof initial === "string" ? initial : "");
-  const [opened] = useState(text);
-  const [picked, setPicked] = useState<string[]>(Array.isArray(initial) ? initial : []);
-  const [error, setError] = useState<string | null>(null);
+  const { key, text, opened, picked, error } = edit;
+  const change = (next: Partial<PartEdit>) => setEdit((e) => (e?.key === key ? { ...e, ...next } : e));
   const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  useKeepCursor(input, `part:${key}`, onOpen);
 
   async function done() {
     const value = kind === "brings" ? picked : text.trim();
     if ((kind === "brings" && !picked.length) || (kind === "text" && !text.trim())) {
-      setError(PANEL_COPY.fewWords);
+      change({ error: PANEL_COPY.fewWords });
       return;
     }
     // Left as it was opened while the part itself changed ("Hide it" masked it, BLD-C264): the old words are not saved.
-    if (kind === "text" && value === opened.trim() && opened !== initial) {
+    if (kind === "text" && value === opened.trim() && opened !== now) {
       onCancel();
       return;
     }
     setBusy(true);
-    setError(null);
+    change({ error: null });
     try {
       await onSave(value);
     } catch (err) {
-      setError(
-        err instanceof Error && "text" in err && typeof err.text === "string"
-          ? err.text
-          : PANEL_COPY.fewWords,
-      );
+      change({
+        error:
+          err instanceof Error && "text" in err && typeof err.text === "string"
+            ? err.text
+            : PANEL_COPY.fewWords,
+      });
     } finally {
       setBusy(false);
     }
@@ -630,7 +693,7 @@ function PartEditor({
             onChange={(v) => {
               // "Not sure yet" clears the others, and any other choice clears it (V-FIELDS.checkit/3)
               const added = v.find((x) => !picked.includes(x));
-              setPicked(added === "not_sure" ? ["not_sure"] : v.filter((x) => x !== "not_sure"));
+              change({ picked: added === "not_sure" ? ["not_sure"] : v.filter((x) => x !== "not_sure") });
             }}
           />
           {error ? (
@@ -645,11 +708,11 @@ function PartEditor({
           {(c) => (
             <input
               {...c}
+              ref={input}
               type="text"
               value={text}
               maxLength={maxLength}
-              autoFocus
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => change({ text: e.target.value })}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
