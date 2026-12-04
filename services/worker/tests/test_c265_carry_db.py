@@ -42,7 +42,7 @@ from hide import core as hide_core
 from hide import files as hide_files
 from hide.core import VAULT_TYPE, details_for, scope_for
 from hide.detect import mask
-from onepc.context import open_text
+from onepc.context import open_text, seal_text
 from pii import vault
 from submit import check, fix
 from tests import helpers
@@ -259,42 +259,120 @@ def test_bld_c265_anything_else_the_rules_took_for_a_name_stays_as_typed_in_the_
     assert message(db, iid, uid, text, seq=2)[1].masked == text
 
 
+def _english(db: Any, mid: str) -> str | None:
+    row = db.execute("SELECT text_en_encrypted FROM idea_messages WHERE id = %s", (mid,)).fetchone()
+    return open_text("idea_messages", "text_en_encrypted", mid, row["text_en_encrypted"])
+
+
 def test_bld_c265_the_english_copy_of_a_message_hides_it_too(hdb: Any) -> None:
     db = hdb
     _assistant_off(db)
     uid, code = person(db)
     owner = Owner(uid, code)
     iid, _ = store.create(db, owner, LAPTOP, text=_beside(NAME))
-
-    def english(mid: str) -> str | None:
-        row = db.execute("SELECT text_en_encrypted FROM idea_messages WHERE id = %s", (mid,)).fetchone()
-        return open_text("idea_messages", "text_en_encrypted", mid, row["text_en_encrypted"])
-
     mid, _ = store.add_message(
         db, owner, iid, LAPTOP, text="Humne ek hafta rukne ko kaha.", text_en=_alone(NAME)
     )
-    assert english(mid) == _alone(MASKED)
+    assert _english(db, mid) == _alone(MASKED)
     later = f"The branch told {NAME} again."
     store.edit_message(db, owner, iid, mid, LAPTOP, text="Branch ne phir bataya.", text_en=later)
-    assert english(mid) == later.replace(NAME, MASKED)
+    assert _english(db, mid) == later.replace(NAME, MASKED)
 
 
-def test_bld_c265_the_english_copy_keeps_a_name_the_person_shows(hdb: Any) -> None:
-    """The English copy has no rows of its own, so no "Show it": it follows the one on the person's message. Numbers are
-    hidden in it whatever they show, as before."""
+def test_bld_c265_the_english_copy_hides_what_its_own_message_hides(hdb: Any) -> None:
+    """Also a name that is not in our tables, and with nothing else to hide in its sentence of the copy."""
+    db = hdb
+    _assistant_off(db)
+    name = made_up_name()
+    uid, code = person(db)
+    owner = Owner(uid, code)
+    iid, _ = store.create(db, owner, LAPTOP, text="The form is late.")
+    mid, _ = store.add_message(
+        db,
+        owner,
+        iid,
+        LAPTOP,
+        text=f"Folio {made_up()[0]} {name} ka hai.",
+        text_en=f"The form is for {name}.",
+    )
+    assert name not in masked_message(db, mid)
+    assert _english(db, mid) == f"The form is for {mask('name', name)}."
+
+
+def test_bld_c265_the_english_copy_follows_the_choice_on_its_own_message(hdb: Any) -> None:
+    """The copy has no rows of its own, so no "Show it". What the person shows on another message does not open it: one
+    message must not hide a name in one copy and show it in the other. Numbers are hidden in it whatever they show, as
+    before."""
     db = hdb
     _assistant_off(db)
     uid, code = person(db)
     owner = Owner(uid, code)
+    iid, _ = store.create(db, owner, LAPTOP, text=_beside(NAME))
+    first = str(db.execute("SELECT id FROM idea_messages WHERE idea_uuid = %s", (iid,)).fetchone()["id"])
+    show(db, iid, str(_detail(db, iid, first)["id"]), reason=REASON, by=uid)
+
     folio = made_up()[0]
-    words = f"Folio {folio} {NAME} ka hai."
-    iid, _ = store.create(db, owner, LAPTOP, text=words)
-    mid = str(db.execute("SELECT id FROM idea_messages WHERE idea_uuid = %s", (iid,)).fetchone()["id"])
+    words, english = f"Folio {folio} {NAME} ka hai.", f"Folio {folio} belongs to {NAME}."
+    mid, _ = store.add_message(db, owner, iid, LAPTOP, text=words, text_en=english)
+    hidden = english.replace(folio, mask("folio", folio)).replace(NAME, MASKED)
+    assert (NAME in masked_message(db, mid), _english(db, mid)) == (False, hidden)
+
+    hid = str(_detail(db, iid, mid)["id"])
+    show(db, iid, hid, reason=REASON, by=uid)
+    store.edit_message(db, owner, iid, mid, LAPTOP, text=words, text_en=english)
+    assert NAME in masked_message(db, mid)
+    assert _english(db, mid) == english.replace(folio, mask("folio", folio))
+
+    hide_again(db, iid, hid, by=uid)
+    assert (NAME in masked_message(db, mid), _english(db, mid)) == (False, hidden)
+
+
+@pytest.mark.parametrize("again", ["names pass", "re-check"])
+@pytest.mark.parametrize("typed", [NAME, "सुनीता जोशी"], ids=["same spelling", "the other script"])
+def test_bld_c265_an_english_copy_stored_before_is_read_again(hdb: Any, typed: str, again: str) -> None:
+    """Before, only numbers were hidden in it, and the person's own words for it are not kept: it is read as it stands, and
+    a mask in it counts as the detail it stands for."""
+    db = hdb
+    uid, code = person(db)
+    iid = idea(db, code)
+    folio = made_up()[0]
+    mid, _ = message(db, iid, uid, f"Folio {folio} {typed} ka hai.")
+    assert typed not in masked_message(db, mid)
+    copy = "Folio {folio} belongs to {name}. Groww replied. The branch called."
+    _store_english(db, mid, copy.format(folio=mask("folio", folio), name=NAME))
+
+    def read_again() -> None:
+        if again == "names pass":
+            backfill.run(db, {"ideas": [iid]})
+        else:
+            recheck.run(db, {"idea_uuid": iid, "source": "message", "source_id": mid, "by": uid})
+
+    read_again()
+    hidden = copy.format(folio=mask("folio", folio), name=MASKED)
+    assert _english(db, mid) == hidden
+    read_again()
+    assert _english(db, mid) == hidden
+
+
+def test_bld_c265_an_english_copy_stored_before_keeps_what_its_message_shows(hdb: Any) -> None:
+    db = hdb
+    uid, code = person(db)
+    iid = idea(db, code)
+    folio = made_up()[0]
+    mid, _ = message(db, iid, uid, f"Folio {folio} {NAME} ka hai.")
     show(db, iid, str(_detail(db, iid, mid)["id"]), reason=REASON, by=uid)
-    store.edit_message(db, owner, iid, mid, LAPTOP, text=words, text_en=f"Folio {folio} belongs to {NAME}.")
-    row = db.execute("SELECT text_en_encrypted FROM idea_messages WHERE id = %s", (mid,)).fetchone()
-    english = open_text("idea_messages", "text_en_encrypted", mid, row["text_en_encrypted"])
-    assert english == f"Folio {mask('folio', folio)} belongs to {NAME}."
+    stored = f"Folio {mask('folio', folio)} belongs to {NAME}."
+    _store_english(db, mid, stored)
+    assert backfill.run(db, {"ideas": [iid]})["other_copies"] == 0
+    assert _english(db, mid) == stored
+
+
+def _store_english(db: Any, mid: str, text: str) -> None:
+    """The English copy as the code before BLD-C265 left it."""
+    db.execute(
+        "UPDATE idea_messages SET text_en_encrypted = %s WHERE id = %s",
+        (seal_text("idea_messages", "text_en_encrypted", mid, text), mid),
+    )
 
 
 # ---- whose texts ---------------------------------------------------------------------------------------------------
