@@ -580,7 +580,11 @@ test.afterEach(async () => {
   const refs = hideMade.splice(0);
   await db(async (c) => {
     const ids = (
-      await c.query<{ id: string }>("SELECT id::text AS id FROM ideas WHERE idea_id = ANY($1)", [refs])
+      await c.query<{ id: string }>(
+        "SELECT id::text AS id FROM ideas WHERE idea_id = ANY($1) " +
+          "OR merged_into IN (SELECT id FROM ideas WHERE idea_id = ANY($1))", // a draft merged in has no reference
+        [refs],
+      )
     ).rows.map((r) => r.id);
     if (!ids.length) return;
     await c.query("DELETE FROM notifications WHERE idea_uuid = ANY($1::uuid[])", [ids]);
@@ -678,6 +682,45 @@ test("L-HIDE.rules/7, J-REVIEW/2–3: a reviewer hides a number mid-text from th
   await expect(problem).toContainText("••••34 back: investors call the branch");
   await expect(r.getByText("Hidden from everyone.", { exact: true })).toBeAttached();
   await expect(text).toBeFocused();
+  await expectNoSeriousAxeIssues(r);
+});
+
+test("L-HIDE.rules/7, L-MERGE.request/5, BLD-B295: a reviewer hides a name in a draft merged into the idea", async ({
+  browser,
+}, testInfo) => {
+  const sharer = await person(browser, PERSONAS.contributor);
+  const reviewer = await person(browser, PERSONAS.reviewer);
+  const ideaId = await sharedIdea(
+    sharer.code,
+    `An idea with a draft merged in (${testInfo.project.name} ${uniqueWord()})`,
+  );
+  hideMade.push(ideaId);
+  // The draft as the merge leaves it (lane F's `apply_lead_merge`): merged, and never given a reference
+  const draft = await db(async (c) => {
+    const r = await c.query<{ id: string; first: string }>(
+      "INSERT INTO ideas (contributor_code, status, title, summary, kind, merged_into) SELECT $1, 'merged', " +
+        "'Rejected redemptions bring calls', 'Lakshmi Narayanan called the branch four times.', 'problem', id " +
+        "FROM ideas WHERE idea_id = $2 RETURNING id::text AS id, (SELECT coalesce(u.first_name, split_part(u.name, " +
+        "' ', 1)) FROM contributor_map m JOIN users u ON u.id = m.user_id WHERE m.contributor_code = $1) AS first",
+      [sharer.code, ideaId],
+    );
+    return r.rows[0]!;
+  });
+  const r = reviewer.page;
+  await r.goto(`/desk/ideas/${ideaId}`);
+  // named by its sharer alone: there is no reference to give
+  const part = r.getByRole("region", { name: `${draft.first}’s idea`, exact: true });
+  await expect(part).toContainText("Lakshmi Narayanan called the branch four times.");
+
+  await selectIn(r, `${draft.first}’s idea`, "Lakshmi Narayanan");
+  const posted = r.waitForResponse(
+    (res) => res.request().method() === "POST" && res.url().endsWith(`/api/desk/ideas/${draft.id}/hide`),
+  );
+  await part.getByRole("button", { name: "Hide this" }).click();
+  expect((await posted).status()).toBe(200);
+  await expect(part).toContainText("called the branch four times.");
+  await expect(part).not.toContainText("Lakshmi Narayanan");
+  await expect(r.getByText("Hidden from everyone.", { exact: true })).toBeAttached();
   await expectNoSeriousAxeIssues(r);
 });
 
