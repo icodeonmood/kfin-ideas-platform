@@ -199,6 +199,7 @@ def test_bld_f119_a_count_beside_a_number_is_no_detail(
     assert [f.value for f in again] == [script(h) for h in hidden]
 
 
+SITE = "https://example.org/lookup"
 NAMED = tagger.Directory(
     employee_names={"meera joshi": "00000000-0000-4000-8000-000000000001"},
     clients={"Nirmal Bang": "CLIENT_PARTNER", "Axis Mutual Fund": "CLIENT_AMC"},
@@ -244,6 +245,43 @@ NAMED = tagger.Directory(
         ("group CL-0010 ९८५३०३५५६०", ["CL-0010 ९८५३०३५५६०"], [("PHONE", "९८५३०३५५६०")]),
         ("folio 2802038 M13 is not", ["2802038 M13"], [("FOLIO_NUMBER", "2802038")]),
         ("Kfinkart ९८५३०३५५६०", ["Kfinkart ९८५३०३५५६०"], [("PHONE", "९८५३०३५५६०")]),
+        # A web address is no name. What stands beside it is, and so is a name our tables know in it.
+        (f"{SITE}?pan=ABCPK1034F", [f"{SITE}?pan=ABCPK1034F"], [("PAN", "ABCPK1034F")]),
+        ("example.org/a?pan=ABCPK1034F&b=c", ["example.org/a?pan=ABCPK1034F&b=c"], [("PAN", "ABCPK1034F")]),
+        (f"{SITE}?mobile=9876543210&b=c", [f"{SITE}?mobile=9876543210&b=c"], [("PHONE", "9876543210")]),
+        (f"{SITE}/folio/4125557/89", [f"{SITE}/folio/4125557/89"], [("FOLIO_NUMBER", "4125557/89")]),
+        (f"{SITE}?email=asha@x.in&b=c", [f"{SITE}?email=asha@x.in&b=c"], [("EMAIL", "asha@x.in")]),
+        (
+            "Sunita Joshi example.org?pan=ABCPK1034F",
+            ["Sunita Joshi example.org?pan=ABCPK1034F"],
+            [("PERSON", "Sunita Joshi"), ("PAN", "ABCPK1034F")],
+        ),
+        (
+            f"Rakesh {SITE}?pan=ABCPK1034F Asha",
+            [f"Rakesh {SITE}?pan=ABCPK1034F Asha"],
+            [("PERSON", "Rakesh"), ("PAN", "ABCPK1034F"), ("PERSON", "Asha")],
+        ),
+        (
+            f"{SITE}?pan=ABCPK1034F&name=Sunita%20Joshi",
+            [f"{SITE}?pan=ABCPK1034F&name=Sunita%20Joshi"],
+            [("PAN", "ABCPK1034F"), ("PERSON", "Sunita%20Joshi")],
+        ),
+        (
+            "kumar://9876543210/Sunita",
+            ["kumar://9876543210/Sunita"],
+            [("PHONE", "9876543210"), ("PERSON", "Sunita")],
+        ),
+        (
+            "www.example.org/kumar/Rakesh/a?pan=ABCPK1034F",
+            ["www.example.org/kumar/Rakesh/a?pan=ABCPK1034F"],
+            [("PERSON", "kumar/Rakesh"), ("PAN", "ABCPK1034F")],
+        ),
+        (
+            "www.example.org/kumar?pan=ABCPK1034F",
+            ["www.example.org/kumar?pan=ABCPK1034F"],
+            [("PAN", "ABCPK1034F")],
+        ),
+        ("Dr.Rakesh/९८५३०३५५६०", ["Dr.Rakesh/९८५३०३५५६०"], [("PERSON", "Rakesh"), ("PHONE", "९८५३०३५५६०")]),
     ],
 )
 def test_bld_f119_nn2_a_name_read_together_with_a_number_is_tagged_beside_it(
@@ -254,6 +292,39 @@ def test_bld_f119_nn2_a_name_read_together_with_a_number_is_tagged_beside_it(
     found = tagger.detect(text, NAMED)
     assert [(f.type, f.value) for f in found] == tags
     assert all(text[f.start : f.end] == f.value for f in found)
+
+
+def test_bld_f119_a_web_address_is_known_with_its_scheme_its_www_or_its_ending() -> None:
+    addresses = [
+        SITE,
+        "(http://x/y)",
+        "www.example.org",
+        "example.org",
+        "kfintech.com:8080/a?b=c",
+        "forms.gle/Ab12",
+    ]
+    for text in addresses:
+        assert tagger.web_addresses(f"See {text} now") == [(4, 4 + len(text))], text
+    for text in ("Dr.Rakesh/Asha", "c/o Sunita.Joshi", "4125557/89", "R07/R08", "Verma.incharge"):
+        assert tagger.web_addresses(f"See {text} now") == [], text
+
+
+def test_bld_f119_what_is_left_over_stops_at_the_end_of_the_place_that_reaches_furthest() -> None:
+    """One place in another: a number, or a name, in its web address (lane C)."""
+    text = "https://example.org/R07?ref=Kiran-Rao&x=abc"
+    assert tagger.left_over(0, text, [(0, len(text)), (28, 37)]) == []
+    assert tagger.left_over(5, f"Asha {text} Rao", [(10, 10 + len(text)), (38, 47)]) == [
+        (5, 9, "Asha"),
+        (11 + len(text), 14 + len(text), "Rao"),
+    ]
+
+
+def test_bld_f119_a_web_address_with_a_pan_in_it_hides_the_pan_alone() -> None:
+    """With the real name model, which reads the whole address as one name for 133 of these 900 PANs."""
+    for n in range(100, 1000):
+        pan = f"ABCPK{n}4F"
+        found = detect.find(None, f"{SITE}?pan={pan}", gatekeeper=False, directory=NAMED)
+        assert [(f.kind, f.value) for f in found] == [("pan", pan)]
 
 
 @pytest.mark.parametrize("script", [str, in_script])
