@@ -279,7 +279,7 @@ def test_bld_a266_the_server_gives_the_try_back_before_it_waits_for_requests(
 
     monkeypatch.setattr(uvicorn.Server, "shutdown", stop)
     monkeypatch.setattr(runner, "give_back", lambda: did.append("the try is given back"))
-    asyncio.run(svc.Server(uvicorn.Config("api.app:app")).shutdown())
+    asyncio.run(svc.Server(uvicorn.Config("api.app:app", log_config=None)).shutdown())
     assert did == ["the try is given back", "the server stops"]
 
 
