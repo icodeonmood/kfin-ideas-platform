@@ -7,7 +7,7 @@
  * once the microphone is allowed, with "Type instead" and "Stop" in the dock; with no permission, or voice off, it
  * starts with typing. Exposures are lane A's, on the server. Synthetic words only.
  */
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -52,7 +52,7 @@ vi.mock("@/lib/use-voice-capture", async () => {
 });
 
 const { Compose, noteOutcomes, clock } = await import("@/app/share/compose");
-const { InterviewCard } = await import("@/components/compose/interview");
+const { InterviewCard, NO_WORDS } = await import("@/components/compose/interview");
 
 const DRAFT = "6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
 const WORDS =
@@ -452,6 +452,121 @@ describe("S1 Interview on a phone (PhoneCompose.md simulatorS1=Interview)", () =
   });
 });
 
+describe("S1 Interview when the window crosses the phone's width (BLD-D047, L-DRAFT.parts/10)", () => {
+  // The card stands in the conversation on a desk and in the draft's sheet on a phone, so a phone turned on its side or
+  // a window made narrow takes one away and puts the other up.
+  let widthChanged: Set<() => void>;
+  const answer = () => host.querySelector(".iv input") as HTMLInputElement;
+  const turn = async (to: "phone" | "desk") => {
+    phone = to === "phone";
+    act(() => widthChanged.forEach((tell) => tell()));
+    await settle();
+    expect(host.querySelectorAll(".iv")).toHaveLength(1);
+    expect(host.querySelector(".dsheet .iv") !== null).toBe(phone);
+  };
+
+  beforeEach(() => {
+    widthChanged = new Set();
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        get matches() {
+          return query === "(max-width: 640px)" && phone;
+        },
+        addEventListener: (_: string, tell: () => void) => widthChanged.add(tell),
+        removeEventListener: (_: string, tell: () => void) => widthChanged.delete(tell),
+      })),
+    );
+  });
+
+  for (const first of ["desk", "phone"] as const) {
+    const then = first === "desk" ? "phone" : "desk";
+    it(`words typed on a ${first} are in the box on a ${then}, and are what is sent`, async () => {
+      phone = first === "phone";
+      interviewRoute(() => ({ started: true, done: { often: "answered" }, ended: null }));
+      await mount({ draftId: DRAFT, flags: INTERVIEW, interviewPlace: STARTED });
+      typeInto(answer(), "About 40 times");
+      await turn(then);
+      expect(answer().value).toBe("About 40 times");
+      await turn(first);
+      await turn(then);
+      typeInto(answer(), `${answer().value} a week`);
+      await act(async () => button("Next question")!.click());
+      await settle();
+      // Before, the new card was empty, and "Next question" on an empty box skips the question.
+      expect(posts(`/api/drafts/${DRAFT}/interview`).map((s) => s.body)).toEqual([
+        { action: "answer", question: "often", text: "About 40 times a week" },
+      ]);
+      expect(host.querySelector(".ivq")!.textContent).toBe("Who feels it most?");
+      expect(answer().value).toBe(""); // the next question starts empty
+    });
+  }
+
+  it("the cursor stays in the answer box, at the same place, with the phone's sheet open (WCAG 2.4.3)", async () => {
+    interviewRoute(() => ({ started: true, done: { often: "answered" }, ended: null }));
+    await mount({ draftId: DRAFT, flags: INTERVIEW, interviewPlace: STARTED });
+    const there = async (to: "phone" | "desk") => {
+      await turn(to);
+      expect(document.activeElement).toBe(answer());
+      expect(answer().closest("[hidden]")).toBeNull();
+    };
+    act(() => answer().focus());
+    await there("phone"); // nothing typed yet
+    typeInto(answer(), "About 40 times");
+    answer().setSelectionRange(6, 8);
+    await there("desk");
+    expect([answer().selectionStart, answer().selectionEnd]).toEqual([6, 8]);
+    // A sheet the person closed is open again when they come back to the phone from typing on the desk.
+    await there("phone");
+    act(() => button("Done")!.click());
+    expect(answer().closest("[hidden]")).not.toBeNull();
+    await turn("desk");
+    act(() => answer().focus());
+    await there("phone");
+  });
+
+  it("the cursor stays in another box, even after an answer moved it to the next question's", async () => {
+    interviewRoute(() => ({ started: true, done: { often: "answered" }, ended: null }));
+    await mount({ draftId: DRAFT, flags: INTERVIEW, interviewPlace: STARTED });
+    typeInto(answer(), "About 40 times");
+    await act(async () => button("Next question")!.click());
+    await settle();
+    expect(document.activeElement).toBe(answer());
+    const main = host.querySelector("textarea")!;
+    act(() => main.focus());
+    await turn("phone");
+    expect(document.activeElement).toBe(main);
+  });
+
+  it("the question keeps its wording under an answer when the kind lands in between", async () => {
+    let now = draft({ run: { id: "r-0", state: "running" } });
+    route = (s) =>
+      s.method === "GET" && s.url.startsWith(`/api/drafts/${DRAFT}`) ? { status: 200, body: now } : null;
+    const listening = new Map<string, (e: Event) => void>();
+    vi.stubGlobal(
+      "EventSource",
+      class {
+        addEventListener(type: string, tell: (e: Event) => void) {
+          listening.set(type, tell);
+        }
+        close() {}
+      },
+    );
+    await mount({ draftId: DRAFT, flags: INTERVIEW, interviewPlace: STARTED });
+    typeInto(answer(), "About 40 times a week");
+    now = businessDraft();
+    await act(async () =>
+      listening.get("done")!(new MessageEvent("done", { data: JSON.stringify({ ready: true }) })),
+    );
+    await settle(20);
+    expect(host.querySelector(".ivq")!.textContent).toBe("How often does it happen, roughly?");
+    await turn("phone");
+    expect(host.querySelector(".ivq")!.textContent).toBe("How often does it happen, roughly?");
+    typeInto(answer(), "");
+    expect(host.querySelector(".ivq")!.textContent).toBe("How many would use it, roughly?");
+  });
+});
+
 describe("S3 Voice first on a phone's S-04 (PhoneCompose.md simulatorS3=Voice first, state Speaking)", () => {
   const VOICE_FIRST = { interview: false, voiceFirst: "listen" } satisfies ComposeFlags;
   const events = () => posts("/api/flags/events").map((s) => s.body);
@@ -710,12 +825,19 @@ describe("S1 Interview for a new business idea, S-04B (BLD-C203, L-DRAFT.parts/1
 describe("InterviewCard: the kind landing while a question is shown (BLD-C203)", () => {
   let cardRoot: Root;
   let cardHost: HTMLDivElement;
-  const show = (business: boolean) =>
-    act(() =>
-      cardRoot.render(
-        createElement(InterviewCard, { question: "often", business, onAnswer: vi.fn(), onSkip: vi.fn() }),
-      ),
-    );
+  /** The card with its words kept beside it, as Tell it keeps them. */
+  function Kept({ business }: { business: boolean }) {
+    const [words, onWords] = useState(NO_WORDS);
+    return createElement(InterviewCard, {
+      question: "often",
+      business,
+      words,
+      onWords,
+      onAnswer: vi.fn(),
+      onSkip: vi.fn(),
+    });
+  }
+  const show = (business: boolean) => act(() => cardRoot.render(createElement(Kept, { business })));
   const q = () => cardHost.querySelector(".ivq")!.textContent;
 
   beforeEach(() => {

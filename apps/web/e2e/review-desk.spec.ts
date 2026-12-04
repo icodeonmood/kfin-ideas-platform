@@ -40,10 +40,14 @@ async function db<T>(fn: (c: Client) => Promise<T>): Promise<T> {
 }
 
 /** Sign a persona in and return their user id and contributor code (one is made if they have none yet). */
-async function person(browser: Browser, persona: string): Promise<{ page: Page; id: string; code: string }> {
+async function person(
+  browser: Browser,
+  persona: string,
+  claims?: Record<string, string>,
+): Promise<{ page: Page; id: string; code: string }> {
   const ctx = await browser.newContext();
   const page = await ctx.newPage();
-  await signIn(page, persona);
+  await signIn(page, persona, claims);
   const me = (await (await page.request.get("/api/me")).json()) as { email: string };
   const { id, code } = await db(async (c) => {
     const u = await c.query<{ id: string }>("SELECT id FROM users WHERE email = $1", [me.email]);
@@ -580,7 +584,11 @@ test.afterEach(async () => {
   const refs = hideMade.splice(0);
   await db(async (c) => {
     const ids = (
-      await c.query<{ id: string }>("SELECT id::text AS id FROM ideas WHERE idea_id = ANY($1)", [refs])
+      await c.query<{ id: string }>(
+        "SELECT id::text AS id FROM ideas WHERE idea_id = ANY($1) " +
+          "OR merged_into IN (SELECT id FROM ideas WHERE idea_id = ANY($1))", // a draft merged in has no reference
+        [refs],
+      )
     ).rows.map((r) => r.id);
     if (!ids.length) return;
     await c.query("DELETE FROM notifications WHERE idea_uuid = ANY($1::uuid[])", [ids]);
@@ -678,6 +686,45 @@ test("L-HIDE.rules/7, J-REVIEW/2–3: a reviewer hides a number mid-text from th
   await expect(problem).toContainText("••••34 back: investors call the branch");
   await expect(r.getByText("Hidden from everyone.", { exact: true })).toBeAttached();
   await expect(text).toBeFocused();
+  await expectNoSeriousAxeIssues(r);
+});
+
+test("L-HIDE.rules/7, L-MERGE.request/5, BLD-B295: a reviewer hides a name in a draft merged into the idea", async ({
+  browser,
+}, testInfo) => {
+  const sharer = await person(browser, PERSONAS.contributor);
+  const reviewer = await person(browser, PERSONAS.reviewer);
+  const ideaId = await sharedIdea(
+    sharer.code,
+    `An idea with a draft merged in (${testInfo.project.name} ${uniqueWord()})`,
+  );
+  hideMade.push(ideaId);
+  // The draft as the merge leaves it (lane F's `apply_lead_merge`): merged, and never given a reference
+  const draft = await db(async (c) => {
+    const r = await c.query<{ id: string; first: string }>(
+      "INSERT INTO ideas (contributor_code, status, title, summary, kind, merged_into) SELECT $1, 'merged', " +
+        "'Rejected redemptions bring calls', 'Lakshmi Narayanan called the branch four times.', 'problem', id " +
+        "FROM ideas WHERE idea_id = $2 RETURNING id::text AS id, (SELECT coalesce(u.first_name, split_part(u.name, " +
+        "' ', 1)) FROM contributor_map m JOIN users u ON u.id = m.user_id WHERE m.contributor_code = $1) AS first",
+      [sharer.code, ideaId],
+    );
+    return r.rows[0]!;
+  });
+  const r = reviewer.page;
+  await r.goto(`/desk/ideas/${ideaId}`);
+  // named by its sharer alone: there is no reference to give
+  const part = r.getByRole("region", { name: `${draft.first}’s idea`, exact: true });
+  await expect(part).toContainText("Lakshmi Narayanan called the branch four times.");
+
+  await selectIn(r, `${draft.first}’s idea`, "Lakshmi Narayanan");
+  const posted = r.waitForResponse(
+    (res) => res.request().method() === "POST" && res.url().endsWith(`/api/desk/ideas/${draft.id}/hide`),
+  );
+  await part.getByRole("button", { name: "Hide this" }).click();
+  expect((await posted).status()).toBe(200);
+  await expect(part).toContainText("called the branch four times.");
+  await expect(part).not.toContainText("Lakshmi Narayanan");
+  await expect(r.getByText("Hidden from everyone.", { exact: true })).toBeAttached();
   await expectNoSeriousAxeIssues(r);
 });
 
@@ -1030,4 +1077,189 @@ test("BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a key or the wheel ends the desk'
   await glidingRow(r, DESK_ROWS, { hit: false });
   await r.mouse.wheel(0, 1);
   await expectNoGlideRunning(r, DESK_ROWS);
+});
+
+/** Between a phone and a wide window: a laptop at 200% zoom, a tablet held upright, a phone on its side. */
+const BETWEEN = [641, 720, 768, 800, 844, 879, 880];
+
+/** The window at a new width, once the page is drawn at it: `setViewportSize` can return before that. */
+async function atWidth(p: Page, width: number): Promise<void> {
+  await p.setViewportSize({ width, height: p.viewportSize()!.height });
+  await p.waitForFunction((w) => window.innerWidth === w, width);
+  await p.evaluate(
+    () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
+}
+
+/** Each width at which the page moves sideways when it is pushed, or a cell, link or button of the list is past the
+ * page's edge. Motion is off in these tests: the side bar's width glides when the window changes. */
+async function offTheSide(p: Page, list: string, widths = BETWEEN): Promise<string[]> {
+  const off: string[] = [];
+  const size = p.viewportSize()!;
+  for (const width of widths) {
+    await atWidth(p, width);
+    const { moved, past } = await p.evaluate(() => {
+      window.scrollTo({ left: 10_000, behavior: "instant" });
+      const x = window.scrollX;
+      window.scrollTo({ left: 0, behavior: "instant" });
+      // Where the page ends: short of the window by the scrollbar's room, which the window's own width leaves out
+      const edge = document.body.getBoundingClientRect().right;
+      const parts = Array.from(document.querySelectorAll(".rd-table tbody :is(td, a, button)"));
+      const out = parts.filter((el) => {
+        const box = el.getBoundingClientRect();
+        return box.left < 0 || box.right > edge + 0.5;
+      });
+      return { moved: Math.round(x), past: out.length };
+    });
+    if (moved || past)
+      off.push(`${list}, ${width} px: the page moves ${moved} px, ${past} parts past its edge`);
+  }
+  await p.setViewportSize(size);
+  return off;
+}
+
+/** The list's rows as they stand: side by side in a table, or a card each. */
+async function shapeAt(p: Page, width: number): Promise<string> {
+  const size = p.viewportSize()!;
+  await atWidth(p, width);
+  const row = p.locator(`${DESK_ROWS} tr`).first();
+  const display = await row.evaluate((el) => getComputedStyle(el).display);
+  await p.setViewportSize(size);
+  return `${width} px: ${display === "table-row" ? "table" : "cards"}`;
+}
+
+test("BLD-B294, V-ACC.visual (S-R1.rules/6, S-R4): the desk and the committee fit every window between a phone and a wide one", async ({
+  browser,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "the test sets its own widths");
+  test.setTimeout(180_000);
+  // A long first name: "Remind Venkateswara" is the widest button the desk shows
+  const id = `SYN-V${Date.now().toString(36).toUpperCase()}`;
+  const sharer = await person(browser, id, {
+    employeeId: id,
+    email: `${id.toLowerCase()}@kfintech.example`,
+    name: "Venkateswara Raghunathan",
+  });
+  const reviewer = await person(browser, PERSONAS.reviewer);
+  const r = reviewer.page;
+  await r.emulateMedia({ reducedMotion: "reduce" });
+  // Six letters are enough to tell a second try's rows apart, and no wider than the words around them
+  const title = (about: string) => `Redemption slips ${about} (${uniqueWord().slice(-6)})`;
+
+  const review = title("reach the branch a day late");
+  await sharedIdea(sharer.code, review);
+  // Questions that are five hours overdue
+  const waiting = title("give a code and not a reason");
+  const waitingId = await sharedIdea(sharer.code, waiting);
+  const asked = await r.request.post(`/api/desk/ideas/${waitingId}/question-sets`, {
+    data: {
+      questions: [{ part: "often", text: "How many calls a week reach the branch about it?" }],
+      time_to_answer: "3d",
+    },
+  });
+  expect(asked.status(), `questions: ${await asked.text()}`).toBe(201);
+  await db((c) =>
+    c.query(
+      "UPDATE question_sets SET sent_at = now() - interval '3 days', due_at = now() - interval '5 hours' " +
+        "WHERE idea_uuid = (SELECT id FROM ideas WHERE idea_id = $1)",
+      [waitingId],
+    ),
+  );
+  // A Friday: the date's own width changes with the day, and this test is not about that
+  await db((c) =>
+    c.query(
+      "UPDATE ideas SET decide_by = date_trunc('week', now()) + interval '11 days 6 hours' WHERE idea_id = $1",
+      [waitingId],
+    ),
+  );
+  const decided = title("are printed twice at the counter");
+  const decidedId = await sharedIdea(sharer.code, decided);
+  await r.goto(`/desk/ideas/${decidedId}`);
+  const sent = await r.request.post(`/api/desk/ideas/${decidedId}/decision`, {
+    data: { choice: "pick", reason: REASON },
+  });
+  expect(sent.status(), `decision: ${await sent.text()}`).toBe(201);
+
+  // S-R1: each list, at each width
+  const off: string[] = [];
+  const shapes: string[] = [];
+  for (const [tab, name] of [
+    ["to_review", review],
+    ["decided", decided],
+    ["waiting", waiting],
+  ] as const) {
+    await r.goto(`/desk?tab=${tab}`);
+    // Only this test's rows: the list is as wide as its longest word, and other tests share the desk
+    const box = r.getByRole("searchbox", { name: "Search the desk" });
+    await box.fill("Venkateswara");
+    await box.press("Enter");
+    await expect(r.locator(`${DESK_ROWS} tr`).filter({ hasNotText: "Venkateswara" })).toHaveCount(0);
+    await expect(r.getByRole("main").getByRole("link", { name, exact: true })).toBeVisible();
+    off.push(...(await offTheSide(r, `desk ${tab}`)));
+    for (const width of [640, 864, 880, 1280]) shapes.push(`${tab}, ${await shapeAt(r, width)}`);
+  }
+  const remind = r.getByRole("button", { name: `Remind Venkateswara: ${waiting}` });
+  await expect(remind).toBeVisible();
+
+  // WCAG 2.1.1, 2.4.3: from the row's title the next stop is its button, whole on the screen
+  await atWidth(r, 720);
+  await r.getByRole("main").getByRole("link", { name: waiting, exact: true }).focus();
+  await r.keyboard.press("Tab");
+  await expect(remind).toBeFocused();
+  await expect.soft(remind).toBeInViewport({ ratio: 0.95 }); // a part of a pixel is rounded away
+
+  // The side bar opened by hand stays open at these widths and takes 180 px more of them
+  await atWidth(r, 1000);
+  await r.getByRole("button", { name: "Open the side bar" }).click();
+  await expect(r.getByRole("button", { name: "Fold the side bar" })).toBeVisible();
+  off.push(...(await offTheSide(r, "desk waiting, side bar open", [641, 768, 900, 1000, 1059, 1060, 1101])));
+
+  // S-R4: the committee's list is the same table; a row opened in it, then its Reverse form
+  const mid = `SYN-W${Date.now().toString(36).toUpperCase()}`;
+  const member = await person(browser, mid, {
+    employeeId: mid,
+    email: `${mid.toLowerCase()}@kfintech.example`,
+    name: "Synthetic Committee Member",
+  });
+  await db((c) => c.query("INSERT INTO role_grants (user_id, role) VALUES ($1, 'committee')", [member.id]));
+  try {
+    const m = member.page;
+    await m.emulateMedia({ reducedMotion: "reduce" });
+    await m.goto("/committee");
+    const row = m.getByRole("rowgroup").filter({ hasText: decided });
+    await expect(row.getByText(REASON)).toBeVisible();
+    off.push(...(await offTheSide(m, "committee")));
+    for (const width of [640, 864, 880, 1280]) shapes.push(`committee, ${await shapeAt(m, width)}`);
+    await row.getByRole("button", { name: `Review the decision on ${decided}` }).click();
+    await expect(row.getByRole("button", { name: "Reverse the decision" })).toBeVisible();
+    off.push(...(await offTheSide(m, "committee, a row open")));
+    await row.getByRole("button", { name: "Reverse the decision" }).click();
+    await expect(m.getByRole("dialog", { name: "Reverse the decision" })).toBeVisible();
+    off.push(...(await offTheSide(m, "committee, the Reverse form open")));
+    await atWidth(m, 720);
+    await expectNoSeriousAxeIssues(m);
+  } finally {
+    await db((c) =>
+      c.query("DELETE FROM role_grants WHERE user_id = $1 AND role = 'committee'", [member.id]),
+    );
+  }
+
+  expect.soft(off, "no list goes sideways").toEqual([]);
+  // A phone and a wide window are as they were
+  const lists = ["to_review", "decided", "waiting", "committee"];
+  expect
+    .soft(shapes)
+    .toEqual(
+      lists.flatMap((l) => [
+        `${l}, 640 px: cards`,
+        `${l}, 864 px: cards`,
+        `${l}, 880 px: table`,
+        `${l}, 1280 px: table`,
+      ]),
+    );
+  // The waiting list's cards beside the open side bar, then in the window of a 200% zoom
+  for (const width of [1000, 720]) {
+    await atWidth(r, width);
+    await expectNoSeriousAxeIssues(r);
+  }
 });

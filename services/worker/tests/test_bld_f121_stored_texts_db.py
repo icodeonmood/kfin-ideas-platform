@@ -17,7 +17,7 @@ from attachments import files as F
 from core import crypto
 from hide import backfill, desk, keys, links, recheck, rehidden, show
 from hide import detect as hide_detect
-from hide.core import own_words, scope_for
+from hide.core import details_for, own_words, scope_for
 from hide.detect import mask
 from onepc.context import seal_text
 from pii import vault
@@ -373,19 +373,23 @@ def test_bld_f121_one_text_that_opens_among_the_oldest_and_the_newest_is_enough(
 # ---- what is left of a detail that starts inside another -----------------------------------------------------------
 
 
-def test_bld_f121_a_copy_that_showed_the_rest_of_a_hidden_detail_is_written_again(hdb: Any) -> None:
-    """The person shows a name, and the gatekeeper hid a detail that starts inside it. Until BLD-F121 the copy others read
-    left that row out, so its end showed. The pass has nothing new to find in this text, and puts its copy right."""
+@pytest.mark.parametrize("found_by", ["gatekeeper", "reviewer"])
+def test_bld_f121_a_copy_that_showed_the_rest_of_a_hidden_detail_is_written_again(
+    hdb: Any, found_by: str
+) -> None:
+    """The person shows a name, and the gatekeeper or the desk hid a detail that starts inside it. Until BLD-F121 the copy
+    others read left that row out, so its end showed. The pass puts its copy right. It finds "Ramesh" beside "Verma, Pune"
+    (BLD-C270) and leaves it: the person shows it, so it is no new detail in their list, and no other copy loses it."""
     db = hdb
     uid, code = person(db)
-    iid = idea(db, code)
+    iid = idea(db, code, title="Ramesh called again")
     text = "Ramesh Verma, Pune called the branch again"
     mid, _ = message(db, iid, uid, text)
     name, place = "Ramesh Verma", "Verma, Pune"
     shown = desk._new_detail(db, iid, "message", mid, 0, len(name), "name", name, "patterns")
     show(db, iid, str(shown["id"]), reason="made_up_example", by=uid)
     at = text.index(place)
-    desk._new_detail(db, iid, "message", mid, at, at + len(place), "name", place, "gatekeeper")
+    desk._new_detail(db, iid, "message", mid, at, at + len(place), "name", place, found_by)
     db.execute(
         "UPDATE idea_messages SET text_encrypted = %s WHERE id = %s",
         (seal_text("idea_messages", "text_encrypted", mid, text), mid),
@@ -393,5 +397,11 @@ def test_bld_f121_a_copy_that_showed_the_rest_of_a_hidden_detail_is_written_agai
 
     assert backfill.run(db, {"ideas": [iid]}) == pass_counts(texts=1)
 
-    assert masked_message(db, mid) == f"{name}{mask('name', place)} called the branch again"
+    others = f"{name}{mask('name', place)} called the branch again"
+    assert masked_message(db, mid) == others
     assert own_words(db, "message", mid, idea_uuid=iid) == text
+    rows = {text[d["span_start"] : d["span_end"]]: d["state"] for d in details_for(db, iid, "message", mid)}
+    assert rows == {name: "shown", place: "hidden"}
+    title = db.execute("SELECT title FROM ideas WHERE id = %s", (iid,)).fetchone()["title"]
+    assert title == "Ramesh called again"
+    assert backfill.run(db, {"ideas": [iid]}) == pass_counts(texts=1) and masked_message(db, mid) == others
