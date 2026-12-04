@@ -1,7 +1,8 @@
 """Shared test vectors for the level-1 personal-data check (AT-B3-03, BLD-005).
 
 Generated at run time from eval/golden/generators.py (never stored): every pattern in several variants, the
-allowed forms (masked Aadhaar, KFin email warns only) and near misses that must not block. Each vector carries
+allowed forms (masked Aadhaar, KFin email warns only) and near misses that must not block; since BLD-F119 the same
+for numbers in the digits of every Indian script and beside words in the Indian languages. Each vector carries
 what it must do (`expect`) and exactly what the Python engine found (`python`), so the TypeScript engine is held
 to the same answer, span for span.
 
@@ -19,7 +20,7 @@ from collections.abc import Callable
 from typing import Any
 
 from core.config import REPO_ROOT, get_settings
-from pii.patterns import scan
+from pii.patterns import load_rules, scan
 
 sys.path.insert(0, str(REPO_ROOT / "eval" / "golden")) if REPO_ROOT else None
 g = importlib.import_module("generators")
@@ -52,6 +53,94 @@ CASES: list[tuple[str, str, Gen, tuple[tuple[str, ...], str] | None]] = [
     ("ifsc_alone", "The branch IFSC {v} changed after the merger", g.ifsc, (("ifsc",), "warn")),
     ("arn", "Distributor {v} asked for a commission statement", g.arn, (("arn",), "warn")),
     ("euin", "The EUIN {v} was missing on the form", _euin, (("euin",), "warn")),
+]
+
+# The zero of each script people type in India (Unicode): Hindi and Marathi, Bengali and Assamese, Punjabi, Gujarati,
+# Odia, Tamil, Telugu, Kannada, Malayalam, Arabic, Urdu, Santali, Manipuri. Written out here, not read from the
+# rules, so a script the rules leave out fails.
+SCRIPT_ZEROS = (
+    0x0966, 0x09E6, 0x0A66, 0x0AE6, 0x0B66, 0x0BE6, 0x0C66, 0x0CE6, 0x0D66, 0x0660, 0x06F0, 0x1C50, 0xABF0,
+)  # fmt: skip
+
+
+def in_script(text: str, zero: int = SCRIPT_ZEROS[0]) -> str:
+    """`text` with its 0-9 written in the script's digits."""
+    return text.translate({ord("0") + i: chr(zero + i) for i in range(10)})
+
+
+def _mixed(rng: random.Random, text: str) -> str:
+    """Some digits in Hindi, some in English, with at least one of each ("98७६५०००१२")."""
+    at = [i for i, ch in enumerate(text) if ch.isdigit()]
+    hindi = set(rng.sample(at, rng.randint(1, len(at) - 1)))
+    return "".join(in_script(ch) if i in hindi else ch for i, ch in enumerate(text))
+
+
+def _demat_16(rng: random.Random) -> str:
+    return rng.choice("123456789") + "".join(rng.choice("0123456789") for _ in range(15))
+
+
+def _phone(rng: random.Random) -> str:
+    return rng.choice("6789") + "".join(rng.choice("0123456789") for _ in range(9))
+
+
+# As people type them: the word in Hindi, in Marathi, or in Hindi with English letters. Found with the number in
+# English digits and in Hindi digits (BLD-F119). "\u095e" is "फ़" as one character, "फ\u093c" as two.
+HINDI_CASES: list[tuple[str, str, Gen, str]] = [
+    ("folio", "फोलियो {v} में SIP अटकी है", g.folio, "folio"),
+    ("folio_nukta", "फ\u093cोलियो नंबर {v} नहीं खुल रहा", g.folio, "folio"),
+    ("folio_nukta_one", "\u095eोलियो नंबर {v} नहीं खुल रहा", g.folio, "folio"),
+    ("folio_marathi", "फोलिओ क्रमांक {v} उघडत नाही", g.folio, "folio"),
+    ("account", "पैसा खाता {v} में नहीं आया", g.account, "bank_account"),
+    ("account_te", "खाते में {v} गलत लिखा है", g.account, "bank_account"),
+    ("account_holder", "खाताधारक का नंबर {v} है", g.account, "bank_account"),
+    ("account_danda", "पैसा नहीं आया।खाता {v} है", g.account, "bank_account"),
+    ("account_marathi", "खात्यात {v} चुकीचा आहे", g.account, "bank_account"),
+    ("bank", "बैंक ने {v} को बंद बताया", g.account, "bank_account"),
+    ("bank_marathi", "बँकेने {v} बंद केले", g.account, "bank_account"),
+    ("khata", "khata {v} me paisa nahi aaya", g.account, "bank_account"),
+    ("khaata", "mera Khaata number {v} hai", g.account, "bank_account"),
+    ("khate", "khate me {v} galat likha hai", g.account, "bank_account"),
+    ("demat", "डीमैट {v} फ्रीज़ है", _demat_16, "demat_16"),
+    ("pran", "प्रान {v} अपडेट नहीं हुआ", g.pran, "pran"),
+    ("dob", "जन्म तिथि {v} मेल नहीं खाती", g.dob, "dob"),
+    ("dob_day", "निवेशक का जन्मदिन {v} है", g.dob, "dob"),
+    ("dob_janam", "janam tithi {v} galat hai", g.dob, "dob"),
+    ("dob_joiner", "जन्\u200dम तिथि {v} मेल नहीं खाती", g.dob, "dob"),  # some keyboards put a joiner in "जन्म"
+]
+# A number in the language's own digits, beside the same English words as before, or with no word at all.
+DIGIT_CASES: list[tuple[str, str, Gen, str]] = [
+    ("mobile", "इस नंबर पर कॉल करें {v}", g.mobile, "mobile"),
+    ("aadhaar", "फॉर्म में {v} लिखा था", g.aadhaar, "aadhaar"),
+    ("card", "काउंटर पर {v} नहीं चला", g.card, "card"),
+    ("pan", "निवेशक का {v} गलत है", g.pan, "pan"),
+    ("folio", "Folio {v} has a stuck SIP", g.folio, "folio"),
+    ("account", "Redemption bounced because a/c {v} was closed", g.account, "bank_account"),
+]
+BY_PATTERN: dict[str, Gen] = {
+    "folio": g.folio,
+    "bank_account": g.account,
+    "demat_16": _demat_16,
+    "pran": g.pran,
+    "dob": g.dob,
+}
+
+# {n}: ten digits that are no phone; {s}: six digits; {d}: a full date; {hn}, {hs} and {hd}: the same in Hindi digits.
+HINDI_NEAR_MISSES = [
+    "वह रोज़ यहीं खाना खाता है",
+    "खाता खोलने का फॉर्म बहुत लंबा है",
+    "बैंक ने {s} रुपये लौटाए",
+    "बैंक ने {hs} रुपये लौटाए",
+    "बैंक ने ₹2,50,000 लौटाए",
+    "बैठक 15/03/2026 को है",
+    "बैठक १५/०३/२०२६ को है",
+    "सिस्टम हर बार {n} दिखाता है",  # "दिखाता" (shows) ends in "खाता"
+    "सिस्टम हर बार {hn} दिखाता है",
+    "हमने पिछले साल {hn} यूनिट प्रोसेस कीं",
+    "फॉर्म {s} बार वापस आया",
+    "जन्माष्टमी {d} को छुट्टी",  # the festival, not a birth
+    "जन्माष्टमी {hd} को छुट्टी",
+    "जन्\u200dमाष्टमी {d} को छुट्टी",
+    "{d} को जन्माष्टमी है",
 ]
 
 NEAR_MISSES = [
@@ -110,6 +199,36 @@ def build(n: int = 20, seed: int | None = None) -> dict[str, Any]:
     for i, template in enumerate(NEAR_MISSES * max(1, n // len(NEAR_MISSES))):
         text = template.format(n=rng.randint(1_000_000_000, 5_999_999_999), s=rng.randint(100_000, 999_999))
         add(f"near_miss-{i}", text, {"blocks": False, "warns": False, "patterns": []})
+
+    def blocked(vid: str, text: str, pattern: str) -> None:
+        add(vid, text, {"blocks": True, "warns": False, "patterns": [pattern]})
+
+    for vid, template, gen, pattern in HINDI_CASES:
+        for i in range(n):
+            value = gen(rng)
+            blocked(f"hindi_{vid}-{i}", template.format(v=value), pattern)
+            blocked(f"hindi_{vid}_digits-{i}", template.format(v=in_script(value)), pattern)
+            blocked(f"hindi_{vid}_mixed-{i}", template.format(v=_mixed(rng, value)), pattern)
+    for vid, template, gen, pattern in DIGIT_CASES:
+        for zero in SCRIPT_ZEROS:
+            blocked(f"digits_{vid}-{zero:04x}", template.format(v=in_script(gen(rng), zero)), pattern)
+        blocked(f"digits_{vid}-mixed", template.format(v=_mixed(rng, gen(rng))), pattern)
+    # Every word the rules list in an Indian script, alone beside its number: both engines read each one.
+    for p in load_rules().patterns:
+        for word in p.words:
+            if not word.isascii():
+                blocked(f"word_{p.id}-{word}", f"{word} {BY_PATTERN[p.id](rng)}", p.id)
+                at = rng.randint(1, len(word) - 1)
+                joined = word[:at] + rng.choice("\u200c\u200d") + word[at:]
+                blocked(f"word_joined_{p.id}-{word}", f"{joined} {BY_PATTERN[p.id](rng)}", p.id)
+    # A number a Hindi digit follows was found before BLD-F119, when that digit was no digit to the rules.
+    for i in range(n):
+        blocked(f"digit_after-{i}", f"Call {_phone(rng)}{in_script(str(i % 10))} today", "mobile")
+    for i, template in enumerate(HINDI_NEAR_MISSES * max(1, n // len(HINDI_NEAR_MISSES))):
+        ten, six = str(rng.randint(1_000_000_000, 5_999_999_999)), str(rng.randint(100_000, 999_999))
+        day = g.dob(rng)
+        text = template.format(n=ten, s=six, d=day, hn=in_script(ten), hs=in_script(six), hd=in_script(day))
+        add(f"hindi_near_miss-{i}", text, {"blocks": False, "warns": False, "patterns": []})
     return {"kfin_domains": domains, "count": len(vectors), "vectors": vectors}
 
 

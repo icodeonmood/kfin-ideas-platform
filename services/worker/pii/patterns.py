@@ -6,7 +6,8 @@ Results carry positions and labels, never the matched value, so they are safe to
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+import unicodedata
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -69,6 +70,7 @@ class Pattern:
     regex: re.Pattern[str]
     action: Action
     checksum: str | None
+    words: tuple[str, ...]  # the context words as the rules list them; `context` is what finds them
     context: tuple[re.Pattern[str], ...]
     warn_if_kfin_domain: bool
     block_if_also: tuple[str, ...]
@@ -91,16 +93,39 @@ class Rules:
     window: int
     patterns: tuple[Pattern, ...]
     log_rules: dict[str, Any]
+    digits: dict[int, str] = field(default_factory=dict)  # each digit of an Indian script -> its 0-9
 
 
-def _keyword(kw: str) -> re.Pattern[str]:
-    return re.compile(r"(?<![A-Za-z0-9])" + re.escape(kw) + r"(?![A-Za-z0-9])", re.IGNORECASE)
+def _script_words(words: list[str]) -> str:
+    """Words in an Indian script as regex alternatives: with their accents as one character or as two, and with any
+    joiner a keyboard puts between two letters, which shows as nothing (BLD-F119)."""
+    forms = dict.fromkeys(
+        f for w in words for f in (w, *(unicodedata.normalize(n, w) for n in ("NFC", "NFD")))
+    )
+    return "|".join("[\u200c\u200d]*".join(map(re.escape, form)) for form in forms)
+
+
+def _keyword(kw: str, script_word_chars: str, script_words_not: list[str]) -> re.Pattern[str]:
+    """A context word: whole when it is plain ASCII; in an Indian script, at the start of a word, which may go on
+    ("खाता" in "खाताधारक", not in "दिखाता"), unless the rules say that word is another one (BLD-F119)."""
+    if kw.isascii():
+        return re.compile(r"(?<![A-Za-z0-9])" + re.escape(kw) + r"(?![A-Za-z0-9])", re.IGNORECASE)
+    return re.compile(
+        f"(?<![{script_word_chars}])(?!{_script_words(script_words_not)})(?:{_script_words([kw])})"
+    )
+
+
+def fold_digits(text: str, rules: Rules | None = None) -> str:
+    """`text` with each digit of an Indian script as its 0-9 ("९८७६" as "9876"), one character for one, so a place in
+    it is the same place in `text` (BLD-F119)."""
+    return text if text.isascii() else text.translate((rules or load_rules()).digits)
 
 
 @lru_cache(maxsize=1)
 def load_rules(path: Path = PATTERNS_FILE) -> Rules:
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     patterns = []
+    script = (str(raw["script_word_chars"]), list(raw["script_words_not"]))
     for p in raw["patterns"]:
         flags = re.IGNORECASE if "i" in str(p.get("flags", "")) else 0
         patterns.append(
@@ -111,7 +136,8 @@ def load_rules(path: Path = PATTERNS_FILE) -> Rules:
                 regex=re.compile(p["regex"], flags),
                 action=p["action"],
                 checksum=p.get("checksum"),
-                context=tuple(_keyword(k) for k in p.get("context", [])),
+                words=tuple(p.get("context", [])),
+                context=tuple(_keyword(k, *script) for k in p.get("context", [])),
                 warn_if_kfin_domain=bool(p.get("warn_if_domain_in_env")),
                 block_if_also=tuple(p.get("block_if_also", [])),
                 log_ok=bool(p.get("log_ok", False)),
@@ -122,6 +148,7 @@ def load_rules(path: Path = PATTERNS_FILE) -> Rules:
         window=int(raw["context_window_chars"]),
         patterns=tuple(patterns),
         log_rules=raw["log_rules"],
+        digits={ord(zero) + i: str(i) for zero in raw["digit_zeros"] for i in range(10)},
     )
 
 
@@ -132,24 +159,31 @@ def _has_context(text: str, start: int, end: int, keywords: tuple[re.Pattern[str
 
 
 def scan(text: str, *, kfin_domains: list[str] | None = None, rules: Rules | None = None) -> list[Match]:
-    """Every personal-data match in `text`, with the action that applies (block or warn)."""
+    """Every personal-data match in `text`, with the action that applies (block or warn). Positions are in `text` as
+    typed. With digits of an Indian script in it, both the text as typed and its copy in 0-9 are read, so a number is
+    found in either and nothing the first finds is lost ("9876500012" with a Hindi digit after it; BLD-F119)."""
     r = rules or load_rules()
     domains = [d.lower() for d in (kfin_domains or [])]
     found: list[Match] = []
+    seen: set[tuple[str, int, int]] = set()
     for p in r.patterns:
-        for m in p.regex.finditer(text):
-            value = m.group(0)
-            digits = re.sub(r"[^0-9]", "", value)
-            if p.checksum == "verhoeff" and not verhoeff_valid(digits):
-                continue
-            if p.checksum == "luhn" and not (13 <= len(digits) <= 19 and luhn_valid(digits)):
-                continue
-            if p.context and not _has_context(text, m.start(), m.end(), p.context, r.window):
-                continue
-            action: Action = p.action
-            if p.warn_if_kfin_domain and value.rsplit("@", 1)[-1].lower() in domains:
-                action = "warn"
-            found.append(Match(p.id, p.label, p.data_type, m.start(), m.end(), action))
+        for read in dict.fromkeys((text, fold_digits(text, r))):
+            for m in p.regex.finditer(read):
+                value = m.group(0)
+                digits = re.sub(r"[^0-9]", "", value)
+                if p.checksum == "verhoeff" and not verhoeff_valid(digits):
+                    continue
+                if p.checksum == "luhn" and not (13 <= len(digits) <= 19 and luhn_valid(digits)):
+                    continue
+                if p.context and not _has_context(read, m.start(), m.end(), p.context, r.window):
+                    continue
+                if (p.id, m.start(), m.end()) in seen:
+                    continue
+                seen.add((p.id, m.start(), m.end()))
+                action: Action = p.action
+                if p.warn_if_kfin_domain and value.rsplit("@", 1)[-1].lower() in domains:
+                    action = "warn"
+                found.append(Match(p.id, p.label, p.data_type, m.start(), m.end(), action))
     ids = {f.pattern_id for f in found}
     by_id = {p.id: p for p in r.patterns}
     return [
