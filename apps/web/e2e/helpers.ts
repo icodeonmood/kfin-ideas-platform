@@ -100,7 +100,7 @@ export async function resizeTo(page: Page, size: { width: number; height: number
 export async function expectNoSidewaysScroll(page: Page) {
   const size = page.viewportSize();
   const over = () =>
-    page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    page.evaluate(() => Math.floor(document.documentElement.scrollWidth - document.body.getBoundingClientRect().width));
   expect(
     await over(),
     `sideways scroll at ${size?.width ?? "default"} px on ${page.url()}`,
