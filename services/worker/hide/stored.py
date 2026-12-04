@@ -14,7 +14,7 @@ non-negotiable 4).
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -199,23 +199,28 @@ def _detected(
     })  # fmt: skip
 
 
-def _spreads(kind: str, value: str) -> bool:
-    return kind != "name" or detect.in_name_tables(value)
+def _elsewhere(kind: str, value: str, shown: Sequence[str] = ()) -> list[str]:
+    """What the idea's other copies are searched for when the rules found `value` in one. Not a name that is no given name and
+    surname in our tables, as the rules take "Groww" beside a number for one; but the full names inside it are ("Sunita Joshi"
+    of "Jaipur Sunita Joshi", BLD-C272). Not what the sharer shows: the title and the rest were made from their words."""
+    if kind != "name":
+        names = [value]
+    else:
+        names = [value] * detect.in_name_tables(value) + detect.names_in(value, shown)
+    return [n for n in names if not any(detect.same_value(s, n) for s in shown)]
 
 
 def _mask_elsewhere(conn: Conn, idea_uuid: str, found: Iterable[tuple[str, str]]) -> int:
-    """Mask in the idea's other copies each (kind, value) the rules found in a link, a file's name or a desk text. Returns
-    how many changed. Left out are a name that is not a given name and a surname in our tables, as the rules take "Groww"
-    beside a number for one, and a value the sharer shows: the title and the rest were made from their words. What the desk
-    or the gatekeeper hid was masked everywhere when it was hidden, and each text is read with it here."""
-    values = [(k, v) for k, v in dict.fromkeys(found) if _spreads(k, v)]
-    if not values:
+    """Mask in the idea's other copies what the rules found in a link, a file's name or a desk text, as (kind, value). Returns
+    how many changed. What the desk or the gatekeeper hid was masked everywhere when it was hidden, and each text is read with
+    it here."""
+    values = list(dict.fromkeys(found))
+    if not any(_elsewhere(kind, value) for kind, value in values):
         return 0
     shown = desk._sharer_shows(conn, core.idea_row(conn, idea_uuid), desk._hidden_rows(conn, idea_uuid))
+    look_for = dict.fromkeys((kind, v) for kind, value in values for v in _elsewhere(kind, value, shown))
     return sum(
-        desk._sweep(conn, idea_uuid, value, kind, found_by="patterns").copies
-        for kind, value in values
-        if not any(detect.same_value(s, value) for s in shown)
+        desk._sweep(conn, idea_uuid, v, kind, found_by="patterns", names=False).copies for kind, v in look_for
     )
 
 
@@ -274,13 +279,10 @@ def idea_lines(conn: Conn, idea_uuid: str, unopened: Callable[[str], None]) -> t
                 break
             # What is carried is looked for in every line already, but not a second name hidden beside a carried one.
             also.update(
-                {
-                    f.value: (f.kind, f.found_by)
-                    for f in found
-                    if f.found_by == "patterns"
-                    and (f.kind == "name" or not f.carried)
-                    and _spreads(f.kind, f.value)
-                }
+                (value, (f.kind, f.found_by))
+                for f in found
+                if f.found_by == "patterns" and (f.kind == "name" or not f.carried)
+                for value in _elsewhere(f.kind, f.value, shown)
             )
         else:
             raise LookupError("idea_lines_unsettled")

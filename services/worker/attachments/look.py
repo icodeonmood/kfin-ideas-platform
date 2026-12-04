@@ -119,8 +119,8 @@ def _load(conn: Conn, att_id: str, *, lock: bool = False) -> dict[str, Any] | No
 
 def _sought(conn: Conn, idea_uuid: str) -> list[hide_desk.HiddenValue]:
     """What a file is read for: what is hidden on the idea now, but of the names only the rules found just those in our name
-    tables. The rules take "Groww" beside a number for a name, and such a one is not looked for in a new file either
-    (`hide.core.carried_values`)."""
+    tables, also inside a longer find ("Sunita Joshi" of "Jaipur Sunita Joshi", BLD-C272). The rules take "Groww" beside a
+    number for a name, and such a one is not looked for in a new file either (`hide.core.carried_values`)."""
     return [
         v
         for v in hide_desk.hidden_now(conn, idea_uuid).values

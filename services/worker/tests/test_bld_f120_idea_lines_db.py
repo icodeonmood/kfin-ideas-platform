@@ -279,6 +279,27 @@ def test_bld_f120_a_name_found_in_one_line_is_hidden_in_the_others_and_so_is_the
     assert it.run() == pass_counts()
 
 
+@pytest.mark.parametrize("shown", [False, True], ids=["hidden", "shown"])
+def test_bld_f120_a_name_found_with_the_place_before_it_is_hidden_without_it_in_the_others(
+    hdb: Any, shown: bool
+) -> None:
+    """The rules read "Jaipur Sunita Joshi 62…" as one name (BLD-C272). Not where the sharer shows "Sunita Joshi"."""
+    db = hdb
+    phone, masked = a_phone()
+    it = Idea(db, {"title": f"{NAME} is kept waiting", "summary": f"Jaipur {NAME} {phone}"})
+    if shown:
+        _, out = message(db, it.id, it.uid, f"Folio {digits(7)}/89 belongs to {NAME}.")
+        (row,) = [d for d in out.details if d["kind"] == "name"]
+        show(db, it.id, str(row["id"]), reason="made_up_example", by=it.uid)
+
+    it.run()
+
+    now = it.texts()
+    assert now["title"] == f"{NAME if shown else mask('name', NAME)} is kept waiting"
+    assert NAME not in now["summary"] and now["summary"].endswith(masked)
+    assert it.run()["details"] == 0
+
+
 def test_bld_f120_a_word_that_is_no_persons_name_is_hidden_in_its_own_line_alone(hdb: Any) -> None:
     db = hdb
     folio = in_script(f"{digits(7)}/89")
