@@ -439,7 +439,7 @@ def own_lines(conn: Conn, idea_uuid: str) -> str:
     """What everyone can read of an idea, as it is now: its title, its summary and the line about what its sharer looks
     for. A draft's title and summary are in its panel. Its previews and the reasons of its matches are made from these."""
     row = conn.execute(
-        "SELECT i.title, coalesce(i.summary, i.canvas->>'neutral_summary') AS summary, i.helper_text, "
+        "SELECT i.title, coalesce(nullif(i.summary, ''), i.canvas->>'neutral_summary') AS summary, i.helper_text, "
         "CASE WHEN i.status = 'draft' THEN p.value END AS panel FROM ideas i "
         "LEFT JOIN idea_parts p ON p.idea_uuid = i.id AND p.key = 'title' WHERE i.id = %s",
         (idea_uuid,),
@@ -1048,15 +1048,21 @@ def _shown(conn: Conn, idea: dict[str, Any], by: str | None) -> list[tuple[dict[
 
 
 def _hidden_rows(conn: Conn, idea_uuid: str) -> list[tuple[str, HiddenValue]]:
-    """Every hidden detail on the idea with a value, by its vault tag, the desk's first for a tag. `chosen`: the desk hid
-    it, or someone pressed "Hide it" on it (a `hide.rehidden` audit row names it)."""
+    """Every hidden detail on the idea with a value, by its vault tag, the chosen ones first for a tag, the desk's before
+    the others. `chosen`: the desk hid it, or someone pressed "Hide it" on it (a `hide.rehidden` audit row names it).
+
+    The desk hid it only if it hid something on this idea (its `hide.desk_hidden` audit row), outside a team-up text. Its
+    hide on another idea also marks 'reviewer' the ask a draft sent there, kept under the draft, and then the same value
+    typed again in the draft (`core.known_values`). The desk never looked at that draft: what its sharer shows there
+    stays their choice."""
     rows = conn.execute(
-        "SELECT d.vault_tag, d.kind, d.found_by, d.found_by = 'reviewer' OR EXISTS (SELECT 1 FROM audit_log a "
-        "WHERE a.entity = 'idea:' || d.idea_uuid::text AND a.action = 'hide.rehidden' "
-        "AND a.after->>'hidden_id' = d.id::text) AS chosen FROM hidden_details d "
-        "WHERE d.idea_uuid = %s AND d.state = 'hidden' AND d.vault_tag IS NOT NULL "
-        "ORDER BY d.vault_tag, d.found_by <> 'reviewer', d.kind, d.found_by",
-        (idea_uuid,),
+        "SELECT vault_tag, kind, found_by, desks OR EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = %(entity)s "
+        "AND a.action = 'hide.rehidden' AND a.after->>'hidden_id' = d.id::text) AS chosen FROM ("
+        "SELECT *, found_by = 'reviewer' AND source <> 'teamup' AND EXISTS (SELECT 1 FROM audit_log "
+        "WHERE entity = %(entity)s AND action = 'hide.desk_hidden') AS desks FROM hidden_details "
+        "WHERE idea_uuid = %(idea)s AND state = 'hidden' AND vault_tag IS NOT NULL) d "
+        "ORDER BY vault_tag, desks DESC, chosen DESC, kind, found_by",
+        {"idea": idea_uuid, "entity": f"idea:{uuid.UUID(idea_uuid)}"},
     ).fetchall()
     if not rows:
         return []
@@ -1070,7 +1076,7 @@ def _hidden_rows(conn: Conn, idea_uuid: str) -> list[tuple[str, HiddenValue]]:
 
 def _sharer_shows(conn: Conn, idea: dict[str, Any], hidden: list[tuple[str, HiddenValue]]) -> list[str]:
     """The values the sharer shows on the idea, without those the review desk hid: its hide wins (BLD-C066)."""
-    desks = [v.value for _, v in hidden if v.found_by == "reviewer"]
+    desks = [v.value for _, v in hidden if v.chosen and v.found_by == "reviewer"]
     return [
         value
         for _, value in _shown(conn, idea, _sharer(idea))
@@ -1081,11 +1087,12 @@ def _sharer_shows(conn: Conn, idea: dict[str, Any], hidden: list[tuple[str, Hidd
 def hidden_now(conn: Conn, idea_uuid: str) -> HiddenNow:
     """Every value with a hidden detail on the idea and none its sharer still shows: a title, a part or a reason made
     from the sharer's words must not hold it. The same value found as two kinds has two vault tags, so values are
-    compared, not tags. Empty when the idea is gone. Never leaves the worker."""
+    compared, not tags; a chosen value is `found_by` whoever chose it, the desk first. Empty when the idea is gone.
+    Never leaves the worker."""
     rows = _hidden_rows(conn, idea_uuid)
     if not rows:
         return HiddenNow((), 0)
-    chosen = [v.value for _, v in rows if v.chosen]
+    chosen = sorted((v for _, v in rows if v.chosen), key=lambda v: v.found_by != "reviewer")
     shown = _sharer_shows(conn, idea_row(conn, idea_uuid), rows)
     by_tag: dict[str, HiddenValue] = {}
     for tag, v in rows:
@@ -1093,11 +1100,11 @@ def hidden_now(conn: Conn, idea_uuid: str) -> HiddenNow:
     hidden: list[HiddenValue] = []
     still_shown = 0
     for v in by_tag.values():
-        was_chosen = any(detect.same_value(v.value, c) for c in chosen)
+        choice = next((c for c in chosen if detect.same_value(v.value, c.value)), None)
         if any(detect.same_value(v.value, s) for s in shown):
-            still_shown += was_chosen
+            still_shown += choice is not None
         else:
-            hidden.append(v._replace(chosen=was_chosen))
+            hidden.append(v._replace(chosen=choice is not None, found_by=(choice or v).found_by))
     return HiddenNow(tuple(sorted(hidden, key=lambda v: -len(v.value))), still_shown)
 
 

@@ -147,7 +147,8 @@ export function EditIdea({
   const [hidden, setHidden] = useState<HiddenDetail[]>([]);
   /** The fields as the page last took them from the server: what differs from these is the person's own change. */
   const taken = useRef<EditState | null>(null);
-  /** Counts the replies that make a read of the page still out an older one: a save's and "Hide it"'s (BLD-C264). */
+  /** Counts the replies that make a read of the page still out an older one: a save's, "Show it"'s and "Hide it"'s
+   * (BLD-C264). */
   const replies = useRef(0);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -231,7 +232,7 @@ export function EditIdea({
     };
   }, [fetchAll, apply]);
 
-  /** The page as it is now: a read overtaken by a save or "Hide it" is asked again, READ_TRIES at most. */
+  /** The page as it is now: a read overtaken by one of those is asked again, READ_TRIES at most. */
   const readPage = useCallback(async (): Promise<EditPageResponse | null> => {
     for (let left = READ_TRIES; left > 0; left -= 1) {
       const before = replies.current;
@@ -277,6 +278,7 @@ export function EditIdea({
     if (!page) return false;
     const r = await api.showHidden(page.ref, id, reason);
     if (r.ok && r.body) {
+      replies.current += 1;
       updateHidden(r.body);
       return true;
     }

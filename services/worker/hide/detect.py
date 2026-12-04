@@ -236,8 +236,11 @@ def value_pattern(value: str) -> re.Pattern[str] | None:
     return re.compile(rf"(?<!{w}){body}(?!{w})", re.IGNORECASE)
 
 
+# What joins the groups of one number: spaces and hyphens. A new line or a tab ends it: a numbered list, a pasted column.
+_GAP = r"(?:-|[^\S\t\n\r\f\v])"
 # A card or an ID in groups of four.
-_IN_FOURS = re.compile(r"(?<![0-9])[0-9]{4}(?:[\s-]{1,3}[0-9]{4}){2,}(?![0-9])")
+_IN_FOURS = re.compile(rf"(?<![0-9])[0-9]{{4}}(?:{_GAP}{{1,3}}[0-9]{{4}}){{2,}}(?![0-9])")
+_DIGIT_BEFORE, _DIGIT_AFTER = re.compile(rf"[0-9]{_GAP}+\Z"), re.compile(rf"{_GAP}+[0-9]")
 
 
 def _in_a_longer_one(text: str, start: int, end: int, value: str, masks: list[tuple[int, int]]) -> bool:
@@ -247,7 +250,7 @@ def _in_a_longer_one(text: str, start: int, end: int, value: str, masks: list[tu
     written = text[start:end]
     if written == _long_number(value) or written.split() == value.strip().strip("-").split():
         return False
-    before, after = re.search(r"[0-9][\s-]+$", text[:start]), re.match(r"[\s-]+[0-9]", text[end:])
+    before, after = _DIGIT_BEFORE.search(text[:start]), _DIGIT_AFTER.match(text[end:])
     if before and after and not any(a <= before.start() < b for a, b in masks):
         return True
     return any(
