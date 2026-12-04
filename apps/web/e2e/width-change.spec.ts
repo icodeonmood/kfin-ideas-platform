@@ -6,7 +6,7 @@
  */
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 
-import { expectNoSeriousAxeIssues, openAccountMenu, signIn } from "./helpers";
+import { expectNoSeriousAxeIssues, openAccountMenu, resizeTo, signIn } from "./helpers";
 import { uniqueWord } from "./unique-word";
 import { personWithFlag, removeFlagRows, sql } from "./variants-lib";
 
@@ -24,22 +24,6 @@ const WORDS =
 
 test.skip(({ viewport }) => viewport?.width !== 1280, "the tests set their own widths");
 
-/** Gives the page a size and waits until it has drawn it: two frames after the page has the width. */
-async function cross(page: Page, size: Size) {
-  await page.setViewportSize(size);
-  await page.evaluate(
-    (width) =>
-      new Promise<void>((drawn) => {
-        const wait = () => {
-          if (window.innerWidth !== width) requestAnimationFrame(wait);
-          else requestAnimationFrame(() => requestAnimationFrame(() => drawn()));
-        };
-        wait();
-      }),
-    size.width,
-  );
-}
-
 /** Types in the box, crosses each width there and back, and looks each time. */
 async function staysThrough(page: Page, box: () => Locator, words: () => string) {
   const sent: string[] = [];
@@ -49,11 +33,11 @@ async function staysThrough(page: Page, box: () => Locator, words: () => string)
       sent.push(`${r.method()} ${new URL(r.url()).pathname}`);
   });
   for (const [from, to] of CROSSINGS) {
-    await cross(page, from);
+    await resizeTo(page, from);
     typed = words();
     await box().fill(typed);
     for (const size of [to, from]) {
-      await cross(page, size);
+      await resizeTo(page, size);
       const where = `at ${size.width} px, typed at ${from.width} px`;
       await expect(box(), where).toBeVisible();
       await expect(box(), where).toHaveValue(typed);
@@ -67,7 +51,7 @@ async function staysThrough(page: Page, box: () => Locator, words: () => string)
  * where Tell it and Check it scroll without any box open: their task bar needs 872 px (on main too; BLD-D048 mends it). */
 async function axeAtEachWidth(page: Page) {
   for (const width of WIDTHS) {
-    await cross(page, { width, height: 740 });
+    await resizeTo(page, { width, height: 740 });
     await expectNoSeriousAxeIssues(page, { sideways: width !== 720 });
   }
 }
@@ -180,7 +164,7 @@ test.describe("typed words stay when the window crosses a width where the layout
       ["Change what happens", "What happens"],
       ["Change how often", "How often"],
     ] as const) {
-      await cross(page, DESK);
+      await resizeTo(page, DESK);
       await page.getByRole("button", { name: change, exact: true }).click();
       const box = () => page.getByRole("textbox", { name: label, exact: true });
       await staysThrough(page, box, some);
