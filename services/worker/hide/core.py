@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses
 import uuid
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -438,11 +439,13 @@ def _hide(
     recheck: bool = False,
     gate: detect.Gate | None = None,
     add_only: bool = False,
+    find: Callable[..., list[detect.Found]] = detect.find,
 ) -> tuple[Hidden, list[dict[str, Any]]]:
     """`hide_into`, also returning the stored rows. `recheck`: a queued re-check, which raises
     `GatekeeperUnavailable` instead of going on without the gatekeeper. `add_only`: no detail is removed; one not
     found again stays as it was, shown or hidden, and is returned with the rest (the names backfill, BLD-C252: with
-    the gatekeeper left out, a detail it found and the person chose to show is not found again)."""
+    the gatekeeper left out, a detail it found and the person chose to show is not found again). `find`: how the text is
+    read; `hide.links.find` for a link's address (BLD-F121)."""
     if source not in DETAIL_SOURCES:
         raise ValueError("unknown hide source")
     idea_row(conn, idea_uuid)
@@ -461,7 +464,7 @@ def _hide(
         lock(conn, idea_uuid)
         before = details_for(conn, idea_uuid, source, source_id)
         known = known_values(conn, idea_uuid, {str(d["vault_tag"]) for d in before if d["vault_tag"]})
-        found = detect.find(conn, text, scope=scope, known=known, gatekeeper=False, gate=gate.finds)
+        found = find(conn, text, scope=scope, known=known, gatekeeper=False, gate=gate.finds)
         by_tag: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for d in before:
             by_tag[str(d["vault_tag"])].append(d)
