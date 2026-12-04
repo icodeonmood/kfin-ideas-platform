@@ -7,6 +7,7 @@ their sentence. It applies every rule each time, and runs once for each set of t
 - r8: a name after a title or initials, "Dr. Ramesh Verma" (BLD-C256, BLD-C259), and one written with ऩ, ऱ or ऴ.
 - r9: a number in the digits of an Indian script, or beside a word like "फोलियो" or "khata" (BLD-F119), and the name
   beside such a number. The addresses of stored links too, as typed and as they read decoded (BLD-F121).
+- r9: what each person hid in their other texts on the idea (BLD-C265), and a message's stored English copy.
 
 How it runs:
 
@@ -176,7 +177,9 @@ def _one(conn: Conn, idea_uuid: str, source: str, source_id: str, owner: str) ->
                 seal=False,
                 add_only=True,
             )
-            return recheck.settle(conn, idea_uuid, source, source_id, words, done.masked, kept, before)
+            return recheck.settle(
+                conn, idea_uuid, source, source_id, words, done.masked, kept, before, by=owner
+            )
     except HideError as gone:
         if gone.status == 404:
             return None  # its idea went meanwhile: nothing to do for it

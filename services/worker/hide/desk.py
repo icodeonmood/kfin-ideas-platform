@@ -44,6 +44,7 @@ from hide.core import (
     HideError,
     _seal_words,
     audit,
+    carried_marks,
     detail_view,
     details_for,
     has_words,
@@ -373,13 +374,22 @@ def _sweep_sealed(
     """One text with the owner's words: a detail per new place, rebuilt from the words. Returns 1 when it changed."""
     details = details_for(conn, idea_uuid, src.source, src.id)
     flipped = False
+
+    def is_value(d: dict[str, Any]) -> bool:
+        s, e = d.get("span_start"), d.get("span_end")
+        return d["state"] == "shown" and s is not None and detect.same_value(value, src.owner_text[s:e])
+
     if found_by == "reviewer" and not again:
         for i, d in enumerate(details):
-            s, e = d.get("span_start"), d.get("span_end")
-            if d["state"] == "shown" and s is not None and detect.same_value(value, src.owner_text[s:e]):
+            if is_value(d):
                 details[i] = _rehide(conn, d, by_desk=True)
                 flipped = True
                 out.rehidden += 1
+    # One shown only against the carrying (BLD-C265) does not hold a sweep off: its place is new to this text, as before.
+    marks = carried_marks(conn, idea_uuid, [d for d in details if is_value(d)])
+    if marks:
+        conn.execute("DELETE FROM hidden_details WHERE id = ANY(%s::uuid[])", (list(marks),))
+        details = [d for d in details if str(d["id"]) not in marks]
     taken = [(int(d["span_start"]), int(d["span_end"])) for d in details if d.get("span_start") is not None]
     new = [
         (s, e)
@@ -1054,7 +1064,8 @@ def _shown(conn: Conn, idea: dict[str, Any], by: str | None) -> list[tuple[dict[
 
 def _hidden_rows(conn: Conn, idea_uuid: str) -> list[tuple[str, HiddenValue]]:
     """Every hidden detail on the idea with a value, by its vault tag, the chosen ones first for a tag, the desk's before
-    the others. `chosen`: the desk hid it, or someone pressed "Hide it" on it (a `hide.rehidden` audit row names it).
+    the others. `chosen`: the desk hid it, or someone pressed "Hide it" on it (a `hide.rehidden` audit row names it), or it
+    was carried from such a detail into this text (a `hide.carried` row says `chosen`, BLD-C265).
 
     The desk hid it only if it hid something on this idea (its `hide.desk_hidden` audit row), outside a team-up text. Its
     hide on another idea also marks 'reviewer' the ask a draft sent there, kept under the draft, and then the same value
@@ -1062,7 +1073,8 @@ def _hidden_rows(conn: Conn, idea_uuid: str) -> list[tuple[str, HiddenValue]]:
     stays their choice."""
     rows = conn.execute(
         "SELECT vault_tag, kind, found_by, desks OR EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = %(entity)s "
-        "AND a.action = 'hide.rehidden' AND a.after->>'hidden_id' = d.id::text) AS chosen FROM ("
+        "AND (a.action = 'hide.rehidden' OR (a.action = 'hide.carried' AND a.after->>'chosen' = 'true')) "
+        "AND a.after->>'hidden_id' = d.id::text) AS chosen FROM ("
         "SELECT *, found_by = 'reviewer' AND source <> 'teamup' AND EXISTS (SELECT 1 FROM audit_log "
         "WHERE entity = %(entity)s AND action = 'hide.desk_hidden') AS desks FROM hidden_details "
         "WHERE idea_uuid = %(idea)s AND state = 'hidden' AND vault_tag IS NOT NULL) d "
@@ -1080,12 +1092,15 @@ def _hidden_rows(conn: Conn, idea_uuid: str) -> list[tuple[str, HiddenValue]]:
 
 
 def _sharer_shows(conn: Conn, idea: dict[str, Any], hidden: list[tuple[str, HiddenValue]]) -> list[str]:
-    """The values the sharer shows on the idea, without those the review desk hid: its hide wins (BLD-C066)."""
+    """The values the sharer shows on the idea, without those the review desk hid: its hide wins (BLD-C066). And without
+    those shown only against the carrying (`core.carried_marks`): that keeps one text as it is and opens nothing else."""
     desks = [v.value for _, v in hidden if v.chosen and v.found_by == "reviewer"]
+    shown = _shown(conn, idea, _sharer(idea))
+    marks = carried_marks(conn, str(idea["id"]), [d for d, _ in shown])
     return [
         value
-        for _, value in _shown(conn, idea, _sharer(idea))
-        if not any(detect.same_value(d, value) for d in desks)
+        for d, value in shown
+        if str(d["id"]) not in marks and not any(detect.same_value(x, value) for x in desks)
     ]
 
 

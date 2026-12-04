@@ -22,6 +22,9 @@ _CAPTURE = io.StringIO()
 def pytest_configure(config: pytest.Config) -> None:
     from core import logging as klog
 
+    # Without the policy's filter, and added before the worker's own handler (`core.logging.configure`), on purpose: it
+    # gets a refused record before that handler raises, so a refusal that some `except` swallowed still fails the run
+    # (BLD-A261).
     handler = logging.StreamHandler(_CAPTURE)
     handler.setFormatter(klog._JsonFormatter())
     logging.getLogger().addHandler(handler)

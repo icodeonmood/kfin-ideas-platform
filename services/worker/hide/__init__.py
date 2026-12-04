@@ -59,7 +59,9 @@ take it first too. Two transactions that take the two kinds of lock in opposite 
       `Hidden.receipt` ("Hid 3 personal details from everyone but you: Folio ••••89, PAN ••••4F, Phone ••••10.").
     Re-running it on an edited message keeps each detail's id while its value is still there, and keeps the
     person's "Show it" for that value. Values a reviewer hid on the idea are hidden in every new text, as whole
-    words in any case. Lane F's conversation: `source="conversation"`, `source_id` = the conversation_entries id,
+    words in any case. What `by` chose to hide in another of their texts on the idea is hidden in this one too, and so
+    is a name the rules found there when it is a given name and a surname in our tables (BLD-C265), unless they show it
+    now; so `by` is always the person who typed this text. Lane F's conversation: `source="conversation"`, `source_id` = the conversation_entries id,
     `by` = the author's users.id. The sealed words are keyed by `core.sealed_key`: row ids and ids that start with
     the idea's uuid as they are, any other id under the idea's uuid (BLD-C066). When the gatekeeper cannot run,
     the text goes on with the patterns and names, `hide.gatekeeper_skipped` is audited and a re-check is queued
@@ -72,9 +74,11 @@ take it first too. Two transactions that take the two kinds of lock in opposite 
     many `hidden_details` rows were removed. Takes the advisory lock first; call it in the transaction that removes
     the text, before your own row locks. Logged and audited (`hide.forgotten`) with IDs and counts only.
 
-`preview(conn, text, *, idea_uuid=None) -> Hidden`
-    Spans while the person types: patterns, names and the idea's hidden values, no model call, nothing stored.
-    It has no HTTP route: A-API names none, and lane C's draft (its message path and channels) is its only caller.
+`preview(conn, text, *, idea_uuid=None, by=None) -> Hidden`
+    The masked copy of a text with no row of its own: patterns, names, the idea's hidden values and, with `by` (who typed
+    it), what they hid in their other texts on the idea. No model call, nothing stored. It has no HTTP route: A-API names
+    none, and lane C's draft is its only caller, for a message's English copy and an email's subject and thread. Until
+    BLD-C265 the draft hid numbers only in those.
 
 Offsets in `Hidden.spans` count code points (Python's). The browser counts UTF-16 units: the web edge converts spans
 on the way out (`apps/web/src/server/hide-offsets.ts`), and the desk's "Hide this" sends `units: "utf16"`, which
