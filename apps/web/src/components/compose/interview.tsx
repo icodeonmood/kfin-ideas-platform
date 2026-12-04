@@ -14,13 +14,14 @@
  * The words in the box are kept by the screen, not here (BLD-D047): the card stands in the conversation on a desk and in
  * the sheet on a phone, so a window that crosses the phone's width puts up a new card with the same words.
  */
-import { useEffect, useId, useRef } from "react";
+import { useId, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
 import { FieldMsg } from "@/components/ui/field";
 import { hasValue, type Live } from "@/lib/compose/live";
 import { kindNoun } from "@/lib/compose/hidden";
 import { INTERVIEW_QUESTIONS, type InterviewQuestion } from "@/lib/flags";
+import { useKeepCursor } from "@/lib/keep-cursor";
 
 export const INTERVIEW_COPY = {
   intro: "Tell it in your words first. Then three short questions, each one skippable.",
@@ -139,9 +140,7 @@ export function InterviewCard({
   const offer =
     suggestion && question === "often" && !asBusiness && text.trim() !== suggestion ? suggestion : null;
 
-  useEffect(() => {
-    if (focusOnShow) input.current?.focus();
-  }, [focusOnShow]);
+  useKeepCursor(input, `answer:${question}`, focusOnShow);
 
   const next = () => {
     if (busy) return;
