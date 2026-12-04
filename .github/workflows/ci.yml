@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  TO: "12760b3f61ce4a231a105492a13de6ea5be32dd0"
+  TO: "1796c4b22dfd55f9634d3b796ffa2461604db82e"
   OUTCOMES: db/migrations/20261122300900_suggestion_outcomes.sql
 
 jobs:
@@ -282,6 +282,10 @@ jobs:
           python3 -I -m py_compile "$RUNNER_TEMP/texts.py" "$RUNNER_TEMP/stub.py" && echo "both compile"
           cat > "$RUNNER_TEMP/reads.sh" <<'SH'
           # IT's reads for r9's pack, word for word but for the container's name.
+          echo "== read: Hide it after Show it"
+          docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -c "SELECT count(*) AS hidden_again, count(DISTINCT a.entity) AS ideas, count(DISTINCT a.entity) FILTER (WHERE i.idea_id IS NOT NULL) AS already_sent, to_char(min(a.at) AT TIME ZONE 'Asia/Kolkata', 'DD Mon HH24:MI') AS first_ist, to_char(max(a.at) AT TIME ZONE 'Asia/Kolkata', 'DD Mon HH24:MI') AS last_ist FROM audit_log a LEFT JOIN ideas i ON a.entity = 'idea:' || i.id::text WHERE a.action = 'hide.rehidden'"
+          echo "== read: files in the client list"
+          docker exec kfin-ideas-uat-rehearsal-worker-1 sh -c 'cd "$COMPANY_REPO_PATH/taxonomy" && echo "client files: $(ls clients | grep -c "^CLI-"), glossary files: $(ls glossary | grep -c "^GL-")"'
           echo "== read: how many ideas the sweep will look at"
           docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -c "WITH acted AS ( SELECT i.id, bool_or(a.action = 'hide.rehidden') AS again, bool_or(a.action = 'hide.desk_hidden') AS desk FROM audit_log a JOIN ideas i ON a.entity = 'idea:' || i.id::text WHERE a.action IN ('hide.rehidden', 'hide.desk_hidden') GROUP BY i.id ), kept AS ( SELECT p.idea_uuid, m FROM idea_parts p CROSS JOIN LATERAL jsonb_array_elements( CASE WHEN jsonb_typeof(p.value) = 'array' THEN p.value ELSE '[]'::jsonb END) m WHERE p.key = 'similar' ), previewed AS ( SELECT DISTINCT i.id FROM kept JOIN ideas i ON i.idea_id = kept.m->'idea'->>'id' WHERE EXISTS (SELECT 1 FROM hidden_details d WHERE d.idea_uuid = i.id AND d.state = 'hidden' AND d.vault_tag IS NOT NULL) ) SELECT (SELECT count(*) FROM acted WHERE again) AS ideas_hidden_again, (SELECT count(*) FROM acted WHERE desk) AS ideas_desk_hidden, (SELECT count(*) FROM previewed) AS ideas_in_a_list, (SELECT count(*) FROM (SELECT id FROM acted UNION SELECT id FROM previewed) x) AS ideas_in_all, (SELECT count(DISTINCT idea_uuid) FROM kept WHERE m ? 'my_request' OR m->'idea' ?| ARRAY['compare', 'compare_with']) AS lists_to_clean"
           echo "== read: numbers written in Hindi that are still readable"
