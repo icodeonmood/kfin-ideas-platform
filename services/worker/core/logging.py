@@ -129,8 +129,7 @@ class Log:
         if not event_name_ok(event):
             if _strict():
                 raise LogPolicyError("log event must be a dotted snake_case name")
-            fields = {"original_event_dropped": True}
-            event = "log.event_dropped"
+            event, fields = "log.event_dropped", {}
         clean, dropped = _clean(fields)
         if dropped:
             if _strict():

@@ -13,14 +13,14 @@ from __future__ import annotations
 import io
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import generators as g
 import pytest
 
 from core import logging as klog
-from pii.log_rules import scan_log_line
+from pii.log_rules import event_name_ok, scan_log_line
 
 WORDS = "Nominee forms are slow"
 
@@ -189,6 +189,7 @@ def test_bld_a261_our_own_lines_stay_exactly_the_same(monkeypatch: pytest.Monkey
     if env == "uat":
         log.info("scan.done", title=WORDS, idea_id="IDEA-2026-000001", shape={"a": 1})
         log.info(WORDS, job_id=4)
+        assert made[-1].getMessage() == "log.event_dropped" and made[-1].fields == {}
     assert len(made) == (5 if env == "uat" else 3)
     before, now = io.StringIO(), io.StringIO()
     plain = logging.StreamHandler(before)
@@ -221,3 +222,35 @@ def test_bld_a261_the_worker_writes_through_this_handler(monkeypatch: pytest.Mon
     finally:
         monkeypatch.undo()
         klog.configure("INFO")
+
+
+@pytest.mark.parametrize("form", ["{0}", "call.{0}", "saved_{0}"])
+def test_bld_a261_a_message_that_holds_a_phone_number_is_no_event(
+    monkeypatch: pytest.MonkeyPatch, form: str
+) -> None:
+    """Lane F's find: a bare phone number has the shape of an event name, and was written as one, by `Log` too."""
+    mobile = g.mobile(g.default_rng(11)).replace(" ", "").replace("+91", "")
+    message = form.format(mobile)
+    monkeypatch.setenv("APP_ENV", "uat")
+    plain, ours, filled = Own(), Own(), Own()
+    plain.logger.info(message, extra={"fields": {"job_id": 4}})
+    filled.logger.info(form.format("%s"), mobile, extra={"fields": {"job_id": 4}})
+    log = klog.Log("test.bld_a261")
+    log._logger = ours.logger
+    log.info(message, job_id=4)
+    for own in (plain, filled, ours):
+        assert own.line()["event"] == "log.event_dropped"
+        assert mobile not in own.stream.getvalue()
+    monkeypatch.setenv("APP_ENV", "dev")
+    calls: list[Callable[[], None]] = [
+        lambda: Own().logger.info(message, extra={"fields": {"job_id": 4}}),
+        lambda: log.info(message, job_id=4),
+    ]
+    for call in calls:
+        with pytest.raises(klog.LogPolicyError) as refused:
+            call()
+        assert mobile not in str(refused.value)
+
+
+def test_bld_a261_an_event_name_is_one_whole_name() -> None:
+    assert event_name_ok("scan.done") and not event_name_ok("scan.done\n") and not event_name_ok("")

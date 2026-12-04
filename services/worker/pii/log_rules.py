@@ -60,7 +60,8 @@ def field_name_ok(name: object) -> bool:
 
 
 def event_name_ok(event: str) -> bool:
-    return bool(_compiled()[2].match(event))
+    """A dotted snake_case name with no personal data in it: a bare phone number has that shape too (BLD-A261)."""
+    return _compiled()[2].fullmatch(event) is not None and not value_patterns(event)
 
 
 @lru_cache(maxsize=1)
