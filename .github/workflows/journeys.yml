@@ -38,7 +38,7 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
 
       - name: Install dependencies
-        # BLD-A262: usually about a minute; the slowest that passed took 9 min 26 s. A download that hangs fails here.
+        # BLD-A262: usually about a minute; the slowest that passed took 10 min 48 s. A download that hangs fails here.
         timeout-minutes: 15
         run: |
           cd services/worker && uv sync --frozen
