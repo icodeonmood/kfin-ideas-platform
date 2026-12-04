@@ -244,6 +244,37 @@ def test_bld_c265_a_mask_in_a_copy_counts_as_the_detail_it_stands_for(text: str,
     assert _names(text, masked=True) == names
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Phone ••••9876543210 is mine.",
+        "Phone ••••91 98765 43210 is mine.",
+        "Call 9876543210 98765 43210 Kiran Raxqzv Phone ••••10",
+        "Email ••••4F 12345678/89 and phone 98765 43210",
+        "Folio ••••Sunita Joshi rang from 9876543210.",
+        "Name ••••रवि शर्मा ने 9876543210 से फोन किया।",
+        "Name ••••9876543210after six.",
+    ],
+)
+def test_bld_c265_a_mask_never_keeps_readable_what_was_hidden_beside_it_before(text: str) -> None:
+    """Lane B's case: four dots someone typed against a value look like a mask. And a name the rules read together with the
+    mask after it ("Kiran Raxqzv Phone ••••10") is hidden up to the mask."""
+
+    def hidden(masked: bool) -> set[int]:
+        found = detect.find(None, text, gatekeeper=False, directory=PEOPLE, masked=masked)
+        return {at for f in found for at in range(f.start, f.end)}
+
+    masks = {at for m in detect._masks_in(text) for at in range(m.start, m.end)}
+    before = hidden(masked=False) - masks
+    assert before and {at for at in before if not text[at].isspace()} <= hidden(masked=True)
+
+
+def test_bld_c265_a_masked_number_typed_against_a_word_is_still_a_mask() -> None:
+    """ "9876543210after six" is stored as "Phone ••••10after six"."""
+    text = "Phone ••••10after six, Kiran Raxqzv called."
+    assert _names(text, masked=True) == ["Kiran Raxqzv"]
+
+
 def test_bld_c265_nothing_changes_in_a_text_with_no_mask_in_it() -> None:
     for text in (f"Folio 12345678/89 belongs to {NAME}. Groww replied.", f"{NAME} called about Groww."):
         assert _names(text, masked=True) == _names(text)

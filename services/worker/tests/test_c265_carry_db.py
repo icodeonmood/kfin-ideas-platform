@@ -847,13 +847,12 @@ def test_bld_c265_a_place_carried_first_and_found_here_later_counts_as_found_her
         _typed_again(db, iid, uid, mid, _beside(NAME))
     out = _typed_again(db, iid, uid, mid, f"{NAME} asked Thangaraj Muthusamy about the refund.")
     assert out == f"{MASKED} asked {mask('name', 'Thangaraj Muthusamy')} about the refund."
+    (hid,) = [str(d["id"]) for d in details_for(db, iid, "message", mid) if d["masked"] == MASKED]
     for action in ("hide.carried", "hide.found_here"):
         rows = db.execute(
             "SELECT actor, after FROM audit_log WHERE action = %s AND entity = %s", (action, f"idea:{iid}")
         ).fetchall()
-        assert [(r["actor"], r["after"]["hidden_id"]) for r in rows] == [
-            (f"user:{uid}", str(_detail(db, iid, mid)["id"]))
-        ]
+        assert [(r["actor"], r["after"]["hidden_id"]) for r in rows] == [(f"user:{uid}", hid)]
 
 
 def test_bld_c265_the_re_check_does_not_spread_a_carried_name_to_a_colleagues_text(hdb: Any) -> None:
@@ -926,7 +925,8 @@ def test_bld_c265_the_re_check_of_an_older_message_hides_it_there_and_keeps_what
     hidden, shown = made_up_name(), made_up_name()
     uid, code = person(db)
     iid = idea(db, code)
-    old, _ = message(db, iid, uid, f"{hidden} and {shown} came to the branch.")
+    # In two sentences: "Hide it" below masks the first name here too, and a detail hides a name beside it, as before.
+    old, _ = message(db, iid, uid, f"{hidden} came to the branch. We told {shown} to wait.")
     assert hidden in masked_message(db, old)  # nobody has hidden anything yet
     _chosen(db, iid, uid, hidden, seq=2)
     other = _found(db, iid, uid, shown, seq=3)
@@ -934,6 +934,6 @@ def test_bld_c265_the_re_check_of_an_older_message_hides_it_there_and_keeps_what
 
     recheck.run(db, {"idea_uuid": iid, "source": "message", "source_id": old, "by": uid})
 
-    assert masked_message(db, old) == f"{mask('name', hidden)} and {shown} came to the branch."
+    assert masked_message(db, old) == f"{mask('name', hidden)} came to the branch. We told {shown} to wait."
     assert _detail(db, iid, old)["state"] == "hidden"
     assert shown in masked_message(db, other)
