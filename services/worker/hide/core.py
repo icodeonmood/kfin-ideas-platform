@@ -213,6 +213,8 @@ def layout(owner: str, details: list[dict[str, Any]]) -> tuple[str, list[Seg]]:
         key=lambda d: int(d["span_start"]),
     ):
         s, e = int(d["span_start"]), int(d["span_end"])
+        if d["state"] == "hidden" and s < pos < e:
+            s = pos  # it starts inside the one before it: what is left of it is hidden too (BLD-F121)
         if s < pos or e > len(owner) or e <= s:
             continue  # a stale or overlapping span never breaks the copy
         plain = owner[pos:s]
