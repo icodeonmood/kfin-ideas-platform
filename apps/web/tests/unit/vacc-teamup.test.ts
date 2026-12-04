@@ -173,15 +173,13 @@ describe("V-ACC.teamup/4: Waiting for Ravi with Withdraw on the cards; the previ
   it("V-ACC.teamup/4 S-05: the similar idea's tile on Check it", async () => {
     await show(
       createElement(SimilarGrid, {
-        draftId: "0b6f7a52-3c1e-4d7a-9f00-1a2b3c4d5e6f",
         draftTitle: "Investors call to ask why a redemption was rejected",
         draftSummary: "The rejection SMS only gives a code, such as R07.",
         load: { state: "ok", matches: [MATCH] },
         merge: null,
         keptSeparate: false,
         onShowAgain: () => undefined,
-        onSent: () => undefined,
-        onWithdrawn: () => undefined,
+        onTeamUp: () => undefined,
         onWithdraw: async () => undefined,
       }),
     );
@@ -196,15 +194,13 @@ describe("V-ACC.teamup/4: Waiting for Ravi with Withdraw on the cards; the previ
   async function openPreview() {
     await show(
       createElement(SimilarGrid, {
-        draftId: "0b6f7a52-3c1e-4d7a-9f00-1a2b3c4d5e6f",
         draftTitle: "Investors call to ask why a redemption was rejected",
         draftSummary: "",
         load: { state: "ok", matches: [MATCH] },
         merge: null,
         keptSeparate: false,
         onShowAgain: () => undefined,
-        onSent: () => undefined,
-        onWithdrawn: () => undefined,
+        onTeamUp: () => undefined,
         onWithdraw: async () => undefined,
       }),
     );
