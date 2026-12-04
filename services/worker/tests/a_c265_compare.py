@@ -10,8 +10,8 @@ for a, b in zip(old, new, strict=True):
     for i, (x, y) in enumerate(zip(a["steps"], b["steps"], strict=True)):
         assert (x["op"], x["slot"], x["text"]) == (y["op"], y["slot"], y["text"])
         steps += 1
-        if x["op"] in ("desk", "hide") and x["did"] and not y["did"]:
-            parted += 1  # pressed before, nothing to press on after: the two are no longer the same story
+        if (x["op"] in ("desk", "hide") and x["did"] and not y["did"]) or (x["op"] == "show" and y["did"] and not x["did"]):
+            parted += 1  # one side had nothing to press on ("Show it" on what only one had hidden too): no longer one story
             examples.append(("parted", a["case"], i))
             break
         bad = [
