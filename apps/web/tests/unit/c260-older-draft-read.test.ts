@@ -138,6 +138,9 @@ let holdReplies: boolean;
 let replies: (() => void)[];
 /** True while another device is the draft's editor: a change from here is refused until this one opens it again. */
 let onAnotherDevice: boolean;
+/** The same for a message, and what "Hide it" changes on the draft besides the detail itself (BLD-C264). */
+let holdSends: boolean;
+let onHide: () => void;
 const ELSEWHERE = "This draft is open on your phone. Carry on here?";
 
 async function reply(body: unknown) {
@@ -156,6 +159,8 @@ beforeEach(() => {
   holdReplies = false;
   replies = [];
   onAnotherDevice = false;
+  holdSends = false;
+  onHide = () => undefined;
   const mem = new Map<string, string>();
   const store = {
     getItem: (k: string) => mem.get(k) ?? null,
@@ -196,10 +201,13 @@ beforeEach(() => {
       if (method === "POST" && url === `/api/drafts/${DRAFT}/messages`) {
         tell(String(body.text));
         server.draft = { ...server.draft, run: { id: "r-2", state: "running" } };
-        return new Response(
-          JSON.stringify({ run_id: "r-2", draft: server.draft, message: server.draft.messages.at(-1) }),
-          { status: 200 },
-        );
+        const sent = JSON.stringify({
+          run_id: "r-2",
+          draft: server.draft,
+          message: server.draft.messages.at(-1),
+        });
+        if (holdSends) await new Promise<void>((go) => replies.push(go));
+        return new Response(sent, { status: 200 });
       }
       if (method === "PATCH" && url === `/api/drafts/${DRAFT}/parts/area`) {
         const area = { state: "pinned" as const, value: String(body.value) };
@@ -209,7 +217,8 @@ beforeEach(() => {
       if (method === "POST" && url.startsWith(`/api/drafts/${DRAFT}/hidden/h-1/`)) {
         const state = url.endsWith("/show") ? ("shown" as const) : ("hidden" as const);
         const detail = { ...server.draft.hidden[0]!, state };
-        server.draft = { ...server.draft, hidden: [detail] };
+        server.draft = { ...server.draft, hidden: [detail, ...server.draft.hidden.slice(1)] };
+        if (state === "hidden") onHide();
         return new Response(JSON.stringify(detail), { status: 200 });
       }
       return new Response(JSON.stringify({ error: { code: "not_found", message: "Not here." } }), {
@@ -280,6 +289,7 @@ async function release() {
 /** The reply to the person's answer or change, held until now. */
 async function releaseReplies() {
   holdReplies = false;
+  holdSends = false;
   await act(async () => {
     for (const go of replies.splice(0)) go();
   });
@@ -711,5 +721,127 @@ describe("S-04B: Continue that draft, when the draft is open on another device (
     expect(text()).toContain(TITLE);
     expect(reads).toBe(before + 1);
     expect(FakeStream.all).toHaveLength(1);
+  });
+});
+
+describe("S-04B, L-HIDE.rules/6: after Hide it the screen shows what the server hid with it (BLD-C264)", () => {
+  const NAMED = "Refunds for Kiran Rao are late";
+  const MASKED = "Refunds for Name ••••ao are late";
+  const detail = (id: string, state: "shown" | "hidden") =>
+    ({
+      id,
+      kind: "name",
+      masked: "Name ••••ao",
+      state,
+      reason: "made_up_example",
+    }) as Draft["hidden"][number];
+  const titled = (value: string): Draft["parts"] => ({
+    ...server.draft.parts,
+    title: { state: "filled", value },
+  });
+  const named = (name: string) =>
+    [...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === name);
+
+  /** A finished draft whose title has the name, shown in two places of the person's words. */
+  async function open() {
+    server.draft = {
+      ...server.draft,
+      parts: { ...filled, title: { state: "filled", value: NAMED } },
+      hidden: [detail("h-1", "shown"), detail("h-2", "shown")],
+      ready: true,
+      run: { id: "r-1", state: "done" },
+    };
+    onHide = () => {
+      const hidden = server.draft.hidden.map((h) => ({ ...h, state: "hidden" as const }));
+      server.draft = { ...server.draft, hidden, parts: titled(MASKED) };
+    };
+    await mount(false);
+    act(() => (host.querySelector(".hidb") as HTMLButtonElement).click());
+    expect(text()).toContain(NAMED);
+    expect(named("Hide it")).toHaveLength(2);
+  }
+  async function hideIt() {
+    await act(async () => named("Hide it")[0]!.click());
+    await settle();
+  }
+
+  it("the title and the person's other place of the value read as hidden", async () => {
+    await open();
+    const before = reads;
+    await hideIt();
+    expect(reads).toBe(before + 1);
+    expect(text()).toContain(MASKED);
+    expect(text()).not.toContain("Kiran Rao");
+    expect(named("Hide it")).toHaveLength(0);
+    expect(named("Show it")).toHaveLength(2);
+  });
+
+  it("what the person is typing stays, in the box and in a part that is open", async () => {
+    await open();
+    const box = host.querySelector("textarea")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, ANSWER);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => button("Change Area")!.click());
+    holdReads = true;
+    await hideIt();
+    type(host.querySelector(".ed input") as HTMLInputElement, "Operations");
+    await release();
+    expect(text()).toContain(MASKED);
+    expect((host.querySelector(".ed input") as HTMLInputElement).value).toBe("Operations");
+    expect(host.querySelector("textarea")!.value).toBe(ANSWER);
+  });
+
+  it("a title opened before Hide it and left as it was is not saved back with the name", async () => {
+    await open();
+    act(() => button("Change the title")!.click());
+    expect((host.querySelector(".ed input") as HTMLInputElement).value).toBe(NAMED);
+    await hideIt();
+    await act(async () => button("Done")!.click());
+    await settle();
+    const sent = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "PATCH");
+    expect(sent).toEqual([]);
+    expect(host.querySelector(".ed")).toBeNull();
+    expect(text()).toContain(MASKED);
+    expect(text()).not.toContain("Kiran Rao");
+  });
+
+  it.each(["a part changed by hand", "a message"])(
+    "%s sent just before Hide it, whose reply lands after it: the name does not come back",
+    async (what) => {
+      await open();
+      if (what === "a message") {
+        holdSends = true;
+        await send(ANSWER);
+      } else {
+        holdReplies = true;
+        await changeArea("Operations");
+      }
+      await hideIt();
+      expect(text()).not.toContain("Kiran Rao");
+      holdReads = true;
+      await releaseReplies();
+      expect(text()).not.toContain("Kiran Rao"); // at once, not only when the draft has been read again
+      expect(named("Hide it")).toHaveLength(0);
+      await release();
+      expect(text()).not.toContain("Kiran Rao");
+      expect(text()).toContain(what === "a message" ? ANSWER : "Operations");
+      if (what === "a message") expect(FakeStream.all.at(-1)!.url).toContain("run=r-2"); // still followed
+    },
+  );
+
+  it("shown again on another device: the next read of the draft is believed", async () => {
+    await open();
+    await hideIt();
+    server.draft = {
+      ...server.draft,
+      hidden: [detail("h-1", "shown"), detail("h-2", "hidden")],
+      parts: titled(NAMED),
+    };
+    await act(async () => (sheet.options as TeamUp).onSent!(SENT));
+    await settle();
+    expect(text()).toContain(NAMED);
+    expect(named("Hide it")).toHaveLength(1);
   });
 });

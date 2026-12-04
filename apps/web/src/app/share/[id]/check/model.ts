@@ -28,6 +28,9 @@ export function sortingCount(s: SortingResponse | null): number {
   return [s.affects.value?.length, s.kind.value, s.area.value, s.brings.value?.length].filter(Boolean).length;
 }
 
+/** How often a read that something newer overtook is asked again, as on Tell it (BLD-C260, BLD-C264). */
+export const READ_TRIES = 5;
+
 // ---------------------------------------------------------------------------------------------------------------
 // The order of the parts: flag S2 "Check first" (P-DECISIONS.experiments, L-SIMILAR "Flag S2"; BLD-C176)
 // ---------------------------------------------------------------------------------------------------------------

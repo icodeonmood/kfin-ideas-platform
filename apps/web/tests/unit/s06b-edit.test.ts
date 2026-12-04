@@ -188,7 +188,7 @@ const CONFIG: ConfigResponse = {
   declaration: { version: "1pc-2026-11", submit: "", save: DECL },
 };
 
-type Answer = { status?: number; body?: unknown; fail?: boolean };
+type Answer = { status?: number; body?: unknown; fail?: boolean; hold?: Promise<void> };
 type Route = (method: string, url: string, body: unknown) => Answer | undefined;
 
 let calls: Array<{ method: string; url: string; body: unknown }>;
@@ -207,6 +207,7 @@ function serve(routes: Route[]) {
       for (const r of routes) {
         const a = r(method, url, body);
         if (!a) continue;
+        if (a.hold) await a.hold; // a reply still on its way
         if (a.fail) throw new TypeError("Failed to fetch");
         const status = a.status ?? 200;
         return { ok: status >= 200 && status < 300, status, json: async () => a.body };
@@ -611,6 +612,107 @@ describe("S-06B screen: hidden details (C-HIDDEN, L-HIDE.rules/6)", () => {
       all('[role="alert"]').some((a) => text(a) === "The review desk hid this, so it stays hidden."),
     ).toBe(true);
     expect(document.body.textContent).not.toContain("Shown, because");
+  });
+});
+
+describe("S-06B screen: after Hide it the page shows what the server hid with it (L-HIDE.rules/6, BLD-C264)", () => {
+  const NAMED = "Refunds for Kiran Rao are late";
+  const MASKED = "Refunds for Name ••••ao are late";
+  const name = (id: string, state: string) =>
+    ({
+      id,
+      kind: "name",
+      masked: "Name ••••ao",
+      state,
+      ...(state === "shown" ? { reason: "made_up_example" } : {}),
+    }) as unknown as EditPageResponse["hidden"][number];
+  const asShown = () =>
+    page({
+      fields: { ...page().fields, title: NAMED },
+      hidden: [name("h1", "shown"), name("h2", "shown")],
+      fix: { ...FIX!, how: "Ask Kiran Rao to send the form again." },
+    });
+  const asHidden = () =>
+    page({
+      fields: { ...page().fields, title: MASKED },
+      hidden: [name("h1", "hidden"), name("h2", "hidden")],
+      fix: { ...FIX!, how: "Ask Name ••••ao to send the form again." },
+    });
+  const shownCount = () => all("button").filter((b) => nameOf(b) === "Hide it").length;
+  const hideIt = () => click(all("button").find((b) => nameOf(b) === "Hide it"));
+
+  let server: EditPageResponse;
+  async function open(extra: Route[] = []) {
+    server = asShown();
+    await mount([
+      (m, u) => {
+        if (m !== "POST" || !u.endsWith("/hidden/h1/hide")) return undefined;
+        server = asHidden();
+        return { body: name("h1", "hidden") };
+      },
+      ...extra,
+      ...base(() => server),
+    ]);
+    expect(document.body.textContent).toContain(NAMED);
+    expect(shownCount()).toBe(2);
+  }
+
+  it("the title and the person's other place read as hidden, and nothing counts as a change", async () => {
+    await open();
+    await hideIt();
+    expect(document.body.textContent).toContain(MASKED);
+    expect(document.body.textContent).not.toContain("Kiran Rao");
+    expect(shownCount()).toBe(0);
+    expect(status()).toBe("Saved");
+  });
+
+  it("what the person changed and has not saved stays, and Save sends that alone", async () => {
+    await open([(m, u) => (m === "PATCH" && u.includes(REF) ? { body: { message: "Saved." } } : undefined)]);
+    await click(button("Change how often"));
+    const often = document.querySelector<HTMLInputElement>('input[aria-label="How often"]');
+    await type(often, "Twice a week");
+    await act(async () => {
+      often!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await settle();
+    await hideIt();
+    expect(document.body.textContent).toContain("Twice a week");
+    expect(document.body.textContent).toContain(MASKED);
+    await click(button("Save changes"));
+    expect(saves().map((c) => c.body)).toEqual([
+      { often: "Twice a week", declaration_version: "1pc-2026-11" },
+    ]);
+  });
+
+  it("a page read again for a save, that left before Hide it and lands after it, does not bring the name back", async () => {
+    let land = () => undefined as void;
+    const out = new Promise<void>((go) => (land = go));
+    let held = 0;
+    let hold = false;
+    await open([
+      (m, u) => (m === "PATCH" && u.includes(REF) ? { body: { message: "Saved." } } : undefined),
+      (m, u) => {
+        if (m !== "GET" || u !== URL_EDIT || !hold || held) return undefined;
+        held += 1;
+        return { body: asShown(), hold: out };
+      },
+    ]);
+    await click(button("Change how often"));
+    const often = document.querySelector<HTMLInputElement>('input[aria-label="How often"]');
+    await type(often, "Twice a week");
+    await act(async () => {
+      often!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    hold = true;
+    await click(button("Save changes"));
+    expect(held).toBe(1);
+    await hideIt();
+    expect(document.body.textContent).not.toContain("Kiran Rao");
+    await act(async () => land());
+    await settle();
+    expect(document.body.textContent).toContain(MASKED);
+    expect(document.body.textContent).not.toContain("Kiran Rao");
+    expect(shownCount()).toBe(0);
   });
 });
 

@@ -49,7 +49,14 @@ import { useOnline, usePhone } from "@/app/share/[id]/check/check-it";
 import { CHECK_COPY } from "@/app/share/[id]/check/copy";
 import { FixPartBody, FixSheet, typedAnything } from "@/app/share/[id]/check/fix";
 import { HiddenTile } from "@/app/share/[id]/check/hidden";
-import { EMPTY_FIX, fixFormFrom, fixReady, oneLine, type FixForm } from "@/app/share/[id]/check/model";
+import {
+  EMPTY_FIX,
+  fixFormFrom,
+  fixReady,
+  oneLine,
+  READ_TRIES,
+  type FixForm,
+} from "@/app/share/[id]/check/model";
 import { SortingBody, WordsBody } from "@/app/share/[id]/check/parts";
 import { ProofBody } from "@/app/share/[id]/check/proof";
 import { useProof } from "@/app/share/[id]/check/use-proof";
@@ -138,6 +145,10 @@ export function EditIdea({
   const [uploads, setUploads] = useState<UploadConfig | null>(null);
   const [state, setState] = useState<EditState | null>(null);
   const [hidden, setHidden] = useState<HiddenDetail[]>([]);
+  /** The fields as the page last took them from the server: what differs from these is the person's own change. */
+  const taken = useRef<EditState | null>(null);
+  /** Counts the replies that make a read of the page still out an older one: a save's and "Hide it"'s (BLD-C264). */
+  const replies = useRef(0);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
@@ -175,6 +186,7 @@ export function EditIdea({
       setPage(p);
       const fresh = stateFrom(p);
       const sent = opts.sent;
+      taken.current = fresh;
       setState((cur) => (sent && cur ? rebase(sent, cur, fresh) : fresh));
       setHidden(p.hidden);
       if (opts.files !== false) {
@@ -219,6 +231,17 @@ export function EditIdea({
     };
   }, [fetchAll, apply]);
 
+  /** The page as it is now: a read overtaken by a save or "Hide it" is asked again, READ_TRIES at most. */
+  const readPage = useCallback(async (): Promise<EditPageResponse | null> => {
+    for (let left = READ_TRIES; left > 0; left -= 1) {
+      const before = replies.current;
+      const r = await api.editPage(ideaId);
+      if (!r.ok || !r.body) return null;
+      if (replies.current === before) return r.body;
+    }
+    return null;
+  }, [ideaId]);
+
   // --- Changes that wait for Save --------------------------------------------------------------------------------
 
   /** A new change after the confirm asks again before leaving (BLD-C163). */
@@ -261,10 +284,23 @@ export function EditIdea({
     return (!r.ok && r.status === 403 && r.error?.message) || false;
   };
 
+  /** The server hid the value in the title, the fix and their other places too (BLD-C264). What the person has changed
+   * and not saved stays, and so does the declaration they are reading. */
+  const hidWithIt = async () => {
+    const now = await readPage();
+    if (now && page && taken.current) {
+      take({ ...now, declaration: page.declaration }, { files: false, sent: taken.current });
+    }
+  };
+
   const hideAgain = async (id: string) => {
     if (!page) return false;
     const r = await api.hideAgain(page.ref, id);
-    if (r.ok && r.body) updateHidden(r.body);
+    if (r.ok && r.body) {
+      replies.current += 1;
+      updateHidden(r.body);
+      void hidWithIt();
+    }
     return r.ok;
   };
 
@@ -335,12 +371,14 @@ export function EditIdea({
     // The files and links that save carried are now where the page starts from.
     setFileBase((b) => baseAfter(b, sentFiles));
     // Read the page again: the server keeps the masked copy of new words, and may have hidden a detail in them.
-    const again = await api.editPage(ideaId);
-    if (again.ok && again.body) take(again.body, { files: false, sent });
+    replies.current += 1;
+    const again = await readPage();
+    if (again) take(again, { files: false, sent });
     else if (page) {
       // The page could not be read again: what was sent is now what the page compares against.
       const next = afterSave(page, sent);
       setPage(next.page);
+      taken.current = next.state;
       setState((cur) => (cur ? rebase(sent, cur, next.state) : next.state));
     }
     setConfirmCancel(false);
