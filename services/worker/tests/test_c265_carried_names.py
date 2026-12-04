@@ -134,6 +134,12 @@ def test_bld_c265_another_detail_in_the_sentence_hides_the_names_beside_it_as_to
     assert _names(text, carried={NAME: FOUND}) == today
 
 
+def test_bld_c265_a_carried_number_counts_as_a_detail_for_the_names_beside_it() -> None:
+    text = "The statement for 1234567/89 went to Kiran Raxqzv."
+    assert _names(text) == []  # no word "folio" near the number, so the rules leave both
+    assert _names(text, carried={"1234567/89": ("folio", "patterns")}) == ["Kiran Raxqzv"]
+
+
 def test_bld_c265_a_detail_hidden_by_the_desk_or_the_assistant_counts_as_today() -> None:
     text = f"{NAME} called about Groww again."
     for found_by in ("reviewer", "gatekeeper"):

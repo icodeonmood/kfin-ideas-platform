@@ -26,12 +26,14 @@ from attachments.files import _next_id
 from core import killswitch
 from draft import store
 from draft.store import Device, Owner
+from hide import core as hide_core
 from hide import desk, desk_hide, detect, hide_again, hide_message, hide_text, recheck, rehidden, show
 from hide import files as hide_files
-from hide.core import details_for
+from hide.core import VAULT_TYPE, details_for, scope_for
 from hide.detect import mask
 from onepc.context import open_text
-from submit import fix
+from pii import vault
+from submit import check, fix
 from tests import helpers
 from tests.test_hide_store import (
     answer,
@@ -40,6 +42,7 @@ from tests.test_hide_store import (
     idea,
     made_up,
     made_up_name,
+    masked_in,
     masked_message,
     message,
     person,
@@ -177,6 +180,30 @@ def test_bld_c265_one_word_the_person_chose_to_hide_leaves_the_ordinary_word_alo
     assert message(db, iid, uid, hindi, seq=4)[1].masked == hindi
 
 
+@pytest.mark.parametrize(
+    ("typed_first", "chosen_as", "hindi_hidden"), [("Asha", "asha", True), ("asha", "Asha", False)]
+)
+def test_bld_c265_the_form_that_counts_is_the_one_chosen_not_the_one_typed_first(
+    hdb: Any, typed_first: str, chosen_as: str, hindi_hidden: bool
+) -> None:
+    """The vault keeps one entry for "Asha" and "asha", in the form typed first."""
+    db = hdb
+    uid, code = person(db)
+    iid = idea(db, code)
+    vault.assign(db, scope_for(iid), VAULT_TYPE["name"], typed_first)
+    mid = _found(db, iid, uid, "Asha")
+    words = _beside(chosen_as)
+    assert chosen_as not in _typed_again(
+        db, iid, uid, mid, words
+    )  # a detail of this text matches in any case
+    hid = str(_detail(db, iid, mid)["id"])
+    show(db, iid, hid, reason=REASON, by=uid)
+    hide_again(db, iid, hid, by=uid)
+    out = message(db, iid, uid, "mujhe asha hai ki refund aayega", seq=2)[1]
+    assert (out.hidden_count == 1) is hindi_hidden
+    assert message(db, iid, uid, "Asha called again.", seq=3)[1].hidden_count == 1
+
+
 # ---- what only the rules found -------------------------------------------------------------------------------------
 
 
@@ -278,8 +305,8 @@ def test_bld_c265_a_name_in_the_persons_own_ask_or_file_carries_into_their_next_
     assert message(db, filed, uid, _alone(NAME))[1].masked == _alone(MASKED)
 
 
-def _file(db: Any, iid: str, by: str, code: str) -> None:
-    """A checked file this person added, its text read by hide as the file check does."""
+def _file(db: Any, iid: str, by: str, code: str, text: str | None = None) -> str:
+    """A checked file this person added, its text read by hide as the file check does. Returns its id."""
     att = _next_id(db)
     db.execute(
         "INSERT INTO attachments (id, idea_uuid, uploaded_by_code, uploaded_by_user, name, mime, bytes, store_key, "
@@ -289,9 +316,10 @@ def _file(db: Any, iid: str, by: str, code: str) -> None:
     )
     with db.transaction():
         finds = hide_files.hide_file(
-            db, iid, [("page 1", _beside(NAME))], by=by, att_id=att, gate=detect.Gate([], checked=True)
+            db, iid, [("page 1", text or _beside(NAME))], by=by, att_id=att, gate=detect.Gate([], checked=True)
         )  # fmt: skip
-    assert "name" in [kind for kind, _ in finds.found]
+    assert [kind for kind, _ in finds.found].count("name") == 1
+    return att
 
 
 @pytest.mark.parametrize("where", ["desk", "decline", "file"])
@@ -310,6 +338,58 @@ def test_bld_c265_a_name_in_someone_elses_text_does_not_carry_into_the_sharers(h
             masked, _ = hide_text(db, iid, _beside(NAME), by=other, source=source, source_id=source_id)
         assert NAME not in masked
     assert message(db, iid, uid, _alone(NAME))[1].masked == _alone(NAME)
+
+
+def test_bld_c265_a_carried_name_is_hidden_in_the_persons_next_file_and_its_name(hdb: Any) -> None:
+    """The file check marks a file with a detail found (DEC-107); a file's name shows on every row that lists it."""
+    db = hdb
+    uid, code = person(db)
+    other, _ = person(db)
+    iid = idea(db, code, shared=True)
+    _found(db, iid, uid, NAME)
+    att = _file(db, iid, uid, code, _alone(NAME))
+    called = f"{NAME} statement.pdf"
+    with db.transaction():
+        assert hide_files.hide_name(db, iid, called, by=uid, att_id=att) == f"{MASKED} statement.pdf"
+        assert hide_files.hide_name(db, iid, called, by=other, att_id=_next_id(db)) == called
+
+
+def test_bld_c265_hide_it_on_the_titles_own_row_is_the_persons_choice(hdb: Any) -> None:
+    """Lane B's case: the names pass found the name in a message and masked the title, which has a row of its own and no
+    words behind it. The sharer shows and hides the title's row; the message's was never chosen."""
+    db = hdb
+    name = made_up_name()
+    uid, code = person(db)
+    iid = idea(db, code, title=f"Refunds for {name} are late")
+    _found(db, iid, uid, name)
+    with db.transaction():
+        hide_core.lock(db, iid)
+        desk._sweep(db, iid, name, "name", found_by="patterns")
+    row = db.execute(
+        "SELECT id, span_start FROM hidden_details WHERE idea_uuid = %s AND source = 'title'", (iid,)
+    ).fetchone()
+    assert row["span_start"] is None
+    assert message(db, iid, uid, _alone(name), seq=2)[1].masked == _alone(
+        name
+    )  # found, and not in our tables
+    show(db, iid, str(row["id"]), reason=REASON, by=uid)
+    hide_again(db, iid, str(row["id"]), by=uid)
+    assert (
+        message(db, iid, uid, f"{name} rang twice.", seq=3)[1].masked == f"{mask('name', name)} rang twice."
+    )
+
+
+def test_bld_c265_the_pass_after_send_masks_a_found_name_in_the_title(hdb: Any) -> None:
+    db = hdb
+    uid, code = person(db)
+    iid = idea(db, code, shared=True, title=f"Refunds for {NAME} are late")
+    _found(db, iid, uid, NAME)
+    with db.transaction():
+        hide_core.lock(db, iid)
+        row = dict(db.execute("SELECT * FROM ideas WHERE id = %s FOR UPDATE", (iid,)).fetchone())
+        assert check._final_pass(db, row, uid) == 1
+    title = db.execute("SELECT title FROM ideas WHERE id = %s", (iid,)).fetchone()["title"]
+    assert title == f"Refunds for {MASKED} are late"
 
 
 # ---- the latest choice holds ---------------------------------------------------------------------------------------
@@ -342,6 +422,19 @@ def test_bld_c265_show_it_on_a_carried_place_stops_it_and_leaves_the_first_hidde
     assert message(db, iid, uid, f"{name} rang twice.", seq=3)[1].masked == f"{name} rang twice."
     assert masked_message(db, b) == _alone(name)
     assert name not in masked_message(db, a)
+
+
+def test_bld_c265_hide_it_counts_again_when_the_shown_place_is_edited_away(hdb: Any) -> None:
+    db = hdb
+    name = made_up_name()
+    uid, code = person(db)
+    iid = idea(db, code)
+    _chosen(db, iid, uid, name)
+    b, _ = message(db, iid, uid, _alone(name), seq=2)
+    show(db, iid, str(_detail(db, iid, b)["id"]), reason=REASON, by=uid)
+    assert message(db, iid, uid, f"{name} rang.", seq=3)[1].masked == f"{name} rang."
+    _typed_again(db, iid, uid, b, "The form came back twice.")
+    assert message(db, iid, uid, f"{name} rang.", seq=4)[1].masked == f"{mask('name', name)} rang."
 
 
 def test_bld_c265_the_desks_hide_still_reaches_everyone_on_its_own_idea(hdb: Any) -> None:
@@ -433,6 +526,47 @@ def test_bld_c265_a_name_found_in_the_text_itself_counts_as_before_when_the_text
     mid = _found(db, iid, uid, NAME)
     out = _typed_again(db, iid, uid, mid, f"{NAME} asked Thangaraj Muthusamy about the refund.")
     assert out == f"{MASKED} asked {mask('name', 'Thangaraj Muthusamy')} about the refund."
+
+
+def test_bld_c265_a_place_carried_first_and_found_here_later_counts_as_found_here(hdb: Any) -> None:
+    """Lane A's case: the mark that says "this came from another text" ends once a save finds the name in this text. One
+    audit row each, not one for every autosave."""
+    db = hdb
+    uid, code = person(db)
+    iid = idea(db, code)
+    _found(db, iid, uid, NAME)
+    mid, _ = message(db, iid, uid, f"{NAME} called.", seq=2)
+    for _ in range(2):
+        _typed_again(db, iid, uid, mid, f"{NAME} called again.")
+    for _ in range(2):
+        _typed_again(db, iid, uid, mid, _beside(NAME))
+    out = _typed_again(db, iid, uid, mid, f"{NAME} asked Thangaraj Muthusamy about the refund.")
+    assert out == f"{MASKED} asked {mask('name', 'Thangaraj Muthusamy')} about the refund."
+    for action in ("hide.carried", "hide.found_here"):
+        rows = db.execute(
+            "SELECT actor, after FROM audit_log WHERE action = %s AND entity = %s", (action, f"idea:{iid}")
+        ).fetchall()
+        assert [(r["actor"], r["after"]["hidden_id"]) for r in rows] == [
+            (f"user:{uid}", str(_detail(db, iid, mid)["id"]))
+        ]
+
+
+def test_bld_c265_the_re_check_does_not_spread_a_carried_name_to_a_colleagues_text(hdb: Any) -> None:
+    """Lane B's case: a re-check masks what is new on its text in the whole idea. Every text typed with the assistant off
+    is re-checked when it is switched on, so a carried name would have reached every colleague's text."""
+    db = hdb
+    uid, code = person(db)
+    other, _ = person(db)
+    iid = idea(db, code, shared=True)
+    old, _ = message(db, iid, uid, _alone(NAME))
+    _found(db, iid, uid, NAME, seq=2)
+    theirs, out = conversation(db, iid, other, _alone(NAME))
+    assert out.masked == _alone(NAME)
+
+    recheck.run(db, {"idea_uuid": iid, "source": "message", "source_id": old, "by": uid})
+
+    assert masked_message(db, old) == _alone(MASKED)
+    assert masked_in(db, "conversation_entries", theirs) == _alone(NAME)
 
 
 def test_bld_c265_the_re_check_of_an_older_message_hides_it_there_and_keeps_what_is_shown(hdb: Any) -> None:
