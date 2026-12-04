@@ -55,4 +55,6 @@ def test_zz_c264_timing_of_the_job_with_many_changed_copies(hdb: Any) -> None:
     first = time.monotonic() - started
     started = time.monotonic()
     again = rehidden.run(db, {"ideas": ids})
-    raise AssertionError(f"TIMING {first:.1f} s for {out}; again {time.monotonic() - started:.1f} s for {again}")
+    raise AssertionError(
+        f"TIMING {first:.1f} s for {out}; again {time.monotonic() - started:.1f} s for {again}"
+    )
