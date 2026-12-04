@@ -75,6 +75,25 @@ export async function expectNoSeriousAxeIssues(page: Page) {
   await expectNoSidewaysScroll(page);
 }
 
+/** Gives the page a new size and waits until it has drawn it (BLD-D046). `setViewportSize` returns before the page has
+ * redrawn, and a screen that moves a part between its desk and phone layouts makes it anew when it does: words the
+ * test had typed into S1's question card (S-04B) went with the old one. A screen hears of its new width earlier in a
+ * frame than `requestAnimationFrame`, so two frames later the move is over. */
+async function resizeTo(page: Page, size: { width: number; height: number }) {
+  await page.setViewportSize(size);
+  await page.evaluate(
+    (width) =>
+      new Promise<void>((drawn) => {
+        const wait = () => {
+          if (window.innerWidth !== width) requestAnimationFrame(wait);
+          else requestAnimationFrame(() => requestAnimationFrame(() => drawn()));
+        };
+        wait();
+      }),
+    size.width,
+  );
+}
+
 /** WCAG 1.4.10 reflow (BLD-A163): no sideways page scroll at the page's own width, nor at 320 CSS px (a 1280 px
  * screen at 400%). Runs with every axe check, so every screen the suites open is covered. A strip or table that
  * scrolls inside its own box is fine; only the page itself must not. */
@@ -87,13 +106,13 @@ export async function expectNoSidewaysScroll(page: Page) {
     `sideways scroll at ${size?.width ?? "default"} px on ${page.url()}`,
   ).toBeLessThanOrEqual(0);
   if (!size || size.width <= 320) return;
-  await page.setViewportSize({ width: 320, height: size.height });
+  await resizeTo(page, { width: 320, height: size.height });
   try {
     await expect
       .poll(over, { message: `sideways scroll at 320 px on ${page.url()}`, timeout: 3_000 })
       .toBeLessThanOrEqual(0);
   } finally {
-    await page.setViewportSize(size);
+    await resizeTo(page, size);
   }
 }
 
