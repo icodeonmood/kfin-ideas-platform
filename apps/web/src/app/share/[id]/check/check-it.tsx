@@ -19,7 +19,7 @@
  * Check it is exactly the default.
  */
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { IconTick } from "@/components/shell/icons";
 import { Taskbar, type SaveState } from "@/components/shell/taskbar";
@@ -44,6 +44,7 @@ import { api, sendKey, sendQueue, type Call, type CheckDraft, type MergeState } 
 import { CHECK_COPY, PARTS, type PartNo } from "./copy";
 import { FixPartBody, FixSheet, typedAnything, type FixPart, type FixProblem } from "./fix";
 import { HiddenTile } from "./hidden";
+import { lastLook } from "./last-look";
 import {
   CHECK_FIRST_ORDER,
   DEFAULT_ORDER,
@@ -271,6 +272,14 @@ export function CheckIt({
     }
   }, [draftId, applyFix, applyHelpers]);
 
+  const applySend = useCallback((r: Call<SendViewResponse>) => {
+    if (r.ok) {
+      setSendView(r.body);
+      setSendLoad("idle");
+    } else setSendLoad("failed");
+  }, []);
+  const look = useMemo(() => lastLook(() => api.send(draftId), applySend), [draftId, applySend]);
+
   /** A write the task bar's save status follows: "Saving…", then "Saved at 1:38 pm" (C-TASKBAR.save). */
   const track = useCallback(
     async <T,>(p: Promise<Call<T>>): Promise<Call<T>> => {
@@ -287,9 +296,10 @@ export function CheckIt({
         if (writes.current === 0) setSave("saved");
       } else if (writes.current === 0) setSave(navigator.onLine ? "saved" : "offline");
       void readAgain(); // only when "Hide it" is still waiting for a read
+      look.changed(); // also when it failed: the server may have it, with only the answer lost
       return r;
     },
-    [readAgain],
+    [readAgain, look],
   );
 
   /** J-SIMILAR/6a, L-MERGE.request/5 (BLD-C155): merged into another idea, so nothing here changes or sends. */
@@ -333,13 +343,6 @@ export function CheckIt({
     setPart(3);
     flagEvent("s2", "s2.compare", "shown", "S-05", draftId);
   }, [draftId, s2On, checkFirst]);
-
-  const applySend = useCallback((r: Call<SendViewResponse>) => {
-    if (r.ok) {
-      setSendView(r.body);
-      setSendLoad("idle");
-    } else setSendLoad("failed");
-  }, []);
 
   const fetchAll = useCallback(
     () =>
@@ -410,20 +413,27 @@ export function CheckIt({
     };
   }, [fetchAll, apply]);
 
-  const loadSend = useCallback(async () => applySend(await api.send(draftId)), [draftId, applySend]);
-
   // On a phone the last look is on the same page as everything else. A merged draft's parts 2 and 4 to 6 read as
   // the last look words them (BLD-C155).
   useEffect(() => {
-    if (!(phone || readOnly) || !draft || sendView || sendLoad !== "idle") return;
-    let live = true;
-    void api.send(draftId).then((r) => {
-      if (live) applySend(r);
-    });
-    return () => {
-      live = false;
-    };
-  }, [phone, readOnly, draft, sendView, sendLoad, draftId, applySend]);
+    if ((phone || readOnly) && draft && !sendView && sendLoad === "idle") look.open();
+  }, [phone, readOnly, draft, sendView, sendLoad, look]);
+
+  // There it follows what is saved on the page (BLD-C280).
+  useEffect(() => {
+    look.follow(phone && !readOnly && online);
+    return () => look.follow(false);
+  }, [phone, readOnly, online, look]);
+
+  // A file's check ends on the server, with nothing saved here, and may take the file out of the count.
+  const fileStates = useRef(new Map<string, string>());
+  useEffect(() => {
+    const before = fileStates.current;
+    const now = new Map<string, string>();
+    for (const p of proof) if (p.item?.id) now.set(p.item.id, p.item.state);
+    fileStates.current = now;
+    if ([...now].some(([id, state]) => before.has(id) && before.get(id) !== state)) look.changed();
+  }, [proof, look]);
 
   // --- Moving between parts ---------------------------------------------------------------------------------------
 
@@ -448,12 +458,12 @@ export function CheckIt({
       if (n === 7) {
         // A message from an earlier try is about a state that may have changed since; the last look is read again.
         setSendState((st) => (st.kind === "sending" || st.kind === "queued" ? st : { kind: "idle" }));
-        void loadSend();
+        void look.ask();
       }
       // A merged draft is read, never written: moving between its parts saves nothing (BLD-C155).
       if (!readOnly) void api.step(draftId, stepOf(n));
     },
-    [draftId, part, loadSend, phone, readOnly],
+    [draftId, part, look, phone, readOnly],
   );
 
   useEffect(() => {
@@ -612,9 +622,14 @@ export function CheckIt({
         closeCompare();
       } else setMergeError({ where: "grid", text: C.failed });
     } else {
+      look.changed(); // the sheet posted it by itself
       compared("merge_asked");
       closeCompare();
     }
+    void loadSimilar();
+  };
+  const teamUpWithdrawn = () => {
+    look.changed();
     void loadSimilar();
   };
 
@@ -630,7 +645,7 @@ export function CheckIt({
   const showAgainButton = useRef<HTMLButtonElement>(null);
   const teamUp = useTeamUpSheet({
     onSent: (sent) => void teamUpSent(sent),
-    onWithdrawn: () => void loadSimilar(),
+    onWithdrawn: teamUpWithdrawn,
     draftId,
     draftTitle: String(draft?.parts?.title?.value ?? ""),
     returnFocus: () => showAgainButton.current,
@@ -851,7 +866,7 @@ export function CheckIt({
       ["merge_waiting", "file_blocked", "declaration_changed", "merged"].includes(code)
     ) {
       setSendState({ kind: "refused", message });
-      void loadSend();
+      void look.ask();
       return;
     }
     setSendState({ kind: "failed" });
@@ -1185,7 +1200,7 @@ export function CheckIt({
                 size="sm"
                 onClick={() => {
                   setSendLoad("idle");
-                  void loadSend();
+                  void look.ask();
                 }}
               >
                 {C.retry}
@@ -1293,7 +1308,7 @@ export function CheckIt({
             close={close}
             next={after}
             onSent={(sent) => void teamUpSent(sent)}
-            onWithdrawn={() => void loadSimilar()}
+            onWithdrawn={teamUpWithdrawn}
             error={mergeError?.where === "grid" ? mergeError.text : null}
             onDifferent={() => {
               compared("mine_is_different");

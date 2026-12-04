@@ -132,6 +132,16 @@
   gap: 8px 18px;
 }
 
+/* "This draft is open on your laptop" has no icon: the first column is for one, so the sentence took it and left the
+   button one letter's width on a phone (BLD-C280) */
+.cz .ban:not(:has(.ic)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.cz .ban:not(:has(.ic)) .ba {
+  grid-column: 1;
+}
+
 /* ---------- C-PROMPT: the box ---------- */
 .cz .prompt {
   position: relative;
