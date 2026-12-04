@@ -1,0 +1,846 @@
+/**
+ * Throwaway, never lands: the scripted walk of Tell it for the r9 tag (DEC-160). It goes through the real screens on the CI
+ * stack as a person would and takes a picture after every step; lane D then reads every picture. A step that fails writes
+ * its picture and what a screen reader hears, and the walk goes on. Made-up people, names and numbers only.
+ */
+/* eslint-disable no-console */
+import fs from "node:fs";
+import path from "node:path";
+
+import { devices, expect, test, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
+
+import { resizeTo, setSwitch, signIn } from "../e2e/helpers";
+import { personWithFlag } from "../e2e/variants-lib";
+
+const OUT = path.join(__dirname, "..", "test-results", "journeys", "shots");
+type Form = "desk" | "phone";
+const FORMS: Form[] = ["desk", "phone"];
+const SIZE = { desk: { width: 1440, height: 900 }, phone: { width: 360, height: 780 } } as const;
+const ADD = "Add a detail, like how often it happens or what you tried";
+const REF = /\/ideas\/IDEA-\d{4}-\d{6}/;
+
+test.describe.configure({ timeout: 900_000 });
+
+function say(line: string) {
+  fs.mkdirSync(OUT, { recursive: true });
+  fs.appendFileSync(path.join(OUT, "results.txt"), `${line}\n`);
+  console.log(line);
+}
+
+const one = (s: string) => s.replace(/\s+/g, " ").trim();
+
+class Walk {
+  n = 0;
+  faults = 0;
+  constructor(
+    readonly name: string,
+    readonly form: Form,
+  ) {}
+
+  get id() {
+    return `${this.name}-${this.form}`;
+  }
+
+  ok(what: string, good: boolean, seen = "") {
+    if (!good) this.faults += 1;
+    say(`${good ? "PASS " : "FAULT"} ${this.id} ${String(this.n).padStart(2, "0")} ${what}${seen ? ` | ${one(seen).slice(0, 420)}` : ""}`);
+  }
+
+  note(what: string, seen = "") {
+    say(`NOTE  ${this.id} ${String(this.n).padStart(2, "0")} ${what}${seen ? ` | ${one(seen).slice(0, 900)}` : ""}`);
+  }
+
+  async shot(page: Page, label: string, { full = false } = {}) {
+    this.n += 1;
+    fs.mkdirSync(OUT, { recursive: true });
+    const file = path.join(OUT, `${this.id}-${String(this.n).padStart(2, "0")}-${label}.png`);
+    await page.screenshot({ path: file, fullPage: full, animations: "disabled", timeout: 20_000 }).catch((e) => {
+      this.note(`no picture of ${label}`, String(e));
+    });
+  }
+
+  /** One step: what goes wrong in it is written down with a picture and what a screen reader hears, and the walk goes on. */
+  async step(page: Page, what: string, fn: () => Promise<void>): Promise<boolean> {
+    try {
+      await fn();
+      return true;
+    } catch (e) {
+      this.ok(`step "${what}" broke off`, false, e instanceof Error ? e.message : String(e));
+      await this.shot(page, `BROKE-${what.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`);
+      const heard = await page.locator("body").ariaSnapshot({ timeout: 10_000 }).catch(() => "");
+      fs.writeFileSync(path.join(OUT, `${this.id}-${String(this.n).padStart(2, "0")}-heard.txt`), `${page.url()}\n${heard}`);
+      return false;
+    }
+  }
+}
+
+function context(browser: Browser, form: Form): Promise<BrowserContext> {
+  return form === "phone"
+    ? browser.newContext({ ...devices["Pixel 7"], viewport: SIZE.phone, deviceScaleFactor: 2 })
+    : browser.newContext({ viewport: SIZE.desk });
+}
+
+let made = 0;
+function person(): { id: string; claims: Record<string, string> } {
+  made += 1;
+  const id = `SYN-RW${Date.now().toString(36).toUpperCase()}${made}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+  return { id, claims: { employeeId: id, email: `${id.toLowerCase()}@kfintech.example`, name: "Journey Walker" } };
+}
+
+type Customer = { name: string; folio: string; phone: string };
+const masked = (c: Customer) => `Name ••••${c.name.slice(-2)}`;
+const raws = (c: Customer) => [c.name, c.folio, c.phone, c.name.split(" ")[0]!];
+
+// --- Reading the page ----------------------------------------------------------------------------------------------------
+
+/** Everything on the page that someone could read, the boxes' words too. */
+const allText = (page: Page) =>
+  page.evaluate(() =>
+    [
+      document.body.innerText,
+      ...Array.from(document.querySelectorAll<HTMLInputElement>("input, textarea"), (b) => b.value),
+    ].join("\n"),
+  );
+
+/** Nobody but the person who typed them may read the customer's details: looked for in all the page was sent, not only in
+ * what it draws. */
+async function nothingOf(w: Walk, page: Page, c: Customer, who: string) {
+  const html = await page.content();
+  const text = await allText(page);
+  for (const raw of raws(c)) w.ok(`${who} can't read "${raw}"`, !html.includes(raw) && !text.includes(raw));
+  w.ok(`${who} reads the masked name`, text.includes(masked(c)));
+}
+
+const firstBox = (page: Page) => page.getByRole("textbox", { name: /^(Describe the problem|For example: )/ });
+const addBox = (page: Page) => page.getByRole("textbox", { name: ADD });
+const move = (page: Page) => page.getByRole("link", { name: "Move to Review" }).filter({ visible: true });
+
+/** The build is over, on the server and then on the page. */
+async function built(page: Page) {
+  const id = new URL(page.url()).pathname.split("/")[2]!;
+  await expect
+    .poll(
+      async () =>
+        ((await (await page.request.get(`/api/drafts/${id}`)).json()) as { run?: { state: string } | null }).run?.state ??
+        "none",
+      { timeout: 60_000 },
+    )
+    .not.toBe("running");
+  await expect(page.locator(".cdock > .phint")).toHaveText("Add a detail any time. It goes straight into the draft.", {
+    timeout: 60_000,
+  });
+}
+
+const receipts = async (page: Page) => (await page.locator(".msg.sys p").allInnerTexts()).map(one).join(" // ");
+
+// --- The same steps on Check it and on the edit page -----------------------------------------------------------------------
+
+async function toPart(page: Page, form: Form, part: string) {
+  if (form === "phone") return;
+  await page.getByRole("button", { name: new RegExp(`^(?:\\d )?${part}\\b`) }).click();
+  await page.waitForTimeout(700);
+}
+
+const LINES = {
+  title: [/^Change (?:the )?title$/, "Title"],
+  summary: [/^Change what happens$/, "What happens"],
+  often: [/^Change how often$/, "How often"],
+} as const;
+
+async function changeLine(page: Page, line: keyof typeof LINES, words: string) {
+  const [change, label] = LINES[line];
+  await page.getByRole("button", { name: change }).click();
+  const box = page.getByRole("textbox", { name: label, exact: true });
+  await box.fill(words);
+  if (line === "summary") await box.press("Tab");
+  else await box.press("Enter");
+  await expect(box).toHaveCount(0);
+  await page.waitForTimeout(500);
+}
+
+const title = async (page: Page) => one(await page.locator(".ck-title").first().innerText());
+const lines = async (page: Page) =>
+  (await page.locator(".ck-words .ck-w-v").allInnerTexts()).map((t) => one(t.replace(/Change.*$/s, ""))).join(" // ");
+const tile = (page: Page) => page.locator(".ck-hid");
+const nameRow = (page: Page, c: Customer) => tile(page).locator("li").filter({ hasText: masked(c) });
+
+async function showName(w: Walk, page: Page, c: Customer, where: string) {
+  w.note(`${where}: the hidden details before`, await tile(page).innerText());
+  await nameRow(page, c).getByRole("button", { name: /Show it$/ }).first().click();
+  await expect(page.getByText(/^Only show it if it isn[’']t about a real customer\. What is it\?$/).first()).toBeVisible();
+  await page.getByRole("radio", { name: /^it[’']s made up for the example$/ }).click();
+  await tile(page).scrollIntoViewIfNeeded();
+  await w.shot(page, `${where}-show-it-asks-why`);
+  await page.locator(".ck-hid-ask").getByRole("button", { name: "Show it", exact: true }).click();
+  await expect(tile(page).getByText(/^Shown, because it[’']s made up for the example\.?$/).first()).toBeVisible();
+  w.note(`${where}: the hidden details after "Show it"`, await tile(page).innerText());
+}
+
+async function hideName(w: Walk, page: Page, where: string) {
+  await tile(page).getByRole("button", { name: "Hide it", exact: true }).first().click();
+  await expect(tile(page).getByText(/^Shown, because/)).toHaveCount(0);
+  w.note(`${where}: the hidden details after "Hide it"`, await tile(page).innerText());
+}
+
+/** BLD-C264 in one go: "Show it", a title with the name in it, "Hide it", and the title is masked without a reload. */
+async function showChangeHide(w: Walk, page: Page, form: Form, c: Customer, where: "check" | "edit") {
+  const save = async () => {
+    if (where !== "edit") return;
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Saved. The review desk will see the latest version.").first()).toBeVisible();
+    await page.waitForTimeout(800);
+  };
+  await w.step(page, `${where}: a line typed while the name is hidden`, async () => {
+    await changeLine(page, "title", `Refunds for ${c.name} are late`);
+    await save();
+    if (where === "check") await changeLine(page, "often", `Three times for ${c.name} this month`);
+    w.ok(`${where}: the title typed while the name is hidden is masked`, (await title(page)) === `Refunds for ${masked(c)} are late`, await lines(page));
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await w.shot(page, `${where}-typed-while-hidden`, { full: true });
+  });
+  await w.step(page, `${where}: Show it with a reason`, async () => {
+    const before = await title(page);
+    await showName(w, page, c, where);
+    w.ok(`${where}: after "Show it" the title stays as it was until it is changed (known)`, (await title(page)) === before, await title(page));
+    await w.shot(page, `${where}-shown`, { full: true });
+  });
+  await w.step(page, `${where}: change the lines so that the name is in them`, async () => {
+    await changeLine(page, "title", `${c.name} waits weeks for a refund`);
+    await changeLine(page, "summary", `${c.name} fills the same form twice, and the branch calls again.`);
+    await save();
+    w.ok(`${where}: while it is shown, the title has the name`, (await title(page)) === `${c.name} waits weeks for a refund`, await lines(page));
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await w.shot(page, `${where}-title-with-the-name`, { full: true });
+  });
+  if (where === "check")
+    await w.step(page, "check: my fix with the name in it", async () => {
+      await toPart(page, form, "Your fix");
+      await page.getByRole("button", { name: "Add your fix" }).click();
+      const sheet = page.getByRole("dialog", { name: "Your fix" });
+      await sheet.getByRole("textbox", { name: /How would you solve it/ }).fill(`Send ${c.name} one clear message when the form is accepted.`);
+      await sheet.getByRole("button", { name: "Add my fix" }).click();
+      await expect(sheet).toHaveCount(0);
+      await page.waitForTimeout(500);
+      if (form === "phone") await page.getByRole("button", { name: "Change your fix" }).scrollIntoViewIfNeeded();
+      await w.shot(page, "check-my-fix-with-the-name");
+      await toPart(page, form, "Your words");
+    });
+  await w.step(page, `${where}: Hide it, and the title is masked without a reload`, async () => {
+    const opened = await page.evaluate(() => performance.timeOrigin);
+    await hideName(w, page, where);
+    await expect.poll(() => title(page), { timeout: 10_000 }).toBe(`${masked(c)} waits weeks for a refund`);
+    w.ok(`${where}: "Hide it" masks the title without a reload`, (await page.evaluate(() => performance.timeOrigin)) === opened, await lines(page));
+    w.ok(`${where}: no line on the page has the name`, !(await allText(page)).includes(c.name));
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await w.shot(page, `${where}-hidden-again`, { full: true });
+  });
+  if (where === "check")
+    await w.step(page, "check: my fix after Hide it", async () => {
+      await toPart(page, form, "Your fix");
+      await page.getByRole("button", { name: "Change your fix" }).click();
+      const how = page.getByRole("dialog", { name: "Your fix" }).getByRole("textbox", { name: /How would you solve it/ });
+      w.ok("check: my fix is masked too", (await how.inputValue()).includes(masked(c)), await how.inputValue());
+      await w.shot(page, "check-my-fix-hidden-again");
+      await page.getByRole("dialog", { name: "Your fix" }).getByRole("button", { name: "Cancel" }).click();
+      await toPart(page, form, "Your words");
+    });
+  await w.step(page, `${where}: the same after a reload`, async () => {
+    await page.reload();
+    await expect(page.locator(".ck-title").first()).toBeVisible();
+    await toPart(page, form, "Your words").catch(() => undefined);
+    w.ok(`${where}: after a reload the title is still masked`, (await title(page)) === `${masked(c)} waits weeks for a refund`, await lines(page));
+    w.ok(`${where}: after a reload no line has the name`, !(await allText(page)).includes(c.name));
+  });
+}
+
+async function sortAndSend(w: Walk, page: Page, form: Form): Promise<string> {
+  await toPart(page, form, "Sorting");
+  const group = page.getByRole("group", { name: "Who it affects" });
+  if (!(await group.locator('button[aria-pressed="true"]').count())) await group.getByRole("button", { name: "Investors" }).click();
+  for (const [name, pick] of [
+    ["What kind it is", "A problem to fix"],
+    ["Area", "Operations"],
+  ] as const) {
+    const radios = page.getByRole("radiogroup", { name });
+    if (!(await radios.getByRole("radio", { checked: true }).count())) await radios.getByRole("radio", { name: pick, exact: true }).click();
+  }
+  const brings = page.getByRole("group", { name: "What it would bring" });
+  if (!(await brings.locator('button[aria-pressed="true"]').count())) await brings.getByRole("button").first().click();
+  await page.waitForTimeout(600);
+  await w.shot(page, "sorting", { full: form === "desk" });
+  await page.getByRole("button", { name: form === "phone" ? "Yes, that’s right" : "Confirm sorting" }).click();
+  await page.waitForTimeout(1_200);
+  await toPart(page, form, "Send it");
+  const submit = page.getByRole("button", { name: "Submit", exact: true });
+  await submit.scrollIntoViewIfNeeded();
+  await w.shot(page, "ready-to-send", { full: true });
+  await submit.click();
+  await page.waitForURL(REF, { timeout: 30_000 });
+  return new URL(page.url()).pathname;
+}
+
+/** After sending: the sharer's own page, the edit page, another employee, then the review desk (which ends the editing). */
+async function afterSending(w: Walk, browser: Browser, page: Page, form: Form, c: Customer, idea: string) {
+  await w.step(page, "the sharer's own idea page", async () => {
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await page.waitForTimeout(1_000);
+    w.note("the sharer's idea page", await page.locator("main").first().innerText());
+    await w.shot(page, "sent-the-sharer", { full: true });
+  });
+  await w.step(page, "the edit page", async () => {
+    await page.goto(`${idea}/edit`);
+    await expect(page.getByRole("heading", { level: 1, name: "Edit your problem" })).toBeVisible();
+    w.ok("edit: the page opens with the title masked", (await title(page)).includes(masked(c)), await lines(page));
+    await w.shot(page, "edit-opens", { full: true });
+    await showChangeHide(w, page, form, c, "edit");
+  });
+  const other = await context(browser, form);
+  const desk = await context(browser, form);
+  try {
+    const them = await other.newPage();
+    await w.step(them, "another employee", async () => {
+      const p = person();
+      await signIn(them, p.id, { ...p.claims, name: "Journey Colleague" });
+      await them.goto(idea);
+      await expect(them.getByRole("heading", { level: 1 })).toBeVisible();
+      await them.waitForTimeout(1_000);
+      await nothingOf(w, them, c, "another employee");
+      w.note("another employee's page", await them.locator("main").first().innerText());
+      await w.shot(them, "another-employee", { full: true });
+    });
+    const lavanya = await desk.newPage();
+    await w.step(lavanya, "the review desk", async () => {
+      await signIn(lavanya, "SYN-10003");
+      await expect(async () => {
+        await lavanya.goto(idea.replace("/ideas/", "/desk/ideas/"));
+        await expect(lavanya.getByRole("heading", { level: 1 })).toContainText("waits weeks", { timeout: 4_000 });
+      }).toPass({ timeout: 150_000 });
+      await lavanya.waitForTimeout(1_500);
+      await nothingOf(w, lavanya, c, "the review desk");
+      w.note("the review desk's page", await lavanya.locator("main").first().innerText());
+      await w.shot(lavanya, "the-review-desk", { full: true });
+      await lavanya.goto(`${idea}/conversation`);
+      await lavanya.waitForTimeout(1_500);
+      for (const raw of raws(c)) w.ok(`the desk's conversation has no "${raw}"`, !(await lavanya.content()).includes(raw));
+    });
+  } finally {
+    await other.close();
+    await desk.close();
+  }
+}
+
+/** Step 4: the words being typed stay when the window changes, the page is zoomed to 200% and a phone is turned. */
+async function typingStays(w: Walk, page: Page, form: Form) {
+  const words = "Staff at the branch note each call in a";
+  const turns =
+    form === "phone"
+      ? ([["turned", { width: 780, height: 360 }], ["turned-back", SIZE.phone]] as const)
+      : ([
+          ["narrow-600", { width: 600, height: 900 }],
+          ["wide-again", SIZE.desk],
+          ["zoom-200", { width: 720, height: 450 }],
+          ["zoom-100-again", SIZE.desk],
+        ] as const);
+  await addBox(page).fill(words);
+  for (const [what, size] of turns) {
+    await resizeTo(page, size);
+    await page.waitForTimeout(400);
+    w.ok(`typing, ${what}: the words stay`, (await addBox(page).inputValue()) === words);
+    w.ok(`typing, ${what}: the cursor is still in the box`, await addBox(page).evaluate((el) => el === document.activeElement));
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    w.ok(`typing, ${what}: the page doesn't go sideways`, over <= 0, String(over));
+    await w.shot(page, `typing-${what}`);
+  }
+  await addBox(page).fill("");
+}
+
+/** The draft's sheet on a phone: opened or closed by its peek. */
+async function sheet(page: Page, form: Form, open: boolean) {
+  if (form === "desk") return;
+  const peek = page.locator(".dpeek");
+  if ((await peek.getAttribute("aria-expanded")) !== String(open)) await peek.click();
+  await page.waitForTimeout(500);
+}
+
+async function start(w: Walk, page: Page, words: string) {
+  await firstBox(page).fill(words);
+  await expect(page.getByText(/^Saved at \d{1,2}:\d{2} (am|pm)$/).first()).toBeVisible({ timeout: 15_000 });
+  w.ok("the box still has the words as typed", (await firstBox(page).inputValue()) === words);
+  await w.shot(page, "typed");
+  await page.getByRole("button", { name: "Start my draft" }).click();
+  await page.waitForURL(/\/share\/[0-9a-f-]{36}$/);
+}
+
+async function sharerReads(w: Walk, page: Page, words: string, when: string) {
+  const bubbles = (await page.locator(".msg.me .btx").allInnerTexts()).map(one);
+  w.ok(`${when}: the sharer reads their own words as typed`, bubbles.includes(words), bubbles.join(" // "));
+}
+
+// --- The switch ----------------------------------------------------------------------------------------------------------
+
+test("SWITCH OFF", async ({ browser }) => {
+  say(`SWITCH ai.all was ${await setSwitch(browser, "ai.all", "off")}, now off`);
+  await new Promise((r) => setTimeout(r, 11_000));
+});
+test("SWITCH ON", async ({ browser }) => {
+  say(`SWITCH ai.all was ${await setSwitch(browser, "ai.all", "on")}, now on`);
+  await new Promise((r) => setTimeout(r, 11_000));
+});
+
+// --- Walk 1: the assistant off (lane E's steps 1 to 4 and 7) ---------------------------------------------------------------
+
+const OFF: Record<Form, Customer> = {
+  desk: { name: "Sunita Verma", folio: "41255577/89", phone: "9800000012" },
+  phone: { name: "Ramesh Gupta", folio: "41255578/63", phone: "9800000023" },
+};
+for (const form of FORMS)
+  test(`OFF ${form}`, async ({ browser }) => {
+    const w = new Walk("1off", form);
+    const c = OFF[form];
+    const story = `${c.name} with folio ${c.folio} called the branch from ${c.phone} because the redemption form came back twice. The branch had to call again.`;
+    const alone = `${c.name} came back on Tuesday with the same form.`;
+    const ctx = await context(browser, form);
+    const page = await ctx.newPage();
+    const p = person();
+    await signIn(page, p.id, p.claims);
+    let draft = "";
+    await w.step(page, "the empty box", async () => {
+      await page.goto("/share");
+      await expect(firstBox(page)).toBeVisible();
+      await page.waitForTimeout(1_000);
+      if (form === "desk") w.ok("the assistant is off: no draft panel on a desk", (await page.locator(".cz.capture").count()) === 1);
+      await w.shot(page, "empty-box");
+    });
+    const began = await w.step(page, "tell the story", async () => {
+      await start(w, page, story);
+      draft = new URL(page.url()).pathname;
+      await built(page);
+      await page.waitForTimeout(800);
+      await sharerReads(w, page, story, "story told");
+      w.note("what the page says it hid", await receipts(page));
+      const r = await receipts(page);
+      w.ok("the receipt has the three masked forms and none of the words", r.includes(masked(c)) && /Folio ••••/.test(r) && /Phone ••••/.test(r) && !raws(c).some((x) => r.includes(x)), r);
+      await w.shot(page, "story-told");
+    });
+    if (began) {
+      if (form === "phone")
+        await w.step(page, "the draft's sheet", async () => {
+          await sheet(page, form, true);
+          await page.locator(".hidb").click();
+          await page.waitForTimeout(400);
+          w.note("the sheet", await page.locator(".dsheet-b").innerText());
+          await w.shot(page, "sheet-with-hidden-details");
+          await sheet(page, form, false);
+        });
+      await w.step(page, "typing while the window changes", () => typingStays(w, page, form));
+      await w.step(page, "the same name alone in the next message", async () => {
+        await addBox(page).fill(alone);
+        await page.getByRole("button", { name: "Add to your draft" }).click();
+        await expect(page.locator(".msg.me").filter({ hasText: alone })).toBeVisible();
+        await built(page);
+        await page.waitForTimeout(800);
+        await sharerReads(w, page, alone, "second message");
+        const r = await receipts(page);
+        w.ok("the name typed alone is hidden from everyone else", r.split(masked(c)).length > 1, r);
+        await w.shot(page, "name-alone");
+      });
+      await w.step(page, "Save and close, then come back", async () => {
+        await page.getByRole("link", { name: "Save and close" }).click();
+        await page.waitForURL((u) => !u.pathname.startsWith("/share"));
+        await page.waitForTimeout(1_500);
+        await w.shot(page, "saved-and-closed");
+        await page.goto("/share");
+        const back = page.getByRole("button", { name: form === "phone" ? "Continue it" : "Continue that draft" });
+        await expect(back).toBeVisible();
+        await w.shot(page, "you-have-a-draft");
+        await back.click();
+        await page.waitForURL((u) => u.pathname === draft);
+        await expect(page.locator(".msg.me").first()).toBeVisible();
+        await page.waitForTimeout(800);
+        await sharerReads(w, page, story, "picked up again");
+        await sharerReads(w, page, alone, "picked up again");
+        await w.shot(page, "picked-up");
+      });
+      const there = await w.step(page, "Move to Review", async () => {
+        await expect(move(page)).toBeVisible({ timeout: 20_000 });
+        await move(page).click();
+        await page.waitForURL((u) => u.pathname === `${draft}/check`);
+        await page.waitForTimeout(1_500);
+        w.note("Check it opens with", await page.locator(".ck").innerText());
+        await w.shot(page, "check-opens", { full: true });
+      });
+      if (!there) await page.goto(`${draft}/check`);
+      await showChangeHide(w, page, form, c, "check");
+      let idea = "";
+      await w.step(page, "sort it and send it", async () => {
+        idea = await sortAndSend(w, page, form);
+      });
+      if (idea) await afterSending(w, browser, page, form, c, idea);
+    }
+    await ctx.close();
+    say(`END   ${w.id} pictures=${w.n} faults=${w.faults}`);
+  });
+
+// --- Walk 2: the assistant on (lane E's steps 2, 3, 5 and 6, and lane A's) ---------------------------------------------------
+
+const ON: Record<Form, Customer> = {
+  desk: { name: "Kavita Sharma", folio: "52266688/41", phone: "9800000034" },
+  phone: { name: "Deepak Yadav", folio: "52266689/57", phone: "9800000045" },
+};
+for (const form of FORMS)
+  test(`ON story ${form}`, async ({ browser }) => {
+    const w = new Walk("2on", form);
+    const c = ON[form];
+    const story = `Folio ${c.folio} belongs to ${c.name}. The form came back twice and the branch had to call ${c.phone} again, about ten times a week.`;
+    const alone = `${c.name} came back on Tuesday with the same form.`;
+    const ctx = await context(browser, form);
+    const page = await ctx.newPage();
+    const p = person();
+    await signIn(page, p.id, p.claims);
+    let draft = "";
+    const began = await w.step(page, "tell the story", async () => {
+      await page.goto("/share?new=1");
+      await start(w, page, story);
+      draft = new URL(page.url()).pathname;
+      await page.waitForTimeout(250);
+      w.note("just after the press", one(await page.locator(".cdock > .phint").innerText().catch(() => "")));
+      await w.shot(page, "building");
+      await built(page);
+      await page.waitForTimeout(800);
+      await sharerReads(w, page, story, "story told");
+      const r = await receipts(page);
+      w.ok("the receipt has the three masked forms and none of the words", r.includes(masked(c)) && /Folio ••••/.test(r) && /Phone ••••/.test(r) && !raws(c).some((x) => r.includes(x)), r);
+      await w.shot(page, "built");
+    });
+    if (began) {
+      const panel = page.locator(form === "phone" ? ".dsheet" : ".canvas");
+      const draftTitle = async () => one(await panel.locator(".dt").innerText());
+      await w.step(page, "the draft the assistant made", async () => {
+        await sheet(page, form, true);
+        const text = await panel.innerText();
+        w.ok("the draft's title and parts are masked", (await draftTitle()).includes(masked(c)) && !raws(c).some((x) => text.includes(x)), text);
+        await w.shot(page, "the-draft");
+      });
+      const details = page.locator(".hidl li").filter({ hasText: masked(c) });
+      await w.step(page, "Tell it: Show it with a reason", async () => {
+        await page.locator(".hidb").click();
+        await details.getByRole("button", { name: "Show it", exact: true }).first().click();
+        await page.locator(".hask .hopt").filter({ hasText: "made up for the example" }).click();
+        await page.locator(".hask").scrollIntoViewIfNeeded();
+        await w.shot(page, "tell-show-it-asks-why");
+        await page.locator(".hask").getByRole("button", { name: "Show it", exact: true }).click();
+        await expect(page.locator(".hidl").getByText("Shown, because it's made up for the example.").first()).toBeVisible();
+        await w.shot(page, "tell-shown");
+      });
+      await w.step(page, "Tell it: a title with the name in it", async () => {
+        await page.getByRole("button", { name: "Change the title", exact: true }).first().click();
+        const box = page.getByRole("textbox", { name: "Title", exact: true });
+        await box.fill(`Refunds for ${c.name} are late`);
+        await page.locator(".tslot").getByRole("button", { name: "Done", exact: true }).click();
+        await expect(box).toHaveCount(0);
+        await page.waitForTimeout(800);
+        w.ok("Tell it: while it is shown, the title has the name", (await draftTitle()) === `Refunds for ${c.name} are late`, await draftTitle());
+        await w.shot(page, "tell-title-with-the-name");
+      });
+      await w.step(page, "Tell it: Hide it, and the title is masked without a reload", async () => {
+        const opened = await page.evaluate(() => performance.timeOrigin);
+        await page.locator(".hidl").getByRole("button", { name: "Hide it", exact: true }).first().click();
+        await expect.poll(draftTitle, { timeout: 10_000 }).toBe(`Refunds for ${masked(c)} are late`);
+        w.ok('Tell it: "Hide it" masks the title without a reload', (await page.evaluate(() => performance.timeOrigin)) === opened, await draftTitle());
+        w.ok("Tell it: nothing in the draft has the name", !(await panel.innerText()).includes(c.name));
+        await w.shot(page, "tell-hidden-again");
+        await sheet(page, form, false);
+        await sharerReads(w, page, story, "after Hide it");
+      });
+      await w.step(page, "the same name alone in the next message", async () => {
+        await addBox(page).fill(alone);
+        await page.getByRole("button", { name: "Add to your draft" }).click();
+        await expect(page.locator(".msg.me").filter({ hasText: alone })).toBeVisible();
+        await built(page);
+        await page.waitForTimeout(800);
+        await sharerReads(w, page, alone, "second message");
+        w.note("what the page says it hid", await receipts(page));
+        await sheet(page, form, true);
+        const text = await panel.innerText();
+        w.ok("the draft built again has the masked name only", !raws(c).some((x) => text.includes(x)), text);
+        await w.shot(page, "name-alone");
+        await sheet(page, form, false);
+      });
+      await w.step(page, "change a part while the draft builds", async () => {
+        const detail = "The branch keeps a paper list of these calls and reads it out every Friday.";
+        // The stream is held back, so the build is still on when the part is saved.
+        await page.route(/\/api\/drafts\/[^/]+\/stream/, async (route) => {
+          await new Promise((r) => setTimeout(r, 2_500));
+          await route.continue();
+        });
+        await addBox(page).fill(detail);
+        await sheet(page, form, true);
+        await page.getByRole("button", { name: "Change How often", exact: true }).first().click();
+        const box = page.getByRole("textbox", { name: "How often", exact: true });
+        await box.fill("Twelve times a week at one branch");
+        await sheet(page, form, false);
+        w.ok("the message being typed is still in the box", (await addBox(page).inputValue()) === detail);
+        await page.getByRole("button", { name: "Add to your draft" }).click();
+        await expect(page.locator(".cdock > .phint")).toHaveText("Working through your words. You can already add more.");
+        await sheet(page, form, true);
+        w.ok("the part being changed keeps its words while the draft builds", (await box.inputValue()) === "Twelve times a week at one branch");
+        await w.shot(page, "changing-a-part-while-it-builds");
+        await box.press("Enter");
+        await expect(box).toHaveCount(0);
+        await w.shot(page, "part-changed-while-it-builds");
+        await built(page);
+        await page.waitForTimeout(800);
+        await page.unroute(/\/api\/drafts\/[^/]+\/stream/);
+        const often = one(await panel.locator(".row").filter({ hasText: "How often" }).innerText());
+        w.ok("the part keeps what the person wrote", often.includes("Twelve times a week at one branch"), often);
+        await w.shot(page, "built-after-the-change");
+        await sheet(page, form, false);
+        await sharerReads(w, page, detail, "added while a part was open");
+      });
+      await w.step(page, "a message while the reply is late, then Move to Review", async () => {
+        const first = "We tried a shared sheet last year and nobody kept it up.";
+        const typing = "The regional office asks for the same list by email";
+        await page.route(/\/api\/drafts\/[^/]+\/messages$/, async (route) => {
+          if (route.request().method() === "POST") await new Promise((r) => setTimeout(r, 4_000));
+          await route.continue();
+        });
+        await addBox(page).fill(first);
+        await page.getByRole("button", { name: "Add to your draft" }).click();
+        await addBox(page).fill(typing);
+        await page.waitForTimeout(500);
+        w.note("while the reply is late", await page.locator(".cdock").innerText());
+        await w.shot(page, "reply-is-late");
+        await expect(page.locator(".msg.me:not(.queued)").filter({ hasText: first })).toBeVisible({ timeout: 20_000 });
+        await page.unroute(/\/api\/drafts\/[^/]+\/messages$/);
+        await built(page);
+        await expect(move(page)).toBeVisible({ timeout: 15_000 });
+        w.ok('"Move to Review" is on again', true);
+        w.ok("what was being typed is still in the box", (await addBox(page).inputValue()) === typing);
+        await sharerReads(w, page, first, "after the late reply");
+        await w.shot(page, "reply-came");
+        await page.getByRole("button", { name: "Add to your draft" }).click();
+        await expect(page.locator(".msg.me").filter({ hasText: typing })).toBeVisible();
+        await built(page);
+      });
+      await w.step(page, "Save and close, then come back", async () => {
+        await page.getByRole("link", { name: "Save and close" }).click();
+        await page.waitForURL((u) => !u.pathname.startsWith("/share"));
+        await page.waitForTimeout(1_500);
+        await w.shot(page, "saved-and-closed");
+        await page.goto("/share");
+        const back = page.getByRole("button", { name: form === "phone" ? "Continue it" : "Continue that draft" });
+        await expect(back).toBeVisible();
+        const offer = await page.locator(".ban").innerText();
+        w.ok("the offer names the draft by its masked title", offer.includes(masked(c)) && !offer.includes(c.name), offer);
+        await w.shot(page, "you-have-a-draft");
+        await back.click();
+        await page.waitForURL((u) => u.pathname === draft);
+        await expect(page.locator(".msg.me").first()).toBeVisible();
+        await page.waitForTimeout(800);
+        await sharerReads(w, page, story, "picked up again");
+        await w.shot(page, "picked-up");
+      });
+      const there = await w.step(page, "Move to Review", async () => {
+        await expect(move(page)).toBeVisible({ timeout: 20_000 });
+        await move(page).click();
+        await page.waitForURL((u) => u.pathname === `${draft}/check`);
+        await page.waitForTimeout(1_500);
+        const text = await page.locator(".ck").innerText();
+        w.ok("Check it opens with nothing of the customer readable", !raws(c).some((x) => text.includes(x)), text);
+        await w.shot(page, "check-opens", { full: true });
+      });
+      if (!there) await page.goto(`${draft}/check`);
+      await showChangeHide(w, page, form, c, "check");
+      let idea = "";
+      await w.step(page, "sort it and send it", async () => {
+        idea = await sortAndSend(w, page, form);
+      });
+      if (idea) await afterSending(w, browser, page, form, c, idea);
+    }
+    await ctx.close();
+    say(`END   ${w.id} pictures=${w.n} faults=${w.faults}`);
+  });
+
+// --- Walk 3: the same draft in two browsers, "Continue that draft" (lane C's walk 1, BLD-C260) --------------------------------
+
+const TWO: Record<Form, [string, string, string]> = {
+  desk: [
+    "Distributors ring the help desk to ask which of their empanelment papers are still missing.",
+    "The list sits in a mailbox that three people share.",
+    "Around thirty calls a week come to the Indore branch, and each one takes eight minutes to answer.",
+  ],
+  phone: [
+    "Walk-in investors ask the counter whether their bank change has gone through yet.",
+    "The counter has no screen that shows it.",
+    "Around fifteen people ask each day in the Nagpur branch, and each answer takes six minutes to find.",
+  ],
+};
+for (const form of FORMS)
+  test(`ON two browsers ${form}`, async ({ browser }) => {
+    const w = new Walk("3two", form);
+    const [first, held, theirs] = TWO[form];
+    const ctxA = await context(browser, form);
+    const ctxB = await context(browser, "desk");
+    const a = await ctxA.newPage();
+    const b = await ctxB.newPage();
+    const p = person();
+    await signIn(a, p.id, p.claims);
+    await signIn(b, p.id, p.claims);
+    await w.step(a, "two browsers, one draft", async () => {
+      await a.goto("/share?new=1");
+      await start(w, a, first);
+      await built(a);
+      await b.goto(new URL(a.url()).pathname);
+      await expect(b.locator(".msg.me").filter({ hasText: first })).toBeVisible();
+      await b.waitForTimeout(1_000);
+      await addBox(a).fill(held);
+      await a.getByRole("button", { name: "Add to your draft" }).click();
+      await expect(a.getByText(/^This draft is open on your laptop\. Carry on here\?$/)).toBeVisible();
+      w.ok("the words go back in the box", (await addBox(a).inputValue()) === held);
+      await w.shot(a, "open-on-your-laptop");
+      await addBox(b).fill(theirs);
+      await b.getByRole("button", { name: "Add to your draft" }).click();
+      await expect(b.locator(".msg.me").filter({ hasText: theirs })).toBeVisible();
+      await a.waitForTimeout(500);
+      await a.getByRole("button", { name: "Continue that draft" }).click();
+      await expect(a.locator(".msg.me").filter({ hasText: theirs })).toBeVisible();
+      const line = one(await a.locator(".cdock > .phint").innerText().catch(() => ""));
+      const on = await move(a).count();
+      w.note(on ? "the build was over before A carried on: this try proves nothing" : "A carried on while the draft was building", line);
+      await w.shot(a, "carried-on-while-it-builds");
+      await built(a);
+      await expect(move(a)).toBeVisible({ timeout: 20_000 });
+      w.ok('"Move to Review" turns on by itself when the build ends', true);
+      w.ok("the words held back are still in the box", (await addBox(a).inputValue()) === held);
+      await w.shot(a, "build-over");
+      await a.getByRole("button", { name: "Add to your draft" }).click();
+      await expect(a.locator(".msg.me").filter({ hasText: held })).toBeVisible();
+      await built(a);
+      await a.waitForTimeout(800);
+      for (const words of [first, theirs, held]) await sharerReads(w, a, words, "all three messages");
+      await w.shot(a, "all-three-messages");
+      await expect(move(a)).toBeVisible({ timeout: 20_000 });
+      await move(a).click();
+      await a.waitForURL(/\/check$/);
+      await a.waitForTimeout(1_200);
+      w.note("Check it", await lines(a));
+      await w.shot(a, "check-opens");
+    });
+    await ctxA.close();
+    await ctxB.close();
+    say(`END   ${w.id} pictures=${w.n} faults=${w.faults}`);
+  });
+
+// --- Walk 4: the three questions (flag S1), answered while a reply is late ------------------------------------------------------
+
+for (const form of FORMS)
+  test(`ON questions ${form}`, async ({ browser }, info) => {
+    const w = new Walk("4ask", form);
+    const ctx = await context(browser, form);
+    const page = await ctx.newPage();
+    await personWithFlag(page, "s1", info);
+    await w.step(page, "answer a question while a reply is late", async () => {
+      await page.goto("/share?new=1");
+      await start(w, page, `Nominee forms are sent back when one box is left empty, and the investor hears of it a week later (${form}).`);
+      await page.waitForTimeout(1_500);
+      await sheet(page, form, true);
+      const ask = (name: string) => page.getByRole("group", { name });
+      await expect(ask("How often does it happen, roughly?")).toBeVisible({ timeout: 20_000 });
+      await w.shot(page, "question-1");
+      const answer = "About twenty times a week";
+      const box = ask("How often does it happen, roughly?").getByRole("textbox");
+      await box.fill(answer);
+      await page.route(/\/api\/drafts\/[^/]+\/(messages|interview)/, async (route) => {
+        if (route.request().method() !== "GET") await new Promise((r) => setTimeout(r, 4_000));
+        await route.continue();
+      });
+      await ask("How often does it happen, roughly?").getByRole("button", { name: "Next question" }).click();
+      await page.waitForTimeout(800);
+      await w.shot(page, "answer-on-its-way");
+      await expect(ask("Who feels it most?")).toBeVisible({ timeout: 30_000 });
+      await page.unroute(/\/api\/drafts\/[^/]+\/(messages|interview)/);
+      await w.shot(page, "question-2");
+      await ask("Who feels it most?").getByRole("textbox").fill("Investors, and the staff at the counter");
+      await ask("Who feels it most?").getByRole("button", { name: "Next question" }).click();
+      await expect(ask("Any rough size?")).toBeVisible({ timeout: 30_000 });
+      await ask("Any rough size?").getByRole("button", { name: "Skip this one" }).click();
+      await expect(page.getByRole("group", { name: "Any rough size?" })).toHaveCount(0);
+      await built(page);
+      await page.waitForTimeout(800);
+      const text = await page.locator(form === "phone" ? ".dsheet" : ".canvas").innerText();
+      w.note("the draft after the questions", text);
+      await w.shot(page, "the-draft");
+      await sheet(page, form, false);
+      await sharerReads(w, page, answer, "the answer");
+      await expect(move(page)).toBeVisible({ timeout: 20_000 });
+      w.ok('"Move to Review" is on after the questions', true);
+      await w.shot(page, "move-is-on");
+      await move(page).click();
+      await page.waitForURL(/\/check$/);
+      await page.waitForTimeout(1_200);
+      await w.shot(page, "check-opens");
+    });
+    await ctx.close();
+    say(`END   ${w.id} pictures=${w.n} faults=${w.faults}`);
+  });
+
+// --- Walk 5: "Team up" from the draft -------------------------------------------------------------------------------------------
+
+for (const form of FORMS)
+  test(`ON team up ${form}`, async ({ browser }) => {
+    const w = new Walk("5team", form);
+    const ctx = await context(browser, form);
+    const page = await ctx.newPage();
+    const p = person();
+    await signIn(page, p.id, p.claims);
+    await w.step(page, "team up from the draft", async () => {
+      await page.goto("/share?new=1");
+      await start(
+        w,
+        page,
+        `Investors get no reason when a SIP debit fails. A failed SIP debit reaches the investor without a reason, and the branch looks it up by hand for every call${form === "phone" ? " it takes" : ""}.`,
+      );
+      await built(page);
+      await page.waitForTimeout(1_000);
+      await sheet(page, form, true);
+      const similar = page.getByRole("button", { name: /^\d+ similar ideas? Colleagues raised something close$/ });
+      await expect(similar).toBeVisible({ timeout: 20_000 });
+      await similar.click();
+      await similar.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(400);
+      w.note("the similar ideas", await page.locator(".siml").innerText());
+      await w.shot(page, "similar-ideas");
+      await page.locator(".siml li").first().getByRole("button", { name: /^Preview/ }).click();
+      const preview = page.getByRole("dialog");
+      await expect(preview).toBeVisible();
+      await page.waitForTimeout(600);
+      await w.shot(page, "preview");
+      await preview.getByRole("button", { name: /^Team up/ }).click();
+      const teamUp = page.getByRole("dialog", { name: /^Team up with / });
+      await expect(teamUp).toBeVisible();
+      await page.waitForTimeout(1_000);
+      await w.shot(page, "team-up-sheet");
+      const note = "I see the same failed SIP calls at the Indore branch and can share how many we take each day.";
+      const box = teamUp.getByRole("textbox").first();
+      await box.fill(note);
+      const turned = form === "phone" ? { width: 780, height: 360 } : { width: 720, height: 450 };
+      await resizeTo(page, turned);
+      await page.waitForTimeout(500);
+      w.ok("the note stays when the page changes", (await page.getByRole("dialog", { name: /^Team up with / }).getByRole("textbox").first().inputValue()) === note);
+      await w.shot(page, "team-up-sheet-turned");
+      await resizeTo(page, SIZE[form]);
+      await page.waitForTimeout(500);
+      await page.getByRole("button", { name: /^Send to / }).click();
+      await page.waitForTimeout(1_500);
+      w.note("after Send", await page.getByRole("dialog").first().innerText().catch(() => "no sheet"));
+      await w.shot(page, "team-up-sent");
+      await page.getByRole("button", { name: "Done", exact: true }).filter({ visible: true }).last().click();
+      await page.waitForTimeout(800);
+      await w.shot(page, "back-on-the-draft");
+      await sheet(page, form, false);
+      await expect(move(page)).toBeVisible();
+      w.ok('"Move to Review" is still on after the team-up', true);
+    });
+    await ctx.close();
+    say(`END   ${w.id} pictures=${w.n} faults=${w.faults}`);
+  });
