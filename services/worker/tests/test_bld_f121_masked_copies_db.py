@@ -204,6 +204,50 @@ def test_bld_f121_a_desk_text_that_will_not_open_is_counted_and_the_others_are_r
     assert masked in text_of(db, t.table, t.row_id)
 
 
+# A row's ID with a run of digits in it that the rules read as an Aadhaar number. A log line keeps an ID that stands alone
+# and refuses one with a word beside it, as 134 of 20,000 made-up IDs were (train 61's red run).
+READ_AS_AADHAAR = "8009c174-9076-4201-9469-47b372314267"
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_bld_f124_the_log_names_a_desk_texts_table_and_its_id_apart(
+    db: Any,
+    cast: dict[str, Any],
+    gatekeeper: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    fails: bool,
+) -> None:
+    _, both, t = desk_texts(db, cast, f"फोलियो {a_folio()[0]}", "decision_reversals")
+    db.execute(
+        "UPDATE decision_reversals SET id = %s, note_encrypted = %s WHERE id = %s",
+        (READ_AS_AADHAAR, b"\x00", t.row_id),
+    )
+    real = stored.desk_text
+
+    def breaks(conn: Any, text: tr.Text) -> tuple[int, int] | None:
+        if text.row_id == READ_AS_AADHAAR:
+            raise ValueError("made up")
+        return real(conn, text)
+
+    if fails:
+        monkeypatch.setattr(stored, "desk_text", breaks)
+        with pytest.raises(LookupError, match=r"^names_backfill_incomplete$"):
+            backfill.run(db, {"ideas": both})
+    else:
+        out = backfill.run(db, {"ideas": both})
+        assert (out["desk_texts"], out["unreadable"], out["failed"]) == (len(TEXTS) - 1, 1, 0)
+
+    event = "hide.stored_failed" if fails else "hide.stored_unreadable"
+    (line,) = [r for r in caplog.records if r.getMessage() == event]
+    assert line.fields == {
+        "idea_id": t.idea_uuid,
+        "source_code": "decision_reversals",
+        "stored_id": READ_AS_AADHAAR,
+        **({"error_type": "ValueError"} if fails else {}),
+    }
+
+
 # ---- the names of files --------------------------------------------------------------------------------------------
 
 
