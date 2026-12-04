@@ -23,7 +23,6 @@ from __future__ import annotations
 import dataclasses
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import ModuleType
 from typing import Any
@@ -760,12 +759,10 @@ class CopyReader:
     carried: Carried
     shows: dict[str, bool]  # value the message shows -> only against the carrying
 
-    def __call__(self, text: str, also: Mapping[str, tuple[str, str]] | None = None) -> list[detect.Found]:
-        """What to hide in `text`, which may be masked already; a mask in it stays as it is. `also`: more values hidden
-        wherever they stand, as `known`."""
-        known = {**(also or {}), **self.known}
+    def __call__(self, text: str) -> list[detect.Found]:
+        """What to hide in `text`, which may be masked already; a mask in it stays as it is."""
         found = detect.find(
-            self.conn, text, known=known, gatekeeper=False, carried=self.carried.values, masked=True
+            self.conn, text, known=self.known, gatekeeper=False, carried=self.carried.values, masked=True
         )
         return [f for f in found if not self._open(f)]
 

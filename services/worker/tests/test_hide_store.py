@@ -181,10 +181,10 @@ def masked_in(conn: Any, table: str, row_id: str) -> str:
 
 
 def pass_counts(**some: int) -> dict[str, int]:
-    """What the stored-words pass (`hide.backfill.run`) returns when these are its only counts above 0."""
+    """What the stored-words pass (`hide.backfill.run`) returns for one idea when these are its only other counts above 0."""
     from hide.backfill import COUNTS
 
-    return dict.fromkeys(COUNTS, 0) | some
+    return dict.fromkeys(COUNTS, 0) | {"ideas": 1} | some
 
 
 def test_l_hide_rules_3_4_the_masked_copy_is_all_others_get_and_no_value_is_stored_in_clear(hdb: Any) -> None:

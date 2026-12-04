@@ -6,6 +6,9 @@ non-negotiable 4).
   address again, as `hide.files.hide_name` read it when it was added.
 - A file's name and the review desk's texts (`desk.text_recheck.COLUMNS`) are kept only as their masked copy. `file_name` and
   `desk_text` read that copy and mask in it what today's rules find. What was masked before stays as it is, with its row.
+- So are the words about an idea that the assistant wrote: its title, summary and parts, the draft's receipts, the saved
+  versions and the rest (`desk._lines_about`), and the previews of the idea that others keep. `idea_lines` reads an idea's
+  together (BLD-F120). It is the last to run: what the sharer hid in their own words is hidden in these too.
 """
 
 from __future__ import annotations
@@ -26,6 +29,14 @@ if TYPE_CHECKING:
     from desk.text_recheck import Text
 
 FILE_NAME_MAX = 200  # attachments.name, as `attachments.files` writes it
+# The fields of `desk._lines_about` that hold words, by the last part of their name. The others hold ids, figures, and
+# labels of our own lists.
+WORDS = {
+    "title", "summary", "often", "helper_text", "text", "how", "needs", "solved_note", "risks", "kind_quote", "why",
+    "source_quote", "reason", "receipt", "suggestions",
+}  # fmt: skip
+OTHER_IDEA = "similar.idea."  # the preview of another idea: read with that idea
+ROUNDS = 20  # each one masks something, so three are many
 
 _ON = "a.idea_uuid IS NOT NULL AND (cardinality(%s::uuid[]) = 0 OR a.idea_uuid = ANY(%s::uuid[]))"
 _ADDED_BY = (
@@ -128,26 +139,44 @@ def _mask_copy(
     """Mask in a text that is kept only as its masked copy what today's rules find, with a `hidden_details` row for each
     value, then mask the values in the idea's other copies. Returns (new details, other copies changed). Under the locks of
     every idea the text is read on."""
-    found = core.copy_reader(conn, idea_uuid=idea_uuid, by=by)(text)
+    read = core.copy_reader(conn, idea_uuid=idea_uuid, by=by)
+    found = read(text)
     if not found:
         return 0, 0
-    chosen = core.carried_values(conn, idea_uuid, by) if any(f.carried for f in found) else core.Carried()
-    for f in reversed(found):
-        text = text[: f.start] + detect.mask(f.kind, f.value) + text[f.end :]
-    write(text)
+    write(_masked(text, found))
     for f in found:
-        if not f.carried:
-            desk._copy_detail(conn, idea_uuid, source, source_id, f.kind, f.value, f.found_by)
-            continue
-        row = desk._new_detail(conn, idea_uuid, source, source_id, None, None, f.kind, f.value, f.found_by)
-        about = {"hidden_id": str(row["id"]), "kind": f.kind, "chosen": chosen.is_chosen(f.value)}
-        core.audit(conn, by, "hide.carried", idea_uuid, about)
-    core.audit(conn, by, "hide.detected", idea_uuid, {
-        "source": source, "source_id": source_id, "kinds": dict(Counter(f.kind for f in found)),
-        "found_by": dict(Counter(f.found_by for f in found)), "removed": 0,
-    })  # fmt: skip
+        _row(conn, idea_uuid, source, source_id, f, by=by, chosen=read.carried)
+    _detected(conn, idea_uuid, found, by=by, about={"source": source, "source_id": source_id})
     new = [(f.kind, f.value) for f in found if f.found_by == "patterns" and not f.carried]
     return len(found), _mask_elsewhere(conn, idea_uuid, new)
+
+
+def _masked(text: str, found: list[detect.Found]) -> str:
+    for f in reversed(found):
+        text = text[: f.start] + detect.mask(f.kind, f.value) + text[f.end :]
+    return text
+
+
+def _row(
+    conn: Conn, idea_uuid: str, source: str, source_id: str, f: detect.Found, *, by: str, chosen: core.Carried
+) -> None:
+    row = desk._copy_detail(conn, idea_uuid, source, source_id, f.kind, f.value, f.found_by)
+    if f.carried and row:
+        about = {"hidden_id": str(row["id"]), "kind": f.kind, "chosen": chosen.is_chosen(f.value)}
+        core.audit(conn, by, "hide.carried", idea_uuid, about)
+
+
+def _detected(
+    conn: Conn, idea_uuid: str, found: list[detect.Found], *, by: str, about: dict[str, object]
+) -> None:
+    core.audit(conn, by, "hide.detected", idea_uuid, {
+        **about, "kinds": dict(Counter(f.kind for f in found)),
+        "found_by": dict(Counter(f.found_by for f in found)), "removed": 0,
+    })  # fmt: skip
+
+
+def _spreads(kind: str, value: str) -> bool:
+    return kind != "name" or detect.in_name_tables(value)
 
 
 def _mask_elsewhere(conn: Conn, idea_uuid: str, found: Iterable[tuple[str, str]]) -> int:
@@ -155,7 +184,7 @@ def _mask_elsewhere(conn: Conn, idea_uuid: str, found: Iterable[tuple[str, str]]
     how many changed. Left out are a name that is not a given name and a surname in our tables, as the rules take "Groww"
     beside a number for one, and a value the sharer shows: the title and the rest were made from their words. What the desk
     or the gatekeeper hid was masked everywhere when it was hidden, and each text is read with it here."""
-    values = [(k, v) for k, v in dict.fromkeys(found) if k != "name" or detect.in_name_tables(v)]
+    values = [(k, v) for k, v in dict.fromkeys(found) if _spreads(k, v)]
     if not values:
         return 0
     shown = desk._sharer_shows(conn, core.idea_row(conn, idea_uuid), desk._hidden_rows(conn, idea_uuid))
@@ -164,3 +193,76 @@ def _mask_elsewhere(conn: Conn, idea_uuid: str, found: Iterable[tuple[str, str]]
         for kind, value in values
         if not any(detect.same_value(s, value) for s in shown)
     )
+
+
+def ideas(conn: Conn, only: list[str]) -> list[str]:
+    """Every idea's uuid, drafts too, oldest first; `only`: these, when not empty."""
+    rows = conn.execute(
+        "SELECT id FROM ideas WHERE cardinality(%s::uuid[]) = 0 OR id = ANY(%s::uuid[]) ORDER BY created_at, id",
+        (only, only),
+    ).fetchall()
+    return [str(r["id"]) for r in rows]
+
+
+def idea_lines(conn: Conn, idea_uuid: str, unopened: Callable[[str], None]) -> tuple[int, int] | None:
+    """The words about one idea, as `file_name`, read with what its sharer hid in their own texts. What they show stays.
+
+    What the rules find in one of them is hidden in the others too, and in no text of a person's or of the desk's: those are
+    read by themselves. A number hidden in a second line can have a name beside it there, so they are read again until there
+    is nothing more to hide. `unopened` is called with the number of each saved version that will not open; the rest is
+    masked.
+    Returns (new details, copies changed), None when the idea is gone."""
+    with conn.transaction():
+        desk.lock_copies(conn, idea_uuid)
+        if conn.execute("SELECT 1 FROM ideas WHERE id = %s", (idea_uuid,)).fetchone() is None:
+            return None
+        idea = core.idea_row(conn, idea_uuid)
+        by = desk._sharer(idea) or "system:hide"
+        read = core.copy_reader(conn, idea_uuid=idea_uuid, by=by)
+        shown = desk._sharer_shows(conn, idea, desk._hidden_rows(conn, idea_uuid))
+        also: dict[str, tuple[str, str]] = {}  # found in one line, to hide in the others
+        here: list[detect.Found] = []  # found in the copy that is being read
+        found: list[detect.Found] = []
+        copies, lists, closed = set[tuple[str, str]](), set[str](), set[str]()
+
+        def change(name: str, text: str) -> str:
+            if name.startswith(OTHER_IDEA) or name.rpartition(".")[2] not in WORDS:
+                return text
+            every = detect.non_overlapping([*read(text), *detect.known_finds(text, also)])
+            new = [f for f in every if not any(detect.same_value(s, f.value) for s in shown)]
+            here.extend(new)
+            return _masked(text, new)
+
+        def changed(source: str, source_id: str) -> None:
+            for f in here:
+                _row(conn, idea_uuid, source, source_id, f, by=by, chosen=read.carried)
+            copies.add((source, source_id))
+            found.extend(here)
+            here.clear()
+
+        for _ in range(ROUNDS):
+            before = len(found)
+            lists.update(desk._sweep_previews(conn, idea_uuid, lambda text: change("title", text)))
+            found.extend(here)  # a preview has no row of its own
+            here.clear()
+            desk._lines_about(conn, idea_uuid, change, changed, closed.add)
+            if len(found) == before:
+                break
+            # What is carried is looked for in every line already, but not a second name hidden beside a carried one.
+            also.update(
+                {
+                    f.value: (f.kind, f.found_by)
+                    for f in found
+                    if f.found_by == "patterns"
+                    and (f.kind == "name" or not f.carried)
+                    and _spreads(f.kind, f.value)
+                }
+            )
+        else:
+            raise LookupError("idea_lines_unsettled")
+        if found:
+            about: dict[str, object] = {"source": "idea", "copies": len(copies), "lists_on": sorted(lists)}
+            _detected(conn, idea_uuid, found, by=by, about=about)
+    for n in sorted(closed):
+        unopened(n)
+    return len(found), len(copies) + len(lists)

@@ -272,7 +272,8 @@ def test_bld_f121_a_hidden_value_that_will_not_open_holds_up_its_own_idea_only(
 
     out = backfill.run(db, {"ideas": [bad, good]})
 
-    assert (out["texts"], out["details"], out["unreadable"], out["failed"]) == (1, 1, 1, 0)
+    # The bad idea's text, and the words about that idea, which are read with what is hidden on it.
+    assert (out["texts"], out["details"], out["unreadable"], out["failed"]) == (1, 1, 2, 0)
     assert good_number not in masked_message(db, good_mid)
     assert bad_number in masked_message(db, bad_mid)  # left as it was
     assert count(db, DONE, audited) == 1

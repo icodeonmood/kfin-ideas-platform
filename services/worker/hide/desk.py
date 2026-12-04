@@ -241,17 +241,18 @@ def _new_detail(
 
 def _copy_detail(
     conn: Conn, idea_uuid: str, source: str, source_id: str, kind: str, value: str, found_by: str
-) -> None:
-    """A copy with no owner's words (a title, a part, a saved version…) that the sweep masked: one row per copy and
-    value, with no span, so it can be traced and listed (BLD-C066)."""
+) -> dict[str, Any] | None:
+    """A copy with no owner's words (a title, a part, a saved version…) that was masked in place: one row per copy and
+    value, with no span, so it can be traced and listed (BLD-C066). Returns the row when it is new."""
     tag = vault.assign(conn, scope_for(idea_uuid), VAULT_TYPE[kind], value)
-    conn.execute(
+    row = conn.execute(
         "INSERT INTO hidden_details (idea_uuid, source, source_id, kind, masked, vault_tag, found_by) "
         "SELECT %s, %s, %s, %s, %s, %s, %s WHERE NOT EXISTS (SELECT 1 FROM hidden_details WHERE idea_uuid = %s "
-        "AND source = %s AND source_id = %s AND vault_tag = %s AND span_start IS NULL)",
+        "AND source = %s AND source_id = %s AND vault_tag = %s AND span_start IS NULL) RETURNING *",
         (idea_uuid, source, source_id, kind, detect.mask(kind, value), tag, found_by,
          idea_uuid, source, source_id, tag),
-    )  # fmt: skip
+    ).fetchone()  # fmt: skip
+    return dict(row) if row else None
 
 
 def _rehide(conn: Conn, detail: dict[str, Any], *, by_desk: bool = False) -> dict[str, Any]:
