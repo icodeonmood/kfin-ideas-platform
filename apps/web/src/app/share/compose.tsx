@@ -39,7 +39,7 @@ import {
   type PanelInterview,
   type Readiness,
 } from "@/components/compose/draft-panel";
-import { InterviewCard, soFarLine } from "@/components/compose/interview";
+import { InterviewCard, NO_WORDS, soFarLine, type InterviewWords } from "@/components/compose/interview";
 import { Prompt, PROMPT_COPY, Starters } from "@/components/compose/prompt";
 import { Dock } from "@/components/shell/phone";
 import { Taskbar, type SaveState } from "@/components/shell/taskbar";
@@ -278,6 +278,9 @@ export function Compose({
   const [ivMoved, setIvMoved] = useState(false);
   const ivAsked = useRef<{ start: boolean; finish: boolean }>({ start: false, finish: false });
   const answerKeys = useRef<Partial<Record<InterviewQuestion, string>>>({});
+  /** The words in the answer box, and the question they answer: kept here because the card moves between the conversation
+   * and the phone's sheet when the window crosses the phone's width (BLD-D047). */
+  const [typed, setTyped] = useState<{ question: InterviewQuestion; words: InterviewWords } | null>(null);
 
   // S-04's box is the draft's first message once saved.
   const firstMid = useRef<string | null>(null);
@@ -1063,6 +1066,8 @@ export function Compose({
     <InterviewCard
       key={question}
       question={question}
+      words={typed?.question === question ? typed.words : NO_WORDS}
+      onWords={(words) => setTyped({ question, words })}
       business={draft?.sorting?.kind?.value === "business_idea"}
       suggestion={typeof oftenWords === "string" && oftenWords.trim() ? oftenWords : null}
       busy={ivBusy}

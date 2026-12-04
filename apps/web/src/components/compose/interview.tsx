@@ -10,8 +10,11 @@
  * The card is a group named by its question, and its answer box is named by the question too; Enter or "Next question" sends
  * the answer (an empty box counts as a skip), "Skip this one" skips. Moving on from a question puts focus in the
  * next one's box, so the keyboard never drops to the page.
+ *
+ * The words in the box are kept by the screen, not here (BLD-D047): the card stands in the conversation on a desk and in
+ * the sheet on a phone, so a window that crosses the phone's width puts up a new card with the same words.
  */
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
 import { FieldMsg } from "@/components/ui/field";
@@ -86,8 +89,15 @@ export function InterviewIntro() {
   );
 }
 
+/** What stands in the answer box. `business`: the wording the question had when the person started typing, held until the
+ * box is empty again; null while nothing is typed. */
+export type InterviewWords = { text: string; business: boolean | null };
+export const NO_WORDS: InterviewWords = { text: "", business: null };
+
 export type InterviewCardProps = {
   question: InterviewQuestion;
+  words: InterviewWords;
+  onWords(words: InterviewWords): void;
   /** The sorting shows a new business idea (`Draft.sorting.kind`): its own questions (BLD-C203). */
   business?: boolean;
   /** "How often" from the person's own words, offered as "Use “…”" (the first question only, as drawn). */
@@ -104,6 +114,8 @@ export type InterviewCardProps = {
 
 export function InterviewCard({
   question,
+  words: { text, business: heldBusiness },
+  onWords,
   business = false,
   suggestion,
   busy = false,
@@ -114,13 +126,11 @@ export function InterviewCard({
   onSkip,
 }: InterviewCardProps) {
   const id = useId();
-  const [text, setText] = useState("");
-  // The kind can land while a question is shown (the first telling's draft is still building): the wording follows
-  // it until the person starts typing, then holds, so the question never changes under their answer.
-  const [heldBusiness, holdBusiness] = useState<boolean | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const n = INTERVIEW_QUESTIONS.indexOf(question) + 1;
   const last = n === INTERVIEW_QUESTIONS.length;
+  // The kind can land while a question is shown (the first telling's draft is still building): the wording follows
+  // it until the person starts typing, then holds, so the question never changes under their answer.
   const asBusiness = heldBusiness ?? business;
   const q = (asBusiness ? BUSINESS_QUESTIONS : QUESTIONS)[question];
   const H = headingLevel === 3 ? "h3" : "h2";
@@ -157,8 +167,7 @@ export function InterviewCard({
             type="button"
             className="chip"
             onClick={() => {
-              setText(offer);
-              holdBusiness((held) => held ?? business);
+              onWords({ text: offer, business: asBusiness });
               input.current?.focus();
             }}
           >
@@ -179,8 +188,7 @@ export function InterviewCard({
         aria-describedby={error ? `${id}-e` : undefined}
         onChange={(e) => {
           const value = e.target.value;
-          setText(value);
-          holdBusiness((held) => (value ? (held ?? business) : null));
+          onWords({ text: value, business: value ? asBusiness : null });
         }}
         onKeyDown={(e) => {
           if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
