@@ -78,7 +78,7 @@ def run(conn: Conn, payload: dict[str, Any]) -> None:
             conn, idea_uuid, words, by=by, source=source, source_id=source_id, gatekeeper=True, recheck=True,
             gate=asked,
         )  # fmt: skip
-        fresh, copies = settle(conn, idea_uuid, source, source_id, words, done.masked, kept, before)
+        fresh, copies = settle(conn, idea_uuid, source, source_id, words, done.masked, kept, before, by=by)
     log.info("hide.rechecked", idea_id=idea_uuid, source_code=source, hidden_count=fresh, other_copies=copies)
 
 
@@ -91,6 +91,8 @@ def settle(
     masked: str,
     kept: list[dict[str, Any]],
     before: set[str],
+    *,
+    by: str,
 ) -> tuple[int, int]:
     """After `_hide` on a sealed text, inside its hide locks: rebuild the text's masked copy (messages, answers and
     conversation messages; a team-up text through lane F's writer, BLD-F097), then mask each detail found for the
@@ -100,7 +102,11 @@ def settle(
     before, only the gatekeeper's were, so a name the name rule found beside a new detail stayed in the idea's other
     copies. A value the desk hid is not swept from here: the desk's "Hide this" swept it when it was hidden, and a
     sweep as the desk's would hide again a detail its typer chose to show. A detail found before keeps its vault tag
-    and is not new (`before`), so settling again changes nothing."""
+    and is not new (`before`), so settling again changes nothing. One that was only carried here from the typer's other
+    texts (BLD-C265) is theirs alone and is not swept, until it is found in the text itself.
+
+    A message's stored English copy is then read again too (BLD-C265; `by`: whose message it is). Before, only its numbers
+    were hidden, and what the message hides already is not new, so no sweep reaches the copy."""
     from hide import desk
 
     if source in ("message", "answer", "conversation"):
@@ -111,13 +117,15 @@ def settle(
         from teamup.adapters import write_masked
 
         write_masked(conn, source_id, masked)
-    fresh = [d for d in kept if str(d["vault_tag"]) not in before]
+    fresh = [d for d in kept if str(d["vault_tag"]) not in before or d.get("new_find")]
     copies = 0
     for d in fresh:
-        if d["found_by"] == "reviewer":
+        if d["found_by"] == "reviewer" or d.get("carried"):
             continue
         value = words[int(d["span_start"]) : int(d["span_end"])]
         copies += desk._sweep(conn, idea_uuid, value, str(d["kind"]), found_by=str(d["found_by"])).copies
+    if source == "message":
+        copies += core.english_again(conn, idea_uuid, source_id, by)
     return len(fresh), copies
 
 

@@ -139,9 +139,23 @@ def _counts(found: tuple[Found, ...]) -> dict[str, int]:
     return out
 
 
-def preview(conn: Conn | None, text: str, *, idea_uuid: str | None = None) -> Hidden:
+def preview(
+    conn: Conn | None,
+    text: str,
+    *,
+    idea_uuid: str | None = None,
+    by: str | None = None,
+    message: str | None = None,
+) -> Hidden:
     """The masked copy and spans, nothing stored: for text that is not the person's own message (an English copy,
-    an email's subject or thread)."""
+    an email's subject or thread). L-HIDE's own `preview` (BLD-C265): names beside a detail, what is hidden on the idea
+    and, with `by`, what that person hid in their other texts. `message`: the message an English copy belongs to, saved first;
+    the copy hides what it hides. Before, this hid numbers only."""
+    look = landed("hide", "preview")
+    if look is not None:
+        done = look(conn, text, idea_uuid=idea_uuid, by=by, message=message)
+        places = [{k: x[k] for k in ("start", "end", "kind")} for x in done.spans]  # nothing stored, so no id
+        return Hidden(done.masked, places, [], dict(done.counts))
     found = find(text)
     spans = [{"start": f.start, "end": f.end, "kind": f.kind} for f in found]
     return Hidden(_masked(text, found), spans, [], _counts(found))

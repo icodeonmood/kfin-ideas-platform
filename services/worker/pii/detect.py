@@ -20,15 +20,18 @@ import re
 import threading
 import time
 import unicodedata
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
+from heapq import heapify, heappop, heappush
+from itertools import count, groupby
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from core.config import get_settings
 from core.db import Conn
 from okf.frontmatter import parse
-from pii.patterns import scan
+from pii.patterns import Span, load_rules, scan, word_char
 
 NAMES_DIR = Path(__file__).parent / "names"
 
@@ -56,7 +59,8 @@ CLIENT_TYPES = {
     "partner": "CLIENT_PARTNER",
 }
 CODE_RE = re.compile(r"\b(?:CTR-[0-9a-f]{6,8}|REV-[0-9]{4})\b")
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# An address only with the group, as the email pattern in patterns.yaml: each run is read once (BLD-F119).
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})?")
 DIRECTORY_TTL_S = 60.0
 ROLE_WORDS = frozenset(
     {
@@ -485,19 +489,28 @@ def warm_up() -> None:
     _analyzer().analyze(text="Warm up", language="en")
 
 
+def _name_in(text: str, start: int, end: int) -> tuple[int, str]:
+    """Where the name in this span starts, and the name as it stands there. "Customer Aditya Khan": the role word stays in
+    the text. Never looked up in the text again: with two spaces or a line break inside it the name was not found, or the
+    same name further on was (BLD-C265)."""
+    edges = " .,;:'’\""
+    span = text[start:end]
+    name = span.strip(edges)
+    start += len(span) - len(span.lstrip(edges))
+    while len(words := name.split(None, 1)) > 1 and words[0].casefold() in ROLE_WORDS:
+        start += len(name) - len(words[1])
+        name = words[1].rstrip()
+    return start, name
+
+
 def _people(text: str, never: set[str]) -> list[Found]:
     out = []
     for r in _analyzer().analyze(text=text, language="en", entities=["PERSON"], score_threshold=0.5):
-        value = text[r.start : r.end].strip(" .,;:'’\"")
-        words = value.split()
-        while len(words) > 1 and words[0].casefold() in ROLE_WORDS:
-            words = words[1:]  # "Customer Aditya Khan": keep the role word in the text, tag only the name
-        value = " ".join(words) if len(words) < len(value.split()) else value
+        start, value = _name_in(text, r.start, r.end)
         if not value or value.casefold() in never or not any(ch.isalpha() for ch in value):
             continue
         if PLATFORM_ID.fullmatch(value):
             continue
-        start = text.index(value, r.start)
         out.append(Found(start, start + len(value), "PERSON", value, priority=5))
     return out
 
@@ -505,19 +518,152 @@ def _people(text: str, never: set[str]) -> list[Found]:
 # ---- detection ---------------------------------------------------------------------------------------------
 
 
+@lru_cache(maxsize=1)
+def _ordinary() -> tuple[re.Pattern[str], frozenset[str]]:
+    """(a word with its marks, the words people say beside a number: `names/ordinary.txt`, the roles and the rules' own
+    words)."""
+    word = re.compile(rf"[^\W_](?:(?!_){word_char()})*")
+    said = (NAMES_DIR / "ordinary.txt").read_text(encoding="utf-8").split()
+    said += [w for p in load_rules().patterns for w in p.words if word.fullmatch(w)]
+    return word, ROLE_WORDS | {w.casefold() for w in said}
+
+
+def _gaps(start: int, end: int, over: Iterable[Span]) -> Iterator[Span]:
+    """What no place in `over` covers from `start` to `end`. One place may lie in another: a PAN in its web address."""
+    for s, e in sorted(over):
+        if start < min(s, end):
+            yield start, min(s, end)
+        start = max(start, e)
+    if start < end:
+        yield start, end
+
+
+def left_over(at: int, value: str, over: Iterable[Span]) -> list[tuple[int, int, str]]:
+    """What a find at `at` still holds outside `over`, the better finds it runs into: (start, end, the piece), whole words.
+    Words only said beside a number are left out at its ends, and a piece with nothing else, or a lone letter ("a/c"), is no
+    piece: a hidden value is hidden again all over the idea, and the "folio" of "folio 4125557/89" with it (BLD-F119)."""
+    word, ordinary = _ordinary()
+    out: list[tuple[int, int, str]] = []
+    for start, end in _gaps(at, at + len(value), over):
+        said = [
+            w for w in word.finditer(value, start - at, end - at) if w.group(0).casefold() not in ordinary
+        ]
+        if any(len(w.group(0)) > 1 or w.group(0).isdigit() for w in said):
+            a, b = said[0].start(), said[-1].end()
+            out.append((at + a, at + b, value[a:b]))
+    return out
+
+
+class Placed(Protocol):
+    @property
+    def start(self) -> int: ...
+    @property
+    def end(self) -> int: ...
+
+
+def settle[F: Placed](
+    found: Iterable[F], rank: Callable[[F], int], parts: Callable[[F, list[F]], list[F]]
+) -> list[F]:
+    """The finds to keep, none overlapping another, in text order: the lowest `rank` first, then the longest. One that runs
+    into those kept is not dropped whole: its `parts` outside them go back and compete by their own length (BLD-F119)."""
+    order = count()
+    queue = [(rank(f), f.start - f.end, f.start, next(order), f) for f in found if f.end > f.start]
+    heapify(queue)
+    chosen: list[F] = []
+    while queue:
+        f = heappop(queue)[-1]
+        over = [c for c in chosen if f.start < c.end and c.start < f.end]
+        if not over:
+            chosen.append(f)
+        for part in parts(f, over) if over else ():
+            heappush(queue, (rank(part), part.start - part.end, part.start, next(order), part))
+    return sorted(chosen, key=lambda f: f.start)
+
+
+_WEB = re.compile(
+    r"://|^www\.|\.(?:com|org|net|in|io|co|gov|edu|info|biz|app|dev|ai|me|us|uk|gl|gle|ly)(?![\w-])",
+    re.IGNORECASE,
+)
+
+
+def web_addresses(text: str) -> list[tuple[int, int]]:
+    """The places of the web addresses in `text`, each up to the spaces round it: "https://…", "www.…", "example.org/…"."""
+    return [m.span() for m in re.finditer(r"\S+", text) if _WEB.search(m.group(0))]
+
+
+def name_left_over(at: int, value: str, over: Iterable[Span]) -> list[tuple[int, int, str]]:
+    """`left_over` for what was read as a person's name. The English name model reads some web addresses with a number in
+    them whole as one ("https://example.org/lookup?pan=…", for one PAN in seven), and what is left of it would hide the
+    address from everyone else (BLD-F119). So an address is no piece. The names our tables know in one are ("Sunita%20Joshi",
+    "Sunita"), and a single word only with its capital."""
+    better = list(over)
+    webs = [(at + s, at + e) for s, e in web_addresses(value)]
+    out = left_over(at, value, [*better, *webs])
+    for a, b in webs:
+        # Between the numbers in it: a name that ran over one would be cut again for good.
+        for start, end in _gaps(a, b, better):
+            words = _latin_words(value[start - at : end - at])
+            for known, run in groupby(words, key=lambda w: any(w[2] in names for names in _lexicon())):
+                named = list(run)
+                s, e = start + named[0][0], start + named[-1][1]
+                piece = value[s - at : e - at]
+                if known and (len(named) > 1 or piece[0].isupper()):
+                    out.append((s, e, piece))
+    return out
+
+
+def _parts(f: Found, over: list[Found], d: Directory) -> list[Found]:
+    """What is left to tag of a name that runs into a number or an address ("Asha ९७६२६७१६११", read as one name). With no space
+    before the number a colleague or a client has no find of their own, and gets their own tag here. What is never a person
+    stays as it is, and so does a name with a colleague, a client or a code in it. A part of a colleague's or a client's
+    name ranks with the people's: it must not push a whole one out."""
+    if f.priority not in (3, 4, 5) or any(c.priority in (2, 3, 4) for c in over):
+        return []
+    out: list[Found] = []
+    for start, end, value in name_left_over(f.start, f.value, [(c.start, c.end) for c in over]):
+        name = normalise_name(value)
+        client = next((typ for alias, typ in d.clients.items() if normalise_name(alias) == name), None)
+        if name in d.employee_names:
+            out.append(Found(start, end, "KFIN_EMPLOYEE", value, 3, d.employee_names[name]))
+        elif client:
+            out.append(Found(start, end, client, value, 4))
+        elif f.type != "PERSON":
+            out.append(Found(start, end, f.type, value, 5))
+        elif (
+            name not in d.never_person
+            and not PLATFORM_ID.fullmatch(value)
+            and (
+                any(ch.isalpha() for ch in value)
+                or sum(ch.isdigit() for ch in value) >= 4  # a name or a date
+            )
+        ):
+            out.append(Found(start, end, "PERSON", value, 5))
+    return out
+
+
 def detect(
-    text: str, d: Directory, *, kfin_domains: list[str] | None = None, people: bool = True
+    text: str,
+    d: Directory,
+    *,
+    kfin_domains: list[str] | None = None,
+    people: bool = True,
+    births: bool = True,
 ) -> list[Found]:
-    """Every value to tag in `text`, non-overlapping, in text order."""
+    """Every value to tag in `text`, non-overlapping, in text order. `births`: False for hiding, which has no such kind: a
+    date of birth read as part of a name stays in it, and hides with it (BLD-F119)."""
     domains = kfin_domains if kfin_domains is not None else get_settings().kfin_domains
     found: list[Found] = []
     for pm in scan(text, kfin_domains=domains):
+        if pm.pattern_id == "dob" and not births:
+            continue
         value = text[pm.start : pm.end]
         subject = d.employee_emails.get(value.lower()) if pm.pattern_id == "email" else None
         found.append(
             Found(pm.start, pm.end, PATTERN_TYPES.get(pm.pattern_id, "IDENTIFIER"), value, 1, subject)
         )
     for m in EMAIL_RE.finditer(text):  # any address, even one the pattern rules let through
+        if m.group(1) is None:
+            continue
         found.append(
             Found(m.start(), m.end(), "EMAIL", m.group(0), 1, d.employee_emails.get(m.group(0).lower()))
         )
@@ -547,8 +693,4 @@ def detect(
         # the table alone, without the English NER model, which reads nothing in this script but noise.
         found.extend(_deva_found(text, d.never_person))
 
-    chosen: list[Found] = []
-    for f in sorted(found, key=lambda f: (f.priority, -(f.end - f.start), f.start)):
-        if all(f.end <= c.start or f.start >= c.end for c in chosen):
-            chosen.append(f)
-    return sorted(chosen, key=lambda f: f.start)
+    return settle(found, lambda f: f.priority, lambda f, over: _parts(f, over, d))

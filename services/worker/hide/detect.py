@@ -8,6 +8,8 @@
    customers it names (`investor_context_tags`) and its spans at or above `gatekeeper.personal_data_block`.
 4. A person's name (Presidio and the KFin name recognisers), only in the same sentence as another hidden detail.
    Colleagues' names (the people directory) are never hidden.
+5. What the person hid in their other texts on this idea ("carried", BLD-C265), and the names beside it that are a given
+   name and a surname in our tables. Which values those are is `hide/core.py`'s `carried_values`.
 
 A `Found` carries the value, so it is never logged; callers log counts and kinds only.
 """
@@ -16,10 +18,9 @@ from __future__ import annotations
 
 import hashlib
 import re
-import unicodedata
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
-from functools import lru_cache
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
+from functools import cache, lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -28,12 +29,13 @@ import yaml
 from core.config import get_settings
 from core.db import Conn
 from core.logging import get_logger
-from pii.patterns import scan
+from pii.patterns import fold_digits, joined, scan, word_char
 
 log = get_logger("hide")
 CONFIG_FILE = Path(__file__).with_name("config.yaml")
 KINDS = ("folio", "pan", "phone", "email", "account", "aadhaar", "name")  # E-ENUMS.hidden (hidden_kind)
 PRIORITY = {"reviewer": 0, "known": 0, "patterns": 1, "gatekeeper": 2, "names": 3}
+MASK = "mask"  # a mask already in the text (`find`, `masked`): never stored, never returned
 _MASK_TOKEN = re.compile(r"(?:Folio|PAN|Phone|Email|Account|Aadhaar|Name) ••••\S{0,2}")
 CONTEXT_CHARS = 40
 # The danda and double danda end a Hindi sentence (BLD-C247): without them a Hindi text is one sentence, and every
@@ -65,6 +67,9 @@ class Found:
     kind: str
     value: str
     found_by: str = "patterns"  # hidden_details.found_by: patterns | gatekeeper | reviewer
+    carried: bool = (
+        False  # hidden here only because of what the person hid in another of their texts (BLD-C265)
+    )
 
 
 @dataclass(frozen=True)
@@ -118,6 +123,41 @@ def mask_tokens(text: str) -> list[tuple[int, int]]:
     return [(m.start(), m.end()) for m in _MASK_TOKEN.finditer(text)]
 
 
+def _masks_in(text: str) -> list[Found]:
+    """The masks in a copy, each as a detail with no value (`found_by` MASK): a name, or any kind of number. Four dots
+    typed against a value ("••••9876543210") are not one: more of the same number or word follows its last characters."""
+    name = config().labels["name"]
+
+    def goes_on(e: int) -> bool:
+        last, after = text[e - 1], text[e : e + 1]
+        if last.isdigit():
+            return after.isdigit()
+        return after != "" and not after.isdigit() and all(re.match(word_char(), ch) for ch in (last, after))
+
+    return [
+        Found(s, e, "name" if text.startswith(name, s) else "folio", "", MASK)
+        for s, e in mask_tokens(text)
+        if not goes_on(e)
+    ]
+
+
+def _clear_of(text: str, start: int, end: int, masks: list[Found]) -> list[tuple[int, int]]:
+    """The pieces of a name's place outside the masks: the rules can read "Kiran Rao Phone ••••10" as one name. Not a piece
+    with only the words people say beside a number: "Folio 12345678/89" is stored as "Folio Folio ••••89"."""
+    from pii.detect import _ordinary
+
+    pieces = [(start, end)]
+    for m in masks:
+        pieces = [(a, b) for s, e in pieces for a, b in ((s, min(e, m.start)), (max(s, m.end), e)) if a < b]
+    if pieces == [(start, end)]:
+        return pieces
+    word, ordinary = _ordinary()
+    trimmed = [
+        (s + len(p) - len(p.lstrip()), e - len(p) + len(p.rstrip())) for s, e in pieces if (p := text[s:e])
+    ]
+    return [(s, e) for s, e in trimmed if {w.casefold() for w in word.findall(text[s:e])} - ordinary]
+
+
 def noun(kind: str, *, article: bool = False) -> str:
     c = config()
     return f"{c.articles[kind]} {c.nouns[kind]}" if article else c.nouns[kind]
@@ -156,6 +196,8 @@ def pattern_finds(text: str) -> list[Found]:
             out.append(Found(m.start, m.end, kind, text[m.start : m.end]))
     for kind, rx in c.extra:
         out.extend(Found(m.start(), m.end(), kind, m.group(0)) for m in rx.finditer(text))
+    for i, (start, end) in joined([(f.start, f.end) for f in out]).items():  # a UPI id too
+        out[i] = Found(start, end, out[i].kind, text[start:end])
     return out
 
 
@@ -185,24 +227,6 @@ def occurrences(text: str, value: str) -> list[tuple[int, int]]:
         out.append((at, at + len(value)))
         at = text.find(value, at + len(value))
     return out
-
-
-@lru_cache(maxsize=1)
-def word_char() -> str:
-    """A character class for what continues a word at a value's edges: `\\w`, every combining mark (Unicode Mn, Mc
-    and Me: the vowel signs and nasal marks of Devanagari and the other Indian scripts, and accents typed as marks)
-    and the zero-width joiners those scripts use inside words. Python's `\\w` misses the marks, so "किरण" would
-    otherwise match inside "किरणों" and leave "ों" after the mask (BLD-C066). The Basic Multilingual Plane holds
-    every mark the Indian languages use."""
-    ranges: list[tuple[int, int]] = []
-    for cp in range(0x10000):
-        if unicodedata.category(chr(cp)).startswith("M"):
-            if ranges and ranges[-1][1] == cp - 1:
-                ranges[-1] = (ranges[-1][0], cp)
-            else:
-                ranges.append((cp, cp))
-    marks = "".join(f"\\u{a:04x}" if a == b else f"\\u{a:04x}-\\u{b:04x}" for a, b in ranges)
-    return rf"[\w{marks}\u200c\u200d]"
 
 
 _LONG_NUMBER = re.compile(r"(\+?)([0-9]+)(/[0-9]{1,2})?")
@@ -260,7 +284,19 @@ def _in_a_longer_one(text: str, start: int, end: int, value: str, masks: list[tu
 
 def value_places(text: str, value: str, *, skip_masks: bool = True) -> list[tuple[int, int]]:
     """Where `value` appears in `text` as whole words, in any case, outside the masks already there. A long number is
-    not found in a part of a longer one written with gaps."""
+    not found in a part of a longer one written with gaps. A number is the same one in the digits of any Indian script:
+    both are read as 0-9, then as typed, as `scan` reads a text (BLD-F119)."""
+    places: list[tuple[int, int]] = []
+    for t, v in dict.fromkeys(((fold_digits(text), fold_digits(value)), (text, value))):
+        places += [
+            (s, e)
+            for s, e in _places(t, v, skip_masks=skip_masks)
+            if all(e <= a or s >= b for a, b in places)
+        ]
+    return sorted(places)
+
+
+def _places(text: str, value: str, *, skip_masks: bool) -> list[tuple[int, int]]:
     rx = value_pattern(value)
     if rx is None or not text:
         return []
@@ -276,6 +312,8 @@ def value_places(text: str, value: str, *, skip_masks: bool = True) -> list[tupl
 
 
 def same_value(a: str, b: str) -> bool:
+    """The same value, whatever its gaps and case, and whichever script its digits are in (BLD-F119)."""
+    a, b = fold_digits(a), fold_digits(b)
     number = _long_number(a)
     if number is not None:
         return number == _long_number(b)
@@ -302,6 +340,80 @@ def known_finds(text: str, known: Mapping[str, tuple[str, str]]) -> list[Found]:
     return out
 
 
+# ---- what a person hid in their other texts on the idea (BLD-C265) ------------------------------------------
+
+
+def in_name_tables(value: str) -> bool:
+    """A given name and a surname in our tables, first and last, in either order, in Latin letters or Devanagari. The
+    rules also take reason codes, fund houses and branches for names ("R07", "Groww", "Vizag branch"), so a name they
+    found is carried into the person's other texts only when it passes this."""
+    from pii.detect import _deva_lexicon, _deva_tokens, _latin_words, _lexicon
+
+    for tokens, (given, surnames) in (
+        (_latin_words(value), _lexicon()),
+        (_deva_tokens(value), _deva_lexicon()),
+    ):
+        if len(tokens) < 2:
+            continue
+        first, last = tokens[0][2], tokens[-1][2]
+        if (first in given and last in surnames) or (first in surnames and last in given):
+            return True
+    return False
+
+
+def carried_finds(text: str, carried: Mapping[str, tuple[str, str]]) -> list[Found]:
+    """Every place of a carried value, as whole words in any case. One exception: a name of one word hidden with a capital
+    ("Asha") is found only where it has one, because the same word in lower case can be an ordinary one ("mujhe asha
+    hai"). `carried`: value -> (kind, found_by), a one-word name written as it was hidden."""
+    folded = text.casefold()
+    out: list[Found] = []
+    for value, (kind, found_by) in carried.items():
+        words = value.split()
+        # A file can carry hundreds of names: most are ruled out before a pattern is built. A number can be typed another
+        # way (its gaps, its digits), so its first group is no guide.
+        if not words or (words[0].casefold() not in folded and not any(ch.isdigit() for ch in value)):
+            continue
+        capital = kind == "name" and len(words) == 1 and words[0][0].isupper()
+        out.extend(
+            Found(s, e, kind, text[s:e], found_by, carried=True)
+            for s, e in value_places(text, value)
+            if not capital or text[s].isupper()
+        )
+    return out
+
+
+def _with_carried(
+    text: str, chosen: list[Found], places: list[Found], people: Callable[[], list[tuple[int, int]]]
+) -> list[Found]:
+    """`chosen` (what is found without carrying) and the carried places. A place found anyway stays as it was found. One
+    the rules found a piece of ("Kiran" of "Kiran raxqzv") is hidden whole, and counts as found here. Where the assistant or
+    the desk found a piece, theirs stays and the rest is hidden beside it, a name word by word."""
+    while places:
+        rest: list[Found] = []
+        for f in non_overlapping(places):
+            over = [c for c in chosen if c.start < f.end and f.start < c.end]
+            inside = all(f.start <= c.start and c.end <= f.end and c.found_by == "patterns" for c in over)
+            if inside and all((c.start, c.end) != (f.start, f.end) for c in over):
+                chosen = [c for c in chosen if c not in over] + [replace(f, carried=not over)]
+            elif f.kind == "name":
+                words = [(f.start + m.start(), f.start + m.end()) for m in re.finditer(r"\S+", f.value)]
+                free = [(s, e) for s, e in words if all(e <= c.start or s >= c.end for c in over)]
+                rest += [Found(s, e, "name", text[s:e], f.found_by, carried=True) for s, e in free]
+            else:
+                rest += _parts(f, over)
+        chosen = non_overlapping(chosen + rest)
+        added = [f for f in chosen if f.carried]
+        # A folio or a phone is a detail whoever found it, and hides the names in its sentence. A carried name hides only
+        # another name in our tables: the rules would also take "Groww" beside it, which is readable today.
+        near = _outside(text, names_near(text, people(), [f for f in added if f.kind != "name"]), chosen)
+        known = [f for f in names_near(text, people(), added) if in_name_tables(f.value)]
+        near += [f for f in _outside(text, known, chosen) if f not in near]
+        chosen = non_overlapping(chosen + [replace(f, carried=True) for f in near])
+        # The next save finds these names in every sentence, because this text then has a detail for each: so does this one.
+        places = carried_finds(text, {f.value: (f.kind, f.found_by) for f in near + rest})
+    return sorted(chosen, key=lambda f: f.start)
+
+
 # ---- offsets: the browser counts UTF-16 code units, Python counts code points ------------------------------
 
 
@@ -325,12 +437,90 @@ def to_utf16(text: str, offset: int) -> int:
 
 
 def non_overlapping(found: Iterable[Found]) -> list[Found]:
-    """Highest priority first, then the longer span; in text order."""
-    chosen: list[Found] = []
-    for f in sorted(found, key=lambda f: (PRIORITY.get(f.found_by, 9), -(f.end - f.start), f.start)):
-        if f.end > f.start and all(f.end <= c.start or f.start >= c.end for c in chosen):
-            chosen.append(f)
-    return sorted(chosen, key=lambda f: f.start)
+    """Highest priority first, then the longer span; in text order. What is left of a find beside a better one is hidden
+    too (`_parts`)."""
+    from pii.detect import settle
+
+    return settle(found, lambda f: PRIORITY.get(f.found_by, 9), _parts)
+
+
+def _parts(f: Found, over: list[Found], *, person: bool = False) -> list[Found]:
+    """What is left of a find beside the better ones in `over`, each part as a find of its own: the address the assistant
+    quoted with a phone in it (BLD-F119). `person`: the rules read it as a name, so a web address is no part of it."""
+    from pii.detect import left_over, name_left_over
+
+    left = (name_left_over if person else left_over)(f.start, f.value, [(c.start, c.end) for c in over])
+    named = any(ch.isalpha() for _, _, value in left for ch in value)
+    return [
+        replace(f, start=start, end=end, value=value)
+        for start, end, value in left
+        # The "2" of "2 folios 4125557/89" is a count, and as a value it would be hidden all over the idea. The "12" of
+        # an address is a part of it.
+        if named or sum(ch.isdigit() for ch in value) > 2
+    ]
+
+
+_TWO_INITIALS = re.compile(r"(?:(?<![^\W\d_])[^\W\d_](?![^\W\d_])\.?\s*){2,}")
+
+
+def _initials(text: str, f: Found, over: list[Found]) -> list[Found]:
+    """Two or more initials of `f` outside `over` ("A. K." of "A. K. Sharma"). A lone letter is none: "a" would be hidden all
+    over the idea. "a/c" is none either."""
+    left = _clear_of(text, f.start, f.end, over)
+    return [
+        replace(f, start=s, end=e, value=text[s:e]) for s, e in left if _TWO_INITIALS.fullmatch(text[s:e])
+    ]
+
+
+def _named(f: Found) -> list[Found]:
+    """`f` without the everyday words at its ends: the name model reads "Sunita Joshi rang" as one name. An everyday word has
+    no capital and is no name in our tables; in a script with no capitals, only one or two characters long ("ने")."""
+    from pii.detect import _lexicon, _ordinary
+
+    def everyday(w: str) -> bool:
+        if w != w.lower() or any(w in table for table in _lexicon()):
+            return False
+        return w != w.upper() or (len(w) < 3 and not w.isdigit())
+
+    word, _ = _ordinary()
+    kept = [w for w in word.finditer(f.value) if not everyday(w.group())]
+    if not kept:
+        return []
+    s, e = kept[0].start(), kept[-1].end()
+    return [replace(f, start=f.start + s, end=f.start + e, value=f.value[s:e])]
+
+
+def _outside(text: str, people: Iterable[Found], finds: list[Found]) -> list[Found]:
+    """These names outside `finds`; of one that runs into a find, its rest. "Sunita" of "Sunita Joshi" stayed readable when
+    only "Joshi" was found, because the name was dropped whole (BLD-C270)."""
+    out: list[Found] = []
+    for name in people:
+        over = [f for f in finds if f.start < name.end and name.start < f.end]
+        if not over:
+            out.append(name)
+            continue
+        out += [named for part in _parts(name, over, person=True) for named in _named(part)]
+        out += _initials(text, name, over)
+    return out
+
+
+def _with_names(text: str, parts: list[Found], names: list[Found]) -> list[Found]:
+    """The names, and what is left of beaten finds outside them: of "Joshi, 12 Lake View Road, 98…10", quoted in "Sunita
+    Joshi, 12 …", the full name is a detail, so that the idea's other texts are searched for it, and the address is one
+    beside it. One everyday word ("called") is none: the assistant's finds are hidden in everyone's texts on the idea."""
+    from pii.detect import left_over
+
+    out = list(names)
+    for part in parts:
+        over = [n for n in names if n.start < part.end and part.start < n.end]
+        if not over:
+            out.append(part)
+            continue
+        for s, e, value in left_over(part.start, part.value, [(n.start, n.end) for n in over]):
+            rest = replace(part, start=s, end=e, value=value)
+            out += [rest] if len(value.split()) > 1 else _named(rest)
+        out += _initials(text, part, over)
+    return out
 
 
 def sentences(text: str) -> list[tuple[int, int]]:
@@ -354,7 +544,7 @@ def names_near(text: str, people: Iterable[tuple[int, int]], others: list[Found]
         first = lead.start() if lead else s
         touched = [(a, b) for a, b in spans if a < e and first < b]
         lo, hi = (touched[0][0], touched[-1][1]) if touched else (0, len(text))
-        if any(lo <= o.start < hi for o in others):
+        if any(lo <= o.start < hi or (o.start < e and s < o.end) for o in others):
             out.append(Found(s, e, "name", text[s:e], "patterns"))
     return out
 
@@ -372,7 +562,7 @@ def people_in(conn: Conn | None, text: str, d: Any = None) -> list[tuple[int, in
         d = directory(conn) if conn is not None else Directory().compile()
     return [
         (f.start, f.end)
-        for f in detect(text, d, kfin_domains=get_settings().kfin_domains)
+        for f in detect(text, d, kfin_domains=get_settings().kfin_domains, births=False)
         if f.type == "PERSON"
     ]
 
@@ -477,18 +667,35 @@ def find(
     names: bool = True,
     directory: Any = None,
     gate: Iterable[Found] = (),
+    carried: Mapping[str, tuple[str, str]] | None = None,
+    masked: bool = False,
 ) -> list[Found]:
     """Everything to hide in `text`, non-overlapping, in text order. Nothing is stored. `gate`: gatekeeper finds the
-    caller already has (`hide_into` asks the model before it takes the idea's lock)."""
+    caller already has (`hide_into` asks the model before it takes the idea's lock). `known`: values hidden wherever they
+    stand, which count as a detail for the names beside them. `carried`: what the person hid in their other texts on the
+    idea (BLD-C265), added to everything found without it. `masked`: the text may be a copy that is masked already, with no
+    words behind it to read; a mask in it is left as it is and counts as a detail for the names beside it."""
+    masks = _masks_in(text) if masked else []
+
+    @cache  # read once, and only when it is needed
+    def everyone() -> list[tuple[int, int]]:
+        return [place for s, e in people_in(conn, text, directory) for place in _clear_of(text, s, e, masks)]
+
     found = known_finds(text, known or {}) + pattern_finds(text) + list(gate)
     if gatekeeper and conn is not None and scope is not None:
         found += gatekeeper_finds(conn, text, scope).finds
+    # A number found over a mask is hidden, as without `masked`: the dots were typed before it.
+    masks = [m for m in masks if all(f.end <= m.start or f.start >= m.end for f in found)]
+    found += [m for m in masks if m.kind != "name"]
     chosen = non_overlapping(found)
     if names and chosen:
-        people = [
-            (s, e)
-            for s, e in people_in(conn, text, directory)
-            if all(e <= c.start or s >= c.end for c in chosen)
-        ]
-        chosen = non_overlapping(chosen + names_near(text, people, chosen))
-    return chosen
+        as_found = set(found)
+        whole = [f for f in chosen if f in as_found]
+        # A find that lost to a better one is still a detail for the names in its sentence.
+        near = _outside(text, names_near(text, everyone(), chosen + found), whole)
+        chosen = non_overlapping(whole + _with_names(text, [f for f in chosen if f not in as_found], near))
+    places = carried_finds(text, carried or {})  # never over a mask (`value_places`)
+    places += [m for m in masks if m.kind == "name"]  # as a carried name: hides only a name in our tables
+    if places:
+        chosen = _with_carried(text, chosen, places, everyone if names else list)
+    return [f for f in chosen if f.found_by != MASK]

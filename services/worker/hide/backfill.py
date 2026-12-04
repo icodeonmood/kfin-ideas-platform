@@ -1,10 +1,13 @@
-"""The names backfill (BLD-C252; DEC-142, the product lead's choice of 27 Nov, option B): a pass, with no model call,
-that hides in texts already stored the names today's rules find and the rules of their day did not, each beside
-another hidden detail in its sentence (L-HIDE.detect, DEC-103). It runs once for each set of rules (`RULES`,
-BLD-C263):
+"""The stored-words pass, called the names backfill since BLD-C252 (DEC-142, the product lead's choice of 27 Nov,
+option B): a pass, with no model call, that hides in texts already stored what today's rules find and the rules of
+their day did not (L-HIDE.detect, DEC-103): numbers (`pii/patterns.yaml`), and names beside another hidden detail in
+their sentence. It applies every rule each time, and runs once for each set of them (`RULES`, BLD-C263):
 
 - r7: a known given name and surname typed in lower case (BLD-C251), and a name written in Devanagari (BLD-C247).
 - r8: a name after a title or initials, "Dr. Ramesh Verma" (BLD-C256, BLD-C259), and one written with ऩ, ऱ or ऴ.
+- r9: a number in the digits of an Indian script, or beside a word like "फोलियो" or "khata" (BLD-F119), and the name
+  beside such a number.
+- r9: what each person hid in their other texts on the idea (BLD-C265), and a message's stored English copy.
 
 How it runs:
 
@@ -48,9 +51,9 @@ log = get_logger("hide")
 JOB = "hide.names_backfill"
 DONE = "hide.names_backfilled"  # the audit row that says it has finished
 ACTOR = "system:hide"
-# The set of name rules the pass applies. Change it whenever the rules in `hide/detect.py` or `pii/detect.py` come to
-# find more names: the pass then runs once more, on the worker's next start (BLD-C263).
-RULES = "r8"
+# The set of rules the pass applies. Change it whenever the rules in `hide/detect.py`, `pii/detect.py` or
+# `pii/patterns.yaml` come to find more: the pass then runs once more, on the worker's next start (BLD-C263).
+RULES = "r9"
 ENTITY = f"job:{JOB}:{RULES}"  # a full run's audit row; a run limited to some ideas audits on SOME
 SOME = f"{ENTITY}:ideas"
 
@@ -127,6 +130,8 @@ def _one(conn: Conn, idea_uuid: str, source: str, source_id: str, owner: str) ->
                 seal=False,
                 add_only=True,
             )
-            return recheck.settle(conn, idea_uuid, source, source_id, words, done.masked, kept, before)
+            return recheck.settle(
+                conn, idea_uuid, source, source_id, words, done.masked, kept, before, by=owner
+            )
     except HideError:
         return None  # an idea hiding refuses now (gone or closed): nothing to do for it

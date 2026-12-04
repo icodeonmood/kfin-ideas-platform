@@ -23,6 +23,7 @@ from hide import core as hide_core
 from hide import detect as hide_detect
 from hide.core import details_for
 from hide.detect import mask
+from onepc.context import seal_text
 from similar import matching
 from tests.test_hide_store import hdb, idea, made_up, made_up_name, masked_message, message, person
 
@@ -97,13 +98,22 @@ def _coded(db: Any, uid: str, iid: str) -> None:
 
 
 def _chosen_then_typed_alone(db: Any, uid: str, iid: str, name: str) -> str:
-    """The person shows a name, hides it again, then types it in a sentence with nothing else to hide. The rules leave it
-    readable there (BLD-C265); the choice still stands. Returns the detail's id."""
+    """The person shows a name, hides it again, and has another message that still reads it, as a save before BLD-C265 left
+    one typed with nothing else to hide in its sentence. The choice still stands. Returns the detail's id."""
     mid, _ = message(db, iid, uid, f"Folio {made_up()[0]} belongs to {name}. The form came back twice.")
     hid = _detail_id(db, iid, mid)
     show(db, iid, hid, reason="made_up_example", by=uid)
     hide_again(db, iid, hid, by=uid)
-    again, _ = message(db, iid, uid, f"We told {name} to wait a week.", seq=2)
+    words = f"We told {name} to wait a week."
+    again, _ = message(db, iid, uid, words, seq=2)
+    db.execute(
+        "DELETE FROM hidden_details WHERE idea_uuid = %s AND source = 'message' AND source_id = %s",
+        (iid, again),
+    )
+    db.execute(
+        "UPDATE idea_messages SET text_encrypted = %s, spans = '[]' WHERE id = %s",
+        (seal_text("idea_messages", "text_encrypted", again, words), again),
+    )
     assert name not in masked_message(db, mid) and name in masked_message(db, again)
     return hid
 
