@@ -1652,6 +1652,11 @@
     bottom: calc(var(--dock-h, calc(var(--ctl-full) + 42px)) + 80px);
   }
 
+  /* a draft with a one-line title has a lower sheet: the ground goes on behind its round corners (BLD-D050) */
+  .cz .cdock::before {
+    bottom: calc(-1 * var(--r-lg));
+  }
+
   .cz .rows {
     grid-template-columns: minmax(0, 1fr);
   }
