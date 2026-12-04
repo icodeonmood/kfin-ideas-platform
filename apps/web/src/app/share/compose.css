@@ -687,7 +687,8 @@
   text-align: right;
   font-size: 12.5px;
   line-height: 1.4;
-  color: var(--mute);
+  /* the box's blue glow is under these words: --mute has 3.9:1 there (WCAG 1.4.3, BLD-D049) */
+  color: var(--mute2);
 }
 
 .cz .cz-gone {
@@ -1556,6 +1557,20 @@
 
   .cz .thread {
     overflow-y: visible;
+  }
+
+  /* The page scrolls here, so the conversation goes on behind the box and under the lines below it. They stand on the
+     page's own colour, from behind the box's round corners down. It is as wide as the conversation and fades out over
+     20px on each side, in the page's gutter (WCAG 1.4.3, BLD-D049) */
+  .cz .cdock {
+    margin-inline: -20px;
+    padding-inline: 20px;
+    background: linear-gradient(90deg, transparent, var(--paper) 20px calc(100% - 20px), transparent) 50% 100% /
+      min(100%, 760px) calc(100% - 8px - var(--r-lg)) no-repeat;
+  }
+
+  .cz.capture .cdock {
+    background-size: 100% calc(100% - 8px - var(--r-lg));
   }
 
   .cz .canvas {
