@@ -19,9 +19,14 @@ export const BEING_CHECKED = "Being checked";
  * uploaded). It never opens. Listed under BUILD_LOG "To confirm later" (DEC-137). */
 export const DIDNT_PASS = "Didn’t pass the checks";
 
+/** A file's name for a screen reader: as it is, or with ", which has a customer detail". */
+export function spokenFileName(name: string, customerDetail: boolean): string {
+  return customerDetail ? `${name}, which has a customer detail` : name;
+}
+
 /** The accessible name of a file's "Open": "Open branch-call-log.pdf", or with ", which has a customer detail". */
 export function openFileName(name: string, customerDetail: boolean): string {
-  return customerDetail ? `Open ${name}, which has a customer detail` : `Open ${name}`;
+  return `Open ${spokenFileName(name, customerDetail)}`;
 }
 
 /** What a file row knows about its file. The reviewer's page sends `customer_detail`; a row that also carries the

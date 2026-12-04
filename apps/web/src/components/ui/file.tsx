@@ -58,8 +58,9 @@ export function FileRow({
   status: FileStatus;
   /** What the status says ("Checked", "Folio hidden", "Checking for personal details"). */
   statusText: string;
-  /** The error or warning under the row (C-FIELD-MSG look). */
-  message?: { kind: "error" | "warn"; text: ReactNode };
+  /** The error or warning under the row (C-FIELD-MSG look), an alert unless `quiet`: for a line that is part of the page
+   * as it loads, not news (the conversation's rows, BLD-B297). */
+  message?: { kind: "error" | "warn"; text: ReactNode; quiet?: boolean };
   /** 0 to 1 while uploading. */
   progress?: number;
   /** The check waits (the assistant is off): no spinner; the words say it (WCAG 2.2.2, BLD-C237). */
@@ -94,7 +95,10 @@ export function FileRow({
         {children ? <span className="frow-a">{children}</span> : null}
       </div>
       {message ? (
-        <p className={message.kind === "warn" ? "fmsg warn" : "fmsg"} role="alert">
+        <p
+          className={message.kind === "warn" ? "fmsg warn" : "fmsg"}
+          role={message.quiet ? undefined : "alert"}
+        >
           <span className="fmsg-ic" aria-hidden="true" />
           <span>{message.text}</span>
         </p>
