@@ -223,7 +223,9 @@ async function listFollows(w: Walk, page: Page, form: Form, after: string, want:
     const box = (el: Element) => el.getBoundingClientRect();
     const rows = Array.from(document.querySelectorAll(".ck-rows .ck-row"));
     const it = rows.find((r) => r.querySelector("dt")!.lastChild!.textContent === label) ?? rows[0]!;
-    window.scrollBy({ top: box(document.querySelector(".ck-rows")!).bottom - box(document.querySelector(".ck-send")!).top, behavior: "instant" });
+    const list = document.querySelector(".ck-rows")!;
+    list.scrollIntoView({ block: "end", behavior: "instant" }); // the Submit bar sticks only once its part is on the screen
+    window.scrollBy({ top: box(list).bottom - box(document.querySelector(".ck-send")!).top, behavior: "instant" });
     if (box(it).top < 72) window.scrollBy({ top: box(it).top - 72, behavior: "instant" });
   }, want.row);
   await page.waitForTimeout(200);
