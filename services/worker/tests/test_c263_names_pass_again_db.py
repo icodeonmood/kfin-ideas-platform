@@ -19,7 +19,17 @@ from psycopg.types.json import Jsonb
 from hide import backfill, show
 from hide import detect as hide_detect
 from hide.core import scope_for
-from tests.test_hide_store import count, hdb, idea, made_up, masked_message, message, person, sealed_done
+from tests.test_hide_store import (
+    count,
+    hdb,
+    idea,
+    made_up,
+    masked_message,
+    message,
+    pass_counts,
+    person,
+    sealed_done,
+)
 
 __all__ = ["hdb"]  # the fixture, used by name
 
@@ -73,7 +83,7 @@ def test_bld_c263_a_name_r7_left_visible_after_a_title_hides_in_every_copy(
     assert audit["after"] == out and all(isinstance(n, int) for n in out.values())
 
     masked = masked_message(db, first), masked_message(db, second)
-    assert backfill.run(db, {"ideas": [iid]}) == {"texts": 2, "details": 0, "other_copies": 0}
+    assert backfill.run(db, {"ideas": [iid]}) == pass_counts(texts=2)
     assert (masked_message(db, first), masked_message(db, second)) == masked
 
 
@@ -150,7 +160,7 @@ def test_bld_c263_a_shown_gatekeeper_find_over_the_same_name_as_it_is_today(
     assert folio not in masked_message(db, mid)
     assert NAME not in masked_message(db, other)
     masked = masked_message(db, mid)
-    assert backfill.run(db, {"ideas": [iid]}) == {"texts": 2, "details": 0, "other_copies": 0}
+    assert backfill.run(db, {"ideas": [iid]}) == pass_counts(texts=2)
     assert masked_message(db, mid) == masked
 
 

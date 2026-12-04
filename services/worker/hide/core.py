@@ -321,6 +321,16 @@ def own_words(conn: Conn, source: str, source_id: str, *, idea_uuid: str) -> str
     )
 
 
+def has_words(conn: Conn, source: str, source_id: str, *, idea_uuid: str) -> bool:
+    """Whether the person's own words are kept for this text, though they may not open: `own_words` is None for both a
+    text that is gone and one that will not open (BLD-F121)."""
+    row = conn.execute(
+        "SELECT 1 FROM idea_words_sealed WHERE idea_uuid = %s AND source = %s AND source_id = %s",
+        (idea_uuid, source, sealed_key(idea_uuid, source_id)),
+    ).fetchone()
+    return row is not None
+
+
 def forget(conn: Conn, idea_uuid: str, *, source: str, source_id: str) -> int:
     """Drop what hide kept for one text that is removed (lane F's L-CONVO/10: a conversation message removed within
     five minutes; lane C's own removals): its `hidden_details` rows, the person's sealed words, and each vault value

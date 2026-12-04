@@ -46,6 +46,7 @@ from hide.core import (
     audit,
     detail_view,
     details_for,
+    has_words,
     idea_row,
     is_uuid,
     layout,
@@ -85,8 +86,8 @@ class Sealed:
 
     @property
     def in_place(self) -> bool:
-        """No owner's words and no owner to seal them for (an author no longer mapped): the masked copy is the only
-        copy, so it is masked in place and its details carry no span. Spans would point into a copy that changes
+        """No owner's words, and no owner to seal them for (an author no longer mapped, or words that will not open): the
+        masked copy is the only one to read, so it is masked in place and its details carry no span. Spans would point into a copy that changes
         with each hide, and a second hide would garble it (BLD-C066)."""
         return not self.has_words and not self.owner_user
 
@@ -129,12 +130,17 @@ def load_sealed(conn: Conn, idea_uuid: str, source: str, source_id: str | None =
         if masked is None:
             continue
         words = own_words(conn, source, sid, idea_uuid=idea_uuid)
+        owner = str(r["owner"]) if r["owner"] else None
+        if words is None and has_words(conn, source, sid, idea_uuid=idea_uuid):
+            owner = (
+                None  # their words are kept and will not open: masked in place, never sealed over (BLD-F121)
+            )
         out.append(
             Sealed(
                 source,
                 sid,
                 table,
-                str(r["owner"]) if r["owner"] else None,
+                owner,
                 masked,
                 words or masked,
                 words is not None,

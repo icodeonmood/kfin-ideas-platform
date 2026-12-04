@@ -805,7 +805,7 @@ def accept_link(
     with conn.transaction():
         owner = _owner(conn, user_id, draft_id=draft_id, idea_id=idea_id, answer_id=answer_id)
         att_id = _next_id(conn)
-        shown = hide_files.hide_name(conn, owner.idea_uuid, address, by=user_id, att_id=att_id)
+        shown = hide_files.hide_name(conn, owner.idea_uuid, address, by=user_id, att_id=att_id, link=True)
         conn.execute(
             "INSERT INTO attachments (id, idea_uuid, uploaded_by_code, uploaded_by_user, name, bytes, state, kind, "
             "file_state, link_scope, url_encrypted, answer_id) "
