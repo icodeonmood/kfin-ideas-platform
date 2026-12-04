@@ -403,11 +403,11 @@ def _with_carried(
                 rest += _parts(f, over)
         chosen = non_overlapping(chosen + rest)
         added = [f for f in chosen if f.carried]
-        free = [(s, e) for s, e in people() if all(e <= c.start or s >= c.end for c in chosen)]
         # A folio or a phone is a detail whoever found it, and hides the names in its sentence. A carried name hides only
         # another name in our tables: the rules would also take "Groww" beside it, which is readable today.
-        near = names_near(text, free, [f for f in added if f.kind != "name"])
-        near += [f for f in names_near(text, free, added) if f not in near and in_name_tables(f.value)]
+        near = _outside(text, names_near(text, people(), [f for f in added if f.kind != "name"]), chosen)
+        known = [f for f in names_near(text, people(), added) if in_name_tables(f.value)]
+        near += [f for f in _outside(text, known, chosen) if f not in near]
         chosen = non_overlapping(chosen + [replace(f, carried=True) for f in near])
         # The next save finds these names in every sentence, because this text then has a detail for each: so does this one.
         places = carried_finds(text, {f.value: (f.kind, f.found_by) for f in near + rest})
@@ -436,12 +436,14 @@ def to_utf16(text: str, offset: int) -> int:
     return sum(2 if ord(ch) > 0xFFFF else 1 for ch in text[: max(0, offset)])
 
 
-def non_overlapping(found: Iterable[Found]) -> list[Found]:
+def non_overlapping(found: Iterable[Found], last: Iterable[Found] = ()) -> list[Found]:
     """Highest priority first, then the longer span; in text order. What is left of a find beside a better one is hidden
-    too (`_parts`)."""
+    too (`_parts`). `last`: finds that come after all the others."""
     from pii.detect import settle
 
-    return settle(found, lambda f: PRIORITY.get(f.found_by, 9), _parts)
+    chosen = settle(found, lambda f: PRIORITY.get(f.found_by, 9), _parts)
+    first = set(chosen)
+    return settle([*chosen, *last], lambda f: 0 if f in first else 1, _parts) if last else chosen
 
 
 def _parts(f: Found, over: list[Found]) -> list[Found]:
@@ -458,6 +460,27 @@ def _parts(f: Found, over: list[Found]) -> list[Found]:
         # an address is a part of it.
         if named or sum(ch.isdigit() for ch in value) > 2
     ]
+
+
+_INITIALS = re.compile(r"(?:[^\W\d_]\.?\s*){2,}")  # "A. K.", and not "a/c"
+
+
+def _outside(text: str, people: Iterable[Found], finds: list[Found]) -> list[Found]:
+    """These names outside `finds`; of one that runs into a find, its rest. "Sunita" of "Sunita Joshi" stayed readable when
+    only "Joshi" was found, because the name was dropped whole (BLD-C270). Two initials are a rest too; a lone letter is not,
+    because "a" would be hidden all over the idea."""
+    out: list[Found] = []
+    for name in people:
+        over = [f for f in finds if f.start < name.end and name.start < f.end]
+        if not over:
+            out.append(name)
+            continue
+        out += _parts(name, over)
+        left = _clear_of(text, name.start, name.end, over)
+        out += [
+            replace(name, start=s, end=e, value=text[s:e]) for s, e in left if _INITIALS.fullmatch(text[s:e])
+        ]
+    return out
 
 
 def sentences(text: str) -> list[tuple[int, int]]:
@@ -481,7 +504,7 @@ def names_near(text: str, people: Iterable[tuple[int, int]], others: list[Found]
         first = lead.start() if lead else s
         touched = [(a, b) for a, b in spans if a < e and first < b]
         lo, hi = (touched[0][0], touched[-1][1]) if touched else (0, len(text))
-        if any(lo <= o.start < hi for o in others):
+        if any(lo <= o.start < hi or (o.start < e and s < o.end) for o in others):
             out.append(Found(s, e, "name", text[s:e], "patterns"))
     return out
 
@@ -623,10 +646,14 @@ def find(
         found += gatekeeper_finds(conn, text, scope).finds
     # A number found over a mask is hidden, as without `masked`: the dots were typed before it.
     masks = [m for m in masks if all(f.end <= m.start or f.start >= m.end for f in found)]
-    chosen = non_overlapping(found + [m for m in masks if m.kind != "name"])
+    found += [m for m in masks if m.kind != "name"]
+    chosen = non_overlapping(found)
     if names and chosen:
-        people = [(s, e) for s, e in everyone() if all(e <= c.start or s >= c.end for c in chosen)]
-        chosen = non_overlapping(chosen + names_near(text, people, chosen))
+        # What is left of a find beside a better one gives way to a name it runs into: the name is then hidden whole.
+        as_found = set(found)
+        whole = [f for f in chosen if f in as_found]
+        near = _outside(text, names_near(text, everyone(), chosen), whole)
+        chosen = non_overlapping(whole + near, [f for f in chosen if f not in as_found])
     places = carried_finds(text, carried or {})  # never over a mask (`value_places`)
     places += [m for m in masks if m.kind == "name"]  # as a carried name: hides only a name in our tables
     if places:
