@@ -57,7 +57,7 @@
       "id": "email",
       "label": "Email address",
       "data_type": "contact",
-      "regex": "(?:(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+|[A-Za-z0-9._%+-]{1,64})@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}",
+      "regex": "[A-Za-z0-9._%+-]+(@[A-Za-z0-9.-]+\\.[A-Za-z]{2,})?",
       "action": "block",
       "warn_if_domain_in_env": "KFIN_EMAIL_DOMAINS"
     },

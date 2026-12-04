@@ -152,6 +152,7 @@ export function scan(text: string, kfinDomains: string[] = []): PatternMatch[] {
       let at = 0;
       p.regex.lastIndex = 0;
       for (const m of read.matchAll(p.regex)) {
+        if (m.length > 1 && m[1] === undefined) continue; // only the part that steps over a run quickly (the email pattern)
         const value = m[0];
         const start = m.index ?? 0;
         const end = start + value.length;

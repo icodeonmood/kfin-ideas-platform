@@ -55,9 +55,9 @@ patterns:
   - id: email
     label: Email address
     data_type: contact
-    # The run before the "@" is read once, from its start; from a place inside it, 64 characters at most, the longest a
-    # real address has there. Read from every place, a run took the square of its length (BLD-F119).
-    regex: '(?:(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+|[A-Za-z0-9._%+-]{1,64})@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
+    # A run that no "@" follows is matched as well, and is no find without the group (`scan`): each run is then read
+    # once. Tried again from every place in it, a long one took the square of its length (BLD-F119).
+    regex: '[A-Za-z0-9._%+-]+(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})?'
     action: block
     warn_if_domain_in_env: KFIN_EMAIL_DOMAINS   # a KFin address only warns
 

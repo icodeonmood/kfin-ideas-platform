@@ -16,6 +16,7 @@ import pytest
 
 from hide import backfill, detect
 from pii.detect import Directory
+from pii.detect import detect as tag_finds
 from pii.log_rules import value_patterns
 from pii.patterns import Rules, context_regex, fold_digits, load_rules, scan
 from pii.vectors import SCRIPT_ZEROS, build, in_script
@@ -283,6 +284,57 @@ def test_bld_f119_nothing_found_before_is_lost() -> None:
             assert any(n.pattern_id == m.pattern_id and n.start <= m.start and m.end <= n.end for n in now), (
                 text
             )
+
+
+def _glued(rng: random.Random) -> str:
+    """Runs, addresses and half addresses put against one another, some with 65 characters or more before an "@"."""
+    pieces = [
+        "a@b.com",
+        "x.y@c.in",
+        "_",
+        "@",
+        "a@b",
+        ".",
+        "-",
+        "%40",
+        " ",
+        "1",
+        "k" * 70,
+        "z9" * 40,
+        "_q" * 33,
+        "é",
+        "@d.co",
+    ]
+    return "".join(rng.choice(pieces) for _ in range(rng.randint(2, 9)))
+
+
+def test_bld_f119_an_email_is_found_exactly_as_r8_found_it() -> None:
+    """Only faster. A form that reads 64 characters at most before the "@" hid less in a long run against the end of
+    another address (lane A's comparison)."""
+    old = re.compile(R8_REGEX["email"])
+    rng = random.Random()
+    texts = [_glued(rng) for _ in range(4_000)] + ["a@b.com_" + "x" * 100 + "@d.com"]
+    for text in texts:
+        now = [(m.start, m.end) for m in scan(text) if m.pattern_id == "email"]
+        assert now == [m.span() for m in old.finditer(text)], text
+
+
+def test_bld_f119_the_tagger_reads_a_long_run_at_once() -> None:
+    """It looks for addresses itself as well, and took the square of a run's length too: 2.8 s for 64,000 letters."""
+    for piece in ("a", "IN0", "2000-", "a.", "a@"):
+        start = time.perf_counter()
+        tag_finds(piece * (64_000 // len(piece)) + "@", D, kfin_domains=[], people=False)
+        assert time.perf_counter() - start < 1, piece
+
+
+def test_bld_f119_the_tagger_finds_the_addresses_it_found() -> None:
+    old = re.compile(R8_REGEX["email"])
+    rng = random.Random()
+    for text in (_glued(rng) for _ in range(1_000)):
+        now = [
+            (f.start, f.end) for f in tag_finds(text, D, kfin_domains=[], people=False) if f.type == "EMAIL"
+        ]
+        assert now == [m.span() for m in old.finditer(text)], text
 
 
 def test_bld_f119_the_digit_table_is_one_for_one_and_covers_every_script() -> None:

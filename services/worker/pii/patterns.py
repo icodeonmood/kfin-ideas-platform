@@ -181,6 +181,8 @@ def scan(text: str, *, kfin_domains: list[str] | None = None, rules: Rules | Non
             spans: list[tuple[int, int]] = []
             at = 0
             for m in p.regex.finditer(read):
+                if p.regex.groups and m.group(1) is None:
+                    continue  # only the part that steps over a run quickly (the email pattern)
                 value = m.group(0)
                 digits = re.sub(r"[^0-9]", "", value)
                 if p.checksum == "verhoeff" and not verhoeff_valid(digits):
