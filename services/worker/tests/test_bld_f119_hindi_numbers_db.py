@@ -1,7 +1,7 @@
 """BLD-F119 against a migrated test database: a number written in Hindi goes to the model as a tag with the assistant
 on, and hides with it off (L-HIDE.detect, DEC-103, non-negotiables 2 and 4); the gateway refuses one that is not tagged;
-and the stored-words pass hides in texts written under r8 what r8's rules missed, with no model call, once. Numbers are
-made up for each test."""
+the stored-words pass hides in texts written under r8 what r8's rules missed, with no model call, once; and "Hide it"
+and the desk's "Hide this" reach one number in both kinds of digits. Numbers are made up for each test."""
 
 from __future__ import annotations
 
@@ -11,15 +11,26 @@ import pytest
 
 from gateway import core as gateway_core
 from gateway.routes import FakeRoute
-from hide import backfill, show
+from hide import backfill, desk_hide, hide_again, show
 from hide import detect as hide_detect
 from hide.core import own_words, scope_for
+from hide.detect import mask
 from pii import tagger, vault
 from pii.patterns import scan
 from pii.vectors import in_script
 from tests import helpers
 from tests.test_bld_f119_hindi_numbers import digits, r8_rules
-from tests.test_hide_store import count, hdb, idea, made_up, masked_message, message, person
+from tests.test_hide_store import (
+    conversation,
+    count,
+    hdb,
+    idea,
+    made_up,
+    masked_in,
+    masked_message,
+    message,
+    person,
+)
 
 pytestmark = pytest.mark.stack
 
@@ -173,3 +184,82 @@ def test_bld_f119_the_pass_leaves_a_number_the_person_chose_to_show(off: Any, r8
     row = db.execute("SELECT state, reason FROM hidden_details WHERE id = %s", (shown["id"],)).fetchone()
     assert (row["state"], row["reason"]) == ("shown", "made_up_example")
     assert backfill.run(db, {"ideas": [iid]}) == {"texts": 1, "details": 0, "other_copies": 0}
+
+
+# ---- "Hide it" and "Hide this" ------------------------------------------------------------------------------------
+
+EITHER_WAY = pytest.mark.parametrize("typed_in_hindi", [True, False])
+
+
+@EITHER_WAY
+def test_bld_f119_hide_it_reaches_the_number_in_the_other_digits(hdb: Any, typed_in_hindi: bool) -> None:
+    """Typed in one kind of digits, shown, and carried into the title and a part in both kinds. The person's other
+    message has it in the other kind, shown as well: one press hides all of them."""
+    db = hdb
+    phone = digits(8, "6789") + "10"
+    value, other = (in_script(phone), phone) if typed_in_hindi else (phone, in_script(phone))
+    spaced = f"{other[:5]} {other[5:]}"
+    uid, code = person(db)
+    iid = idea(db, code, shared=True)
+    first, out = message(db, iid, uid, f"{value} पर कोई नहीं उठाता")
+    second, also = message(db, iid, uid, f"Call {spaced} after 6", seq=2)
+    (one,), (two,) = out.details, also.details
+    for d in (one, two):
+        show(db, iid, d["id"], reason="made_up_example", by=uid)
+    db.execute(
+        "UPDATE ideas SET title = %s, summary = %s WHERE id = %s", (f"{other} rings out", f"{value} too", iid)
+    )
+    assert helpers.tables_containing(db, value) and helpers.tables_containing(db, other)
+
+    hide_again(db, iid, one["id"], by=uid)
+
+    tail = mask("phone", value)
+    assert masked_message(db, first) == f"{tail} पर कोई नहीं उठाता"
+    assert masked_message(db, second) == f"Call {mask('phone', other)} after 6"
+    row = db.execute("SELECT title, summary FROM ideas WHERE id = %s", (iid,)).fetchone()
+    assert (row["title"], row["summary"]) == (f"{tail} rings out", f"{tail} too")
+    for left in (value, other, spaced):
+        assert helpers.tables_containing(db, left) == []
+    assert own_words(db, "message", second, idea_uuid=iid) == f"Call {spaced} after 6"
+    states = db.execute(
+        "SELECT state FROM hidden_details WHERE id IN (%s, %s)", (one["id"], two["id"])
+    ).fetchall()
+    assert [r["state"] for r in states] == ["hidden", "hidden"]
+
+
+@EITHER_WAY
+def test_bld_f119_hide_this_reaches_the_number_in_the_other_digits(hdb: Any, typed_in_hindi: bool) -> None:
+    """A number no rule finds, with no word beside it. The desk selects it in one message; the sharer's other message,
+    a colleague's and the title have it in the other digits."""
+    db = hdb
+    number = digits(8)
+    value, other = (in_script(number), number) if typed_in_hindi else (number, in_script(number))
+    uid, code = person(db)
+    crew, _ = person(db)
+    reviewer, _ = person(db)
+    iid = idea(db, code, shared=True, title=f"{other} is stuck")
+    first, out = message(db, iid, uid, f"The form {value} came back")
+    second, _ = message(db, iid, uid, f"{other} came back too", seq=2)
+    eid, _ = conversation(db, iid, crew, f"I saw {other} today")
+    assert out.details == [] and value in masked_message(db, first)
+
+    start = masked_message(db, first).index(value)
+    detail = desk_hide(
+        db, iid, source_kind="message", source_id=first, start=start, end=start + len(value), by=reviewer
+    )
+
+    assert detail["state"] == "hidden"
+    for text in (
+        masked_message(db, first),
+        masked_message(db, second),
+        masked_in(db, "conversation_entries", eid),
+        db.execute("SELECT title FROM ideas WHERE id = %s", (iid,)).fetchone()["title"],
+    ):
+        assert "••••" in text and value not in text and other not in text
+    assert helpers.tables_containing(db, value) == [] and helpers.tables_containing(db, other) == []
+    assert own_words(db, "message", second, idea_uuid=iid) == f"{other} came back too"
+
+    # Typed again on the idea, in either digits, it hides as it is typed.
+    for seq, again in enumerate((value, other), start=3):
+        _, later = message(db, iid, uid, f"{again} again", seq=seq)
+        assert again not in later.masked and later.masked.endswith(" again")

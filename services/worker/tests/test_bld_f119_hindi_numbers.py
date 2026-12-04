@@ -312,3 +312,69 @@ def test_bld_f119_nn3_a_phone_in_hindi_digits_is_refused_in_a_log_line() -> None
 def test_bld_f119_the_stored_words_pass_runs_once_more_for_these_rules() -> None:
     assert backfill.RULES == "r9"
     assert re.fullmatch(r"job:hide\.names_backfill:r9", backfill.ENTITY)
+
+
+# ---- "Hide it" and "Hide this": the same number in the other digits ------------------------------------------------
+
+
+def _mixed(number: str) -> str:
+    return number[:5] + in_script(number[5:])
+
+
+WAYS: list[Callable[[str], str]] = [
+    str,
+    in_script,
+    _mixed,
+    lambda n: in_script(f"{n[:5]} {n[5:]}"),
+    lambda n: f"{n[:5]}-{in_script(n[5:])}",
+    lambda n: in_script(n, SCRIPT_ZEROS[1]),
+]
+
+
+@pytest.mark.parametrize("hid", WAYS)
+@pytest.mark.parametrize("copy", WAYS)
+def test_bld_f119_a_hidden_number_is_found_in_every_kind_of_digits(
+    hid: Callable[[str], str], copy: Callable[[str], str]
+) -> None:
+    phone = digits(10, "6789")
+    value, written = hid(phone), copy(phone)
+    assert detect.same_value(value, written)
+    for text in (f"फोन {written} पर करें", f"Call {written}, please", written):
+        assert [text[s:e] for s, e in detect.value_places(text, value)] == [written]
+        masked, n = detect.mask_in(text, value, "Phone ••••10")
+        assert (masked, n) == (text.replace(written, "Phone ••••10"), 1)
+    assert [f.value for f in detect.known_finds(f"फिर {written}", {value: ("phone", "reviewer")})] == [
+        written
+    ]
+
+
+def test_bld_f119_a_short_number_or_a_folio_with_its_slash_is_the_same_one_too() -> None:
+    for value in ("41255577/89", "45127", "AB12345"):
+        other = in_script(value)
+        assert detect.same_value(value, other) and detect.same_value(other, value)
+        assert len(detect.value_places(f"क्रमांक {other} है", value)) == 1
+        assert len(detect.value_places(f"क्रमांक {value} है", other)) == 1
+
+
+def test_bld_f119_another_number_in_hindi_digits_is_not_this_one() -> None:
+    phone = digits(10, "6789")
+    for text in (
+        in_script(f"1{phone}"),
+        in_script(f"{phone}1"),
+        in_script(f"1234 {phone[:4]} {phone[4:8]} {phone[8:]} 56"),  # a part of one written with gaps
+        f"Phone ••••{in_script(phone[-2:])}",  # a mask's own last characters
+    ):
+        assert detect.value_places(text, phone) == [], text
+        assert detect.value_places(fold_digits(text), phone) == [], text
+    assert not detect.same_value(phone, in_script(phone[:-1]))
+
+
+def test_bld_f119_what_was_found_as_typed_still_is() -> None:
+    """Read as 0-9 it is a longer number. It hid before, so it still hides, as `scan` keeps it."""
+    phone = digits(10, "6789")
+    assert detect.value_places(f"{phone}{in_script('1')}", phone) == [(0, 10)]
+
+
+def test_bld_f119_a_name_is_matched_as_before() -> None:
+    assert detect.value_places("किरण और किरणों", "किरण") == [(0, 4)]
+    assert detect.value_places("Kiran  Rao and Kiran Raona", "kiran rao") == [(0, 10)]
