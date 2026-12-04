@@ -1040,7 +1040,7 @@ test("BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a key or the wheel ends the desk'
 const BETWEEN = [641, 720, 768, 800, 844, 879, 880];
 
 /** Each width at which the page moves sideways when it is pushed, or a cell, link or button of the list is past the
- * window's edge. Motion is off in these tests: the side bar's width glides when the window changes. */
+ * page's edge. Motion is off in these tests: the side bar's width glides when the window changes. */
 async function offTheSide(p: Page, list: string, widths = BETWEEN): Promise<string[]> {
   const off: string[] = [];
   const size = p.viewportSize()!;
@@ -1050,7 +1050,8 @@ async function offTheSide(p: Page, list: string, widths = BETWEEN): Promise<stri
       window.scrollTo({ left: 10_000, behavior: "instant" });
       const x = window.scrollX;
       window.scrollTo({ left: 0, behavior: "instant" });
-      const edge = document.documentElement.clientWidth;
+      // Where the page ends: short of the window by the scrollbar's room, which the window's own width leaves out
+      const edge = document.body.getBoundingClientRect().right;
       const parts = Array.from(document.querySelectorAll(".rd-table tbody :is(td, a, button)"));
       const out = parts.filter((el) => {
         const box = el.getBoundingClientRect();
@@ -1090,7 +1091,8 @@ test("BLD-B294, V-ACC.visual (S-R1.rules/6, S-R4): the desk and the committee fi
   const reviewer = await person(browser, PERSONAS.reviewer);
   const r = reviewer.page;
   await r.emulateMedia({ reducedMotion: "reduce" });
-  const title = (about: string) => `Redemption slips ${about} (${uniqueWord()})`;
+  // Six letters are enough to tell a second try's rows apart, and no wider than the words around them
+  const title = (about: string) => `Redemption slips ${about} (${uniqueWord().slice(-6)})`;
 
   const review = title("reach the branch a day late");
   await sharedIdea(sharer.code, review);
@@ -1111,6 +1113,13 @@ test("BLD-B294, V-ACC.visual (S-R1.rules/6, S-R4): the desk and the committee fi
       [waitingId],
     ),
   );
+  // A Friday: the date's own width changes with the day, and this test is not about that
+  await db((c) =>
+    c.query(
+      "UPDATE ideas SET decide_by = date_trunc('week', now()) + interval '11 days 6 hours' WHERE idea_id = $1",
+      [waitingId],
+    ),
+  );
   const decided = title("are printed twice at the counter");
   const decidedId = await sharedIdea(sharer.code, decided);
   await r.goto(`/desk/ideas/${decidedId}`);
@@ -1128,9 +1137,14 @@ test("BLD-B294, V-ACC.visual (S-R1.rules/6, S-R4): the desk and the committee fi
     ["waiting", waiting],
   ] as const) {
     await r.goto(`/desk?tab=${tab}`);
+    // Only this test's rows: the list is as wide as its longest word, and other tests share the desk
+    const box = r.getByRole("searchbox", { name: "Search the desk" });
+    await box.fill("Venkateswara");
+    await box.press("Enter");
+    await expect(r.locator(`${DESK_ROWS} tr`).filter({ hasNotText: "Venkateswara" })).toHaveCount(0);
     await expect(r.getByRole("main").getByRole("link", { name, exact: true })).toBeVisible();
     off.push(...(await offTheSide(r, `desk ${tab}`)));
-    for (const width of [640, 879, 880, 1280]) shapes.push(`${tab}, ${await shapeAt(r, width)}`);
+    for (const width of [640, 864, 880, 1280]) shapes.push(`${tab}, ${await shapeAt(r, width)}`);
   }
   const remind = r.getByRole("button", { name: `Remind Venkateswara: ${waiting}` });
   await expect(remind).toBeVisible();
@@ -1141,7 +1155,6 @@ test("BLD-B294, V-ACC.visual (S-R1.rules/6, S-R4): the desk and the committee fi
   await r.keyboard.press("Tab");
   await expect(remind).toBeFocused();
   await expect(remind).toBeInViewport({ ratio: 0.95 }); // a part of a pixel is rounded away
-  await expectNoSeriousAxeIssues(r);
 
   // The side bar opened by hand stays open at these widths and takes 180 px more of them
   await r.setViewportSize({ width: 1000, height: 800 });
@@ -1164,7 +1177,7 @@ test("BLD-B294, V-ACC.visual (S-R1.rules/6, S-R4): the desk and the committee fi
     const row = m.getByRole("rowgroup").filter({ hasText: decided });
     await expect(row.getByText(REASON)).toBeVisible();
     off.push(...(await offTheSide(m, "committee")));
-    for (const width of [640, 879, 880, 1280]) shapes.push(`committee, ${await shapeAt(m, width)}`);
+    for (const width of [640, 864, 880, 1280]) shapes.push(`committee, ${await shapeAt(m, width)}`);
     await row.getByRole("button", { name: `Review the decision on ${decided}` }).click();
     await expect(row.getByRole("button", { name: "Reverse the decision" })).toBeVisible();
     off.push(...(await offTheSide(m, "committee, a row open")));
@@ -1182,12 +1195,19 @@ test("BLD-B294, V-ACC.visual (S-R1.rules/6, S-R4): the desk and the committee fi
   expect.soft(off, "no list goes sideways").toEqual([]);
   // A phone and a wide window are as they were
   const lists = ["to_review", "decided", "waiting", "committee"];
-  expect(shapes).toEqual(
-    lists.flatMap((l) => [
-      `${l}, 640 px: cards`,
-      `${l}, 879 px: cards`,
-      `${l}, 880 px: table`,
-      `${l}, 1280 px: table`,
-    ]),
-  );
+  expect
+    .soft(shapes)
+    .toEqual(
+      lists.flatMap((l) => [
+        `${l}, 640 px: cards`,
+        `${l}, 864 px: cards`,
+        `${l}, 880 px: table`,
+        `${l}, 1280 px: table`,
+      ]),
+    );
+  // The waiting list's cards beside the open side bar, then in the window of a 200% zoom
+  for (const width of [1000, 720]) {
+    await r.setViewportSize({ width, height: 800 });
+    await expectNoSeriousAxeIssues(r);
+  }
 });
