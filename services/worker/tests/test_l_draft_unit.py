@@ -311,6 +311,13 @@ def test_dec_103_customer_details_are_masked_with_spans_in_the_persons_text() ->
     assert plain.spans == [] and plain.masked == "Nothing to hide here, ARN-12345 is a distributor code."
 
 
+def test_l_hide_bld_c265_an_english_copy_and_an_emails_subject_hide_a_name_beside_a_detail() -> None:
+    """They hid numbers only, while the message itself hid the name too."""
+    out = adapters.preview(None, "Folio 12345678/89 belongs to Sunita Joshi. The form came back twice.")
+    assert out.masked == "Folio Folio ••••89 belongs to Name ••••hi. The form came back twice."
+    assert out.counts == {"folio": 1, "name": 1}
+
+
 # ---- L-DRAFT.parts/1-2: the draft-part agent's check, drop and fake (DEC-095, DEC-108) -----------------------------
 
 

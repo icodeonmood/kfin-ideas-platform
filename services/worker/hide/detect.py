@@ -8,6 +8,8 @@
    customers it names (`investor_context_tags`) and its spans at or above `gatekeeper.personal_data_block`.
 4. A person's name (Presidio and the KFin name recognisers), only in the same sentence as another hidden detail.
    Colleagues' names (the people directory) are never hidden.
+5. What the person hid in their other texts on this idea ("carried", BLD-C265), and the names beside it that are a given
+   name and a surname in our tables. Which values those are is `hide/core.py`'s `carried_values`.
 
 A `Found` carries the value, so it is never logged; callers log counts and kinds only.
 """
@@ -17,9 +19,9 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
-from functools import lru_cache
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
+from functools import cache, lru_cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +67,9 @@ class Found:
     kind: str
     value: str
     found_by: str = "patterns"  # hidden_details.found_by: patterns | gatekeeper | reviewer
+    carried: bool = (
+        False  # hidden here only because of what the person hid in another of their texts (BLD-C265)
+    )
 
 
 @dataclass(frozen=True)
@@ -302,6 +307,71 @@ def known_finds(text: str, known: Mapping[str, tuple[str, str]]) -> list[Found]:
     return out
 
 
+# ---- what a person hid in their other texts on the idea (BLD-C265) ------------------------------------------
+
+
+def in_name_tables(value: str) -> bool:
+    """A given name and a surname in our tables, first and last, in either order, in Latin letters or Devanagari. The
+    rules also take reason codes, fund houses and branches for names ("R07", "Groww", "Vizag branch"), so a name they
+    found is carried into the person's other texts only when it passes this."""
+    from pii.detect import _deva_lexicon, _deva_tokens, _latin_words, _lexicon
+
+    for tokens, (given, surnames) in (
+        (_latin_words(value), _lexicon()),
+        (_deva_tokens(value), _deva_lexicon()),
+    ):
+        if len(tokens) < 2:
+            continue
+        first, last = tokens[0][2], tokens[-1][2]
+        if (first in given and last in surnames) or (first in surnames and last in given):
+            return True
+    return False
+
+
+def carried_finds(text: str, carried: Mapping[str, tuple[str, str]]) -> list[Found]:
+    """Every place of a carried value, as whole words in any case. One exception: a name of one word hidden with a capital
+    ("Asha") is found only where it has one, because the same word in lower case can be an ordinary one ("mujhe asha
+    hai"). `carried`: value -> (kind, found_by), a one-word name written as it was hidden."""
+    folded = text.casefold()
+    out: list[Found] = []
+    for value, (kind, found_by) in carried.items():
+        words = value.split()
+        # A file can carry hundreds of names: most are ruled out before a pattern is built. A long number can be typed
+        # with other gaps, so its first group is no guide.
+        if not words or (_long_number(value) is None and words[0].casefold() not in folded):
+            continue
+        capital = kind == "name" and len(words) == 1 and words[0][0].isupper()
+        out.extend(
+            Found(s, e, kind, text[s:e], found_by, carried=True)
+            for s, e in value_places(text, value)
+            if not capital or text[s].isupper()
+        )
+    return out
+
+
+def _with_carried(
+    text: str, chosen: list[Found], places: list[Found], people: Callable[[], list[tuple[int, int]]]
+) -> list[Found]:
+    """`chosen` (what is found without carrying) and the carried places. A place found anyway stays as it was found. One
+    the rules found a piece of ("Kiran" of "Kiran raxqzv") is hidden whole, and counts as found here."""
+    while places:
+        for f in non_overlapping(places):
+            over = [c for c in chosen if c.start < f.end and f.start < c.end]
+            inside = all(f.start <= c.start and c.end <= f.end and c.found_by == "patterns" for c in over)
+            if inside and all((c.start, c.end) != (f.start, f.end) for c in over):
+                chosen = [c for c in chosen if c not in over] + [replace(f, carried=not over)]
+        added = [f for f in chosen if f.carried]
+        free = [(s, e) for s, e in people() if all(e <= c.start or s >= c.end for c in chosen)]
+        # A folio or a phone is a detail whoever found it, and hides the names in its sentence. A carried name hides only
+        # another name in our tables: the rules would also take "Groww" beside it, which is readable today.
+        near = names_near(text, free, [f for f in added if f.kind != "name"])
+        near += [f for f in names_near(text, free, added) if f not in near and in_name_tables(f.value)]
+        chosen = non_overlapping(chosen + [replace(f, carried=True) for f in near])
+        # The next save finds these names in every sentence, because this text then has a detail for each: so does this one.
+        places = carried_finds(text, {f.value: (f.kind, f.found_by) for f in near})
+    return sorted(chosen, key=lambda f: f.start)
+
+
 # ---- offsets: the browser counts UTF-16 code units, Python counts code points ------------------------------
 
 
@@ -477,18 +547,19 @@ def find(
     names: bool = True,
     directory: Any = None,
     gate: Iterable[Found] = (),
+    carried: Mapping[str, tuple[str, str]] | None = None,
 ) -> list[Found]:
     """Everything to hide in `text`, non-overlapping, in text order. Nothing is stored. `gate`: gatekeeper finds the
-    caller already has (`hide_into` asks the model before it takes the idea's lock)."""
+    caller already has (`hide_into` asks the model before it takes the idea's lock). `known`: values hidden wherever they
+    stand, which count as a detail for the names beside them. `carried`: what the person hid in their other texts on the
+    idea (BLD-C265), added to everything found without it."""
     found = known_finds(text, known or {}) + pattern_finds(text) + list(gate)
     if gatekeeper and conn is not None and scope is not None:
         found += gatekeeper_finds(conn, text, scope).finds
     chosen = non_overlapping(found)
+    everyone = cache(partial(people_in, conn, text, directory))  # read once, and only when it is needed
     if names and chosen:
-        people = [
-            (s, e)
-            for s, e in people_in(conn, text, directory)
-            if all(e <= c.start or s >= c.end for c in chosen)
-        ]
+        people = [(s, e) for s, e in everyone() if all(e <= c.start or s >= c.end for c in chosen)]
         chosen = non_overlapping(chosen + names_near(text, people, chosen))
-    return chosen
+    places = carried_finds(text, carried or {})
+    return _with_carried(text, chosen, places, everyone if names else list) if places else chosen

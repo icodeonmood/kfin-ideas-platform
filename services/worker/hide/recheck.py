@@ -100,7 +100,8 @@ def settle(
     before, only the gatekeeper's were, so a name the name rule found beside a new detail stayed in the idea's other
     copies. A value the desk hid is not swept from here: the desk's "Hide this" swept it when it was hidden, and a
     sweep as the desk's would hide again a detail its typer chose to show. A detail found before keeps its vault tag
-    and is not new (`before`), so settling again changes nothing."""
+    and is not new (`before`), so settling again changes nothing. One that was only carried here from the typer's other
+    texts (BLD-C265) is theirs alone and is not swept, until it is found in the text itself."""
     from hide import desk
 
     if source in ("message", "answer", "conversation"):
@@ -111,10 +112,10 @@ def settle(
         from teamup.adapters import write_masked
 
         write_masked(conn, source_id, masked)
-    fresh = [d for d in kept if str(d["vault_tag"]) not in before]
+    fresh = [d for d in kept if str(d["vault_tag"]) not in before or d.get("new_find")]
     copies = 0
     for d in fresh:
-        if d["found_by"] == "reviewer":
+        if d["found_by"] == "reviewer" or d.get("carried"):
             continue
         value = words[int(d["span_start"]) : int(d["span_end"])]
         copies += desk._sweep(conn, idea_uuid, value, str(d["kind"]), found_by=str(d["found_by"])).copies

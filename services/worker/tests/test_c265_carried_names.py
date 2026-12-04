@@ -162,3 +162,43 @@ def test_bld_c265_nothing_carried_changes_nothing() -> None:
         "The form is late.",
     ):
         assert _names(text, carried={}) == _names(text)
+
+
+def test_bld_c265_a_name_hidden_beside_a_carried_one_is_hidden_in_every_sentence_at_once() -> None:
+    """The next save would find it in both places, because by then the text has a detail for it."""
+    text = f"{NAME} called with Farhan Qureshi. Farhan Qureshi told Groww."
+    assert _names(text, carried={NAME: FOUND}) == [NAME, "Farhan Qureshi", "Farhan Qureshi"]
+
+
+def test_bld_c265_a_carried_name_the_rules_find_a_piece_of_is_hidden_whole() -> None:
+    text = "Folio 12345678/89 belongs to Kiran raxqzv and Groww."
+    assert "Kiran" in _names(text) and "Kiran raxqzv" not in _names(text)
+    found = detect.find(
+        None, text, gatekeeper=False, directory=PEOPLE, carried={"Kiran Raxqzv": ("name", "patterns")}
+    )
+    whole = [f for f in found if f.value == "Kiran raxqzv"]
+    assert [f.carried for f in whole] == [
+        False
+    ]  # the rules found part of it here, so it is a detail of this text
+    assert {f.value for f in found} >= set(_names(text)) - {"Kiran"}
+
+
+def test_bld_c265_only_what_needed_another_text_is_marked_as_carried() -> None:
+    text = f"Folio 12345678/89 belongs to {NAME}. Then {NAME} met Farhan Qureshi."
+    found = detect.find(None, text, gatekeeper=False, directory=PEOPLE, carried={NAME: FOUND})
+    assert [(f.value, f.carried) for f in found] == [
+        ("12345678/89", False), (NAME, False), (NAME, True), ("Farhan Qureshi", True),
+    ]  # fmt: skip
+
+
+def test_bld_c265_a_file_full_of_names_does_not_slow_the_next_text() -> None:
+    import time
+
+    carried = {f"Nomen{i:04d} Raxqzv": FOUND for i in range(3000)} | {NAME: FOUND}
+    text = f"We told {NAME} to wait a week. " * 20
+    detect.find(
+        None, text, gatekeeper=False, directory=PEOPLE, carried={NAME: FOUND}
+    )  # the tables are read once
+    started = time.perf_counter()
+    assert _names(text, carried=carried) == [NAME] * 20
+    assert time.perf_counter() - started < 1.0

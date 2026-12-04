@@ -312,7 +312,9 @@ def _add(
     hidden = adapters.hide_message(
         conn, idea_uuid, text, by=owner.user_id, source="message", source_id=mid, gate=gate
     )
-    masked_en = adapters.preview(conn, english, idea_uuid=idea_uuid).masked if english else None
+    masked_en = (
+        adapters.preview(conn, english, idea_uuid=idea_uuid, by=owner.user_id).masked if english else None
+    )
     now = _now(conn)
     when = at if at is not None and now - dt.timedelta(days=OFFLINE_DAYS) <= at <= now else now
     conn.execute(
@@ -454,7 +456,9 @@ def edit_message(
         hidden = adapters.hide_message(
             conn, idea_uuid, words, by=owner.user_id, source="message", source_id=message_id, gate=gate
         )
-        masked_en = adapters.preview(conn, english, idea_uuid=idea_uuid).masked if english else None
+        masked_en = (
+            adapters.preview(conn, english, idea_uuid=idea_uuid, by=owner.user_id).masked if english else None
+        )
         conn.execute(
             "UPDATE idea_messages SET text_encrypted = %s, spans = %s, char_count = %s, lang = %s, edited_at = now(), "
             "text_en_encrypted = %s WHERE id = %s",

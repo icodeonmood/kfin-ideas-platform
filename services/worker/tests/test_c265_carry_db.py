@@ -279,6 +279,24 @@ def test_bld_c265_the_english_copy_of_a_message_hides_it_too(hdb: Any) -> None:
     assert english(mid) == later.replace(NAME, MASKED)
 
 
+def test_bld_c265_the_english_copy_keeps_a_name_the_person_shows(hdb: Any) -> None:
+    """The English copy has no rows of its own, so no "Show it": it follows the one on the person's message. Numbers are
+    hidden in it whatever they show, as before."""
+    db = hdb
+    _assistant_off(db)
+    uid, code = person(db)
+    owner = Owner(uid, code)
+    folio = made_up()[0]
+    words = f"Folio {folio} {NAME} ka hai."
+    iid, _ = store.create(db, owner, LAPTOP, text=words)
+    mid = str(db.execute("SELECT id FROM idea_messages WHERE idea_uuid = %s", (iid,)).fetchone()["id"])
+    show(db, iid, str(_detail(db, iid, mid)["id"]), reason=REASON, by=uid)
+    store.edit_message(db, owner, iid, mid, LAPTOP, text=words, text_en=f"Folio {folio} belongs to {NAME}.")
+    row = db.execute("SELECT text_en_encrypted FROM idea_messages WHERE id = %s", (mid,)).fetchone()
+    english = open_text("idea_messages", "text_en_encrypted", mid, row["text_en_encrypted"])
+    assert english == f"Folio {mask('folio', folio)} belongs to {NAME}."
+
+
 # ---- whose texts ---------------------------------------------------------------------------------------------------
 
 
@@ -463,6 +481,39 @@ def test_bld_c265_hide_it_counts_again_when_the_shown_place_is_edited_away(hdb: 
     assert message(db, iid, uid, f"{name} rang.", seq=4)[1].masked == f"{mask('name', name)} rang."
 
 
+@pytest.mark.parametrize("first", ["carried", "found here"])
+def test_bld_c265_show_it_holds_while_the_person_goes_on_typing_in_that_text(hdb: Any, first: str) -> None:
+    """The name is hidden in another of their texts, so each autosave here would carry it back in."""
+    db = hdb
+    uid, code = person(db)
+    iid = idea(db, code)
+    if first == "carried":
+        _found(db, iid, uid, NAME)
+        mid, _ = message(db, iid, uid, _alone(NAME), seq=2)
+    else:
+        mid = _found(db, iid, uid, NAME, seq=2)
+    show(db, iid, str(_detail(db, iid, mid)["id"]), reason=REASON, by=uid)
+    assert _typed_again(db, iid, uid, mid, f"{NAME} called.") == f"{NAME} called."
+    if first == "found here":
+        _found(db, iid, uid, NAME)
+    for words in (f"{NAME} called again.", f"Last week {NAME} called again."):
+        assert _typed_again(db, iid, uid, mid, words) == words
+    row = _detail(db, iid, mid)
+    assert (row["state"], row["reason"]) == ("shown", REASON)
+    assert words[row["span_start"] : row["span_end"]] == NAME
+
+
+def test_bld_c265_a_name_the_person_shows_stays_readable_beside_a_carried_one(hdb: Any) -> None:
+    db = hdb
+    uid, code = person(db)
+    iid = idea(db, code)
+    _found(db, iid, uid, NAME)
+    second = _found(db, iid, uid, "Farhan Qureshi", seq=2)
+    show(db, iid, str(_detail(db, iid, second)["id"]), reason=REASON, by=uid)
+    _, out = message(db, iid, uid, f"{NAME} called with Farhan Qureshi.", seq=3)
+    assert out.masked == f"{MASKED} called with Farhan Qureshi."
+
+
 def test_bld_c265_the_desks_hide_still_reaches_everyone_on_its_own_idea(hdb: Any) -> None:
     db = hdb
     name = made_up_name()
@@ -520,6 +571,45 @@ def test_bld_c265_a_found_name_carried_twice_is_still_not_chosen(hdb: Any) -> No
     assert _chosen_values(db, iid)[NAME] is False
     assert rehidden.run(db, {"ideas": [iid]})["copies"] == 0
     assert db.execute("SELECT title FROM ideas WHERE id = %s", (iid,)).fetchone()["title"] == title
+
+
+def test_bld_c265_a_place_carried_before_the_choice_keeps_it_from_its_next_save(hdb: Any) -> None:
+    db = hdb
+    uid, code = person(db)
+    iid = idea(db, code)
+    a = _found(db, iid, uid, NAME)
+    b, _ = message(db, iid, uid, _alone(NAME), seq=2)
+    hid = str(_detail(db, iid, a)["id"])
+    show(db, iid, hid, reason=REASON, by=uid)
+    hide_again(db, iid, hid, by=uid)
+    for _ in range(2):
+        _typed_again(db, iid, uid, b, _alone(NAME))
+    _typed_again(db, iid, uid, a, "The form came back twice.")
+    assert _chosen_values(db, iid)[NAME] is True
+    rows = db.execute(
+        "SELECT after FROM audit_log WHERE action = 'hide.carried' AND entity = %s ORDER BY id",
+        (f"idea:{iid}",),
+    ).fetchall()
+    assert [(r["after"]["hidden_id"], r["after"]["chosen"]) for r in rows] == [
+        (str(_detail(db, iid, b)["id"]), False), (str(_detail(db, iid, b)["id"]), True),
+    ]  # fmt: skip
+
+
+def test_bld_c265_what_everyones_texts_hide_is_as_before(hdb: Any) -> None:
+    db = hdb
+    chosen, desks = made_up_name(), made_up_name()
+    uid, code = person(db)
+    reviewer, _ = person(db)
+    iid = idea(db, code, shared=True)
+    _found(db, iid, uid, NAME)
+    _chosen(db, iid, uid, chosen, seq=2)
+    assert hide_core.known_values(db, iid) == {}
+    mid, _ = message(db, iid, uid, _alone(desks), seq=3)
+    at = _alone(desks).index(desks)
+    desk_hide(
+        db, iid, source_kind="message", source_id=mid, start=at, end=at + len(desks), by=reviewer, selected=desks
+    )  # fmt: skip
+    assert hide_core.known_values(db, iid) == {desks: ("name", "reviewer")}
 
 
 # ---- the same words, the same copy ---------------------------------------------------------------------------------
@@ -593,6 +683,36 @@ def test_bld_c265_the_re_check_does_not_spread_a_carried_name_to_a_colleagues_te
 
     assert masked_message(db, old) == _alone(MASKED)
     assert masked_in(db, "conversation_entries", theirs) == _alone(NAME)
+
+
+def test_bld_c265_the_gatekeeper_finding_a_carried_name_hides_it_for_everyone_as_before(
+    hdb: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Typed with the assistant off, the name was carried here. Once the gatekeeper reads the text and names it, it is a
+    find of its own: in every copy of the idea and in everyone's next text."""
+    db = hdb
+    uid, code = person(db)
+    other, _ = person(db)
+    iid = idea(db, code, shared=True, title=f"Refunds for {NAME} are late")
+    theirs, _ = conversation(db, iid, other, _alone(NAME))
+    _found(db, iid, uid, NAME)
+    mid, _ = message(db, iid, uid, _alone(NAME), seq=2, gatekeeper=False)
+    assert _detail(db, iid, mid)["found_by"] == "patterns"
+
+    def names_it(conn: Any, text: str, scope: str) -> detect.Gate:
+        return detect.Gate(
+            [detect.Found(s, e, "name", NAME, "gatekeeper") for s, e in detect.occurrences(text, NAME)], checked=True
+        )  # fmt: skip
+
+    monkeypatch.setattr(detect, "gatekeeper_finds", names_it)
+    recheck.run(db, {"idea_uuid": iid, "source": "message", "source_id": mid, "by": uid})
+
+    assert _detail(db, iid, mid)["found_by"] == "gatekeeper"
+    assert masked_in(db, "conversation_entries", theirs) == _alone(MASKED)
+    title = db.execute("SELECT title FROM ideas WHERE id = %s", (iid,)).fetchone()["title"]
+    assert title == f"Refunds for {MASKED} are late"
+    monkeypatch.setattr(detect, "gatekeeper_finds", lambda conn, text, scope: detect.Gate([], checked=True))
+    assert conversation(db, iid, other, f"{NAME} rang.")[1].masked == f"{MASKED} rang."
 
 
 def test_bld_c265_the_names_pass_carries_into_the_persons_older_texts_and_no_one_elses(hdb: Any) -> None:

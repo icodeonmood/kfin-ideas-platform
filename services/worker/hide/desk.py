@@ -1049,7 +1049,8 @@ def _shown(conn: Conn, idea: dict[str, Any], by: str | None) -> list[tuple[dict[
 
 def _hidden_rows(conn: Conn, idea_uuid: str) -> list[tuple[str, HiddenValue]]:
     """Every hidden detail on the idea with a value, by its vault tag, the chosen ones first for a tag, the desk's before
-    the others. `chosen`: the desk hid it, or someone pressed "Hide it" on it (a `hide.rehidden` audit row names it).
+    the others. `chosen`: the desk hid it, or someone pressed "Hide it" on it (a `hide.rehidden` audit row names it), or it
+    was carried from such a detail into this text (a `hide.carried` row says `chosen`, BLD-C265).
 
     The desk hid it only if it hid something on this idea (its `hide.desk_hidden` audit row), outside a team-up text. Its
     hide on another idea also marks 'reviewer' the ask a draft sent there, kept under the draft, and then the same value
@@ -1057,7 +1058,8 @@ def _hidden_rows(conn: Conn, idea_uuid: str) -> list[tuple[str, HiddenValue]]:
     stays their choice."""
     rows = conn.execute(
         "SELECT vault_tag, kind, found_by, desks OR EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = %(entity)s "
-        "AND a.action = 'hide.rehidden' AND a.after->>'hidden_id' = d.id::text) AS chosen FROM ("
+        "AND (a.action = 'hide.rehidden' OR (a.action = 'hide.carried' AND a.after->>'chosen' = 'true')) "
+        "AND a.after->>'hidden_id' = d.id::text) AS chosen FROM ("
         "SELECT *, found_by = 'reviewer' AND source <> 'teamup' AND EXISTS (SELECT 1 FROM audit_log "
         "WHERE entity = %(entity)s AND action = 'hide.desk_hidden') AS desks FROM hidden_details "
         "WHERE idea_uuid = %(idea)s AND state = 'hidden' AND vault_tag IS NOT NULL) d "
