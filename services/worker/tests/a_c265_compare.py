@@ -28,6 +28,16 @@ for a, b in zip(old, new, strict=True):
 print(f"{len(old)} stories, {steps} presses compared | a press where something is LESS hidden after: {less} stories")
 print(f"presses where more is hidden: {more} | stories that parted (a press had nothing left to act on): {parted}")
 for label, rows in (("before", old), ("after", new)):
+    lost = []
+    for r in rows:
+        for x, y in zip(r["steps"], r["steps"][1:], strict=False):
+            if y["op"] in ("hide", "desk"):
+                continue
+            own = y["slot"] if y["op"] in ("save", "recheck") else ""
+            gone = [p for p in x["shown"] if p[0] != own and x["shown"].count(p) > y["shown"].count(p)]
+            if gone:
+                lost.append((r["case"], y["op"], y["slot"], gone))
+    print(f"{label}: a shown place hidden again by a press that is no hide and not on that text: {len(lost)} {lost[:6]}")
     texts = sum(len(r["same_again"]) for r in rows)
     print(f"{label}: saved again word for word, a different copy: {sum(not v for r in rows for v in r['same_again'].values())} of {texts}")
     two = [(r, s, *v) for r in rows for s, v in r["twice"].items()]

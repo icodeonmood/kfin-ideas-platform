@@ -36,6 +36,11 @@ TEXTS = [
     "{a} {b} folio {f}.",
     "{a}. Folio {f} is late.",
     "The form came back twice.",
+    # BLD-C272: the name model reads the place or the name before a name as part of it
+    "Jaipur {a} {f} called.",
+    "Jaipur {a} folio {f}. We told {a} to wait.",
+    "Kiran Raxqzv {a} PAN ABCPK1234L, folio {f}.",
+    "Asha {a} folio {f} is late.",
 ]
 SLOTS = ["m1", "m2", "m3", "mine", "theirs"]
 OPS = ["save"] * 9 + ["show"] * 4 + ["hide"] * 3 + ["title"] * 2 + ["desk", "pass", "recheck", "recheck", "job"]
@@ -152,9 +157,15 @@ def test_the_same_presses(hdb: Any, monkeypatch: pytest.MonkeyPatch) -> None:
                     did, err = False, exc.code if hasattr(exc, "code") else str(exc)
                 seen = {t: copy(t) for t in SLOTS if t in typed}
                 title = db.execute("SELECT title FROM ideas WHERE id = %s", (iid,)).fetchone()["title"]
+                shown = [
+                    [t, (own_words(db, kind[t], ids[t], idea_uuid=iid) or "")[int(d["span_start"]) : int(d["span_end"])]]
+                    for t in SLOTS if t in typed
+                    for d in details_for(db, iid, kind[t], ids[t])
+                    if d["state"] == "shown" and d["span_start"] is not None
+                ]  # fmt: skip
                 steps.append(
                     {"op": op, "slot": s, "value": value, "text": text, "did": did, "err": err, "seen": seen,
-                     "title": title, "typed": dict(typed)}
+                     "title": title, "typed": dict(typed), "shown": shown}
                 )  # fmt: skip
             again = {}
             for s in typed:  # the same words saved once more give the same copy
