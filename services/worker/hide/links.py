@@ -7,7 +7,8 @@ decode to the detail. A sign-in or redirect link has a whole address in it, enco
 read and decoded again, `DECODED` times at most. An address is only ever read here, never opened (non-negotiable 8).
 
 People also write a space as "_", "-" or "." in the name of a file, and "_" or "-" in a link: "KYC_Sunita_Joshi.pdf". The last
-reading has spaces there (`spaced`). A file's name is read like an address, as one saved from a page can have "%20" in it.
+reading has spaces there (`spaced`), and the one before it for "_" alone: "Anne-Marie_Joshi.pdf", "A._K._Sharma.pdf". A file's
+name is read like an address, as one saved from a page can have "%20" in it.
 """
 
 from __future__ import annotations
@@ -29,8 +30,11 @@ DECODED = 3
 _ESCAPES = re.compile(r"(?:%[0-9A-Fa-f]{2})+")
 _MARKS = re.compile(r"[/?&=#:]")
 _PARTS = re.compile(r"[^\s/?&=#:](?:[^/?&=#:]*[^\s/?&=#:])?")
-# What joins two words. Never two numbers: "PXL_20261130_141314598.jpg" would read as an account number.
-_JOINS = re.compile(r"(?<=[^\s_.-])(?:(?<!\d)(?:[_-]+|\.)|(?:[_-]+|\.)(?!\d))(?=[^\s_.-])")
+# What joins two words, and a "_" beside a space or at either end. Never what joins two numbers:
+# "PXL_20261130_141314598.jpg" would read as an account number.
+_LOW = r"(?<![\d_])_+|_+(?![\d_])"
+_LOWS = re.compile(_LOW)
+_JOINS = re.compile(rf"(?<=[^\s_.-])(?:(?<!\d)(?:[_-]+|\.)|(?:[_-]+|\.)(?!\d))(?=[^\s_.-])|{_LOW}")
 _ENDING = re.compile(
     r"(?i)\.(?:pdf|docx?|xlsx?|pptx?|csv|md|txt|html?|zip|png|jpe?g|heic|eml|msg)(?=[?#&/]|$)"
 )
@@ -75,9 +79,9 @@ def decoded(address: str, *, again: bool = False) -> tuple[str, list[Place]]:
     return "".join(text), at
 
 
-def spaced(text: str) -> str:
-    """`text` with a space for each "_", "-" and "." that joins two words, as long as it was. An address keeps its dots; a
-    file's name never has a "/"."""
+def spaced(text: str, joins: re.Pattern[str] = _JOINS) -> str:
+    """`text` with a space for each "_", "-" and "." that joins two words (`joins`), as long as it was. An address keeps its
+    dots; a file's name never has a "/"."""
     stay = [m.span() for m in _AS_TYPED.finditer(text)]
     dots = "/" not in text
 
@@ -85,12 +89,12 @@ def spaced(text: str) -> str:
         as_typed = (m.group() == "." and not dots) or any(s < m.end() and m.start() < e for s, e in stay)
         return m.group() if as_typed else " " * len(m.group())
 
-    return _JOINS.sub(space, text)
+    return joins.sub(space, text)
 
 
 def _readings(address: str) -> list[tuple[str, list[Place]]]:
-    """The address as typed, decoded once, and again while that changes it, and the last of these with spaces between its
-    words: (the text, the place in `address` of each of its characters)."""
+    """The address as typed, decoded once, and again while that changes it, and the last of these with spaces for its "_",
+    then for all that joins its words: (the text, the place in `address` of each of its characters)."""
     out = [(address, [(i, i + 1) for i in range(len(address))])]
     while len(out) <= DECODED:
         before, places = out[-1]
@@ -99,8 +103,7 @@ def _readings(address: str) -> list[tuple[str, list[Place]]]:
             break
         out.append((text, [(places[s][0], places[e - 1][1]) for s, e in at]))
     text, places = out[-1]
-    if (words := spaced(text)) != text:
-        out.append((words, places))
+    out += [(words, places) for words in dict.fromkeys((spaced(text, _LOWS), spaced(text))) if words != text]
     return out
 
 
@@ -120,11 +123,11 @@ def _names_alone(f: Found) -> list[Found]:
 
 
 def _ending_off(text: str, f: Found) -> list[Found]:
-    """A name the rules found, without the ending of the file: "Sunita Joshi.pdf" is read whole as one person, and ".pdf"
-    beside a mask as another."""
+    """A name the rules found, without the ending of the file: "Sunita Joshi.pdf" is read whole as one person, and ".pdf" or
+    "pdf" beside a mask as another."""
     ending = None
     if (f.kind, f.found_by) == ("name", "patterns") and not f.carried:
-        ending = _ENDING.search(text, f.start, f.end)
+        ending = _ENDING.search(text, max(f.start - 1, 0), f.end)
     if ending is None or ending.end() != f.end:
         return [f]
     value = text[f.start : ending.start()]
