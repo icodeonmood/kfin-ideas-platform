@@ -1128,12 +1128,13 @@ def hidden_now(conn: Conn, idea_uuid: str) -> HiddenNow:
     if not rows:
         return HiddenNow((), 0)
     shown = _sharer_shows(conn, idea_row(conn, idea_uuid), rows)
+    own = {v.value.casefold() for _, v in rows}
     rows += [
         (f"{tag} {name}", v._replace(value=name))
         for tag, v in rows
         if (v.kind, v.found_by) == ("name", "patterns")
         for name in detect.names_in(v.value, shown)
-        if not any(detect.same_value(name, other.value) for _, other in rows)
+        if name.casefold() not in own
     ]
     chosen = sorted((v for _, v in rows if v.chosen), key=lambda v: v.found_by != "reviewer")
     by_tag: dict[str, HiddenValue] = {}
