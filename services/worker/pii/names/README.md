@@ -14,3 +14,9 @@ a given name takes one unknown word after it and a surname one before it, never 
 everyday Hindi words are left out, as English words are left out of the Latin lists. Other scripts wait for r8.
 
 In lower case (BLD-C251, DEC-142) a name counts only as a known given name followed by a known surname ("ravi kumar"): one word alone never does, since many names are everyday words too.
+
+`ordinary.txt` (BLD-F119) is not a list of names. It holds the words people say beside a number ("folio", "PAN", "number",
+"and"). When the assistant or the name model reads "folio 4125557/89 Rameshbhai" as one detail, the number has its own mask
+and the rest is hidden as a detail too, except these words and the one-word context words of `pii/patterns.yaml` at its ends.
+A hidden value is hidden again all over the idea, so "folio" must not become one. Keep it short, and never add a name, a place
+or anything that says something about a person: whatever is not on it stays hidden.

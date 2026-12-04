@@ -301,6 +301,59 @@ def test_bld_c265_the_word_typed_before_a_number_stays_in_a_copy(
     assert _names(text, masked=True) == [NAME]
 
 
+@pytest.mark.parametrize(
+    ("number", "left"), [("3344 5566 7788", "3344 5566"), ("३३४४ ५५६६ ७७८८", "३३४४ ५५६६")]
+)
+def test_bld_c265_the_rest_of_a_carried_number_is_hidden_beside_what_the_assistant_found(
+    number: str, left: str
+) -> None:
+    """As for every other find that runs into a better one (BLD-F119)."""
+    text = f"The number is {number} Asha today."
+    quote = text[text.index(left) + len(left) + 1 : text.index(" today")]
+    at = text.index(quote)
+    found = detect.find(
+        None,
+        text,
+        gatekeeper=False,
+        directory=PEOPLE,
+        gate=[detect.Found(at, at + len(quote), "name", quote, "gatekeeper")],
+        carried={"334455667788": ("account", "reviewer")},
+    )
+    assert [(f.value, f.kind, f.carried) for f in found] == [(left, "account", True), (quote, "name", False)]
+
+
+@pytest.mark.parametrize(
+    ("quote", "hidden"),
+    [
+        ("is 4125557", ["is 4125557"]),
+        ("557/89 and", ["4125", "557/89 and"]),
+        ("number", ["number", "4125557/89"]),
+    ],
+)
+def test_bld_c265_one_or_two_digits_left_of_a_carried_number_are_no_detail(
+    quote: str, hidden: list[str]
+) -> None:
+    """They would be hidden wherever they stand in the text (lane A)."""
+    text = "The number is 4125557/89 and 89 forms wait."
+    at = text.index(quote)
+    found = detect.find(
+        None,
+        text,
+        gatekeeper=False,
+        directory=PEOPLE,
+        gate=[detect.Found(at, at + len(quote), "name", quote, "gatekeeper")],
+        carried={"4125557/89": ("folio", "reviewer")},
+    )
+    assert [f.value for f in found] == hidden
+
+
+@pytest.mark.parametrize("word", ["Customer", "का"])
+def test_bld_c265_a_word_people_say_beside_a_number_is_no_name_in_a_copy(word: str) -> None:
+    """The one list of such words is BLD-F119's, `pii/names/ordinary.txt` (lane A)."""
+    assert _names(f"PAN ••••4F {word} Email ••••om called.", masked=True) == []
+    assert _names(f"{word} Folio ••••89 belongs to {NAME}.", masked=True) == [NAME]
+
+
 def test_bld_c265_nothing_changes_in_a_text_with_no_mask_in_it() -> None:
     for text in (f"Folio 12345678/89 belongs to {NAME}. Groww replied.", f"{NAME} called about Groww."):
         assert _names(text, masked=True) == _names(text)

@@ -225,6 +225,25 @@ def _fours(number: str, gap: str) -> str:
     return gap.join(number[i : i + 4] for i in range(0, len(number), 4))
 
 
+RUN_INTO: list[Gen] = [
+    _phone, lambda rng: _fours(_demat_16(rng), " "), lambda rng: _phone(rng)[:5] + " " + _phone(rng)[:5], g.account, g.aadhaar,
+    g.folio, g.pan, g.ifsc, g.dob, lambda rng: f"asha{rng.randint(10, 999)}@example.in",
+    lambda rng: f"asha{rng.randint(10, 999)}@kfintech.com", lambda rng: f"ARN-{rng.randint(10_000, 999_999)}",
+    lambda rng: str(rng.randint(1, 99_999)),
+]  # fmt: skip
+
+
+def run_into(rng: random.Random) -> str:
+    """Two to four details typed with nothing or a space between them, each in English digits or an Indian script's: finds
+    that run into each other, as in "६५३४६ 75248 57447" (BLD-F119)."""
+    out = rng.choice(["", "", "account no ", "folio ", "खाता ", "born "])
+    for _ in range(rng.randint(2, 4)):
+        value = rng.choice(RUN_INTO)(rng)
+        out += in_script(value, rng.choice(SCRIPT_ZEROS)) if rng.random() < 0.5 else value
+        out += rng.choice(["", "", " ", "-"])
+    return out
+
+
 def build(n: int = 20, seed: int | None = None) -> dict[str, Any]:
     rng = g.default_rng(0) if seed is None else random.Random(seed)
     domains = get_settings().kfin_domains
@@ -316,6 +335,16 @@ def build(n: int = 20, seed: int | None = None) -> dict[str, Any]:
     # A number a Hindi digit follows was found before BLD-F119, when that digit was no digit to the rules.
     for i in range(n):
         blocked(f"digit_after-{i}", f"Call {_phone(rng)}{in_script(str(i % 10))} today", "mobile")
+    for i, text in enumerate(("६५३४६ 75248 57447", "account no 6540 9511 5373 5600asha786@example.in")):
+        blocked(f"run_into_known-{i}", text, "mobile" if i == 0 else "bank_account")
+    for i in range(30 * n):
+        text = run_into(rng)
+        actions = {m.action for m in scan(text, kfin_domains=domains)}
+        add(
+            f"run_into-{i}",
+            text,
+            {"blocks": "block" in actions, "warns": actions == {"warn"}, "patterns": []},
+        )
     for i, template in enumerate(HINDI_NEAR_MISSES * max(1, n // len(HINDI_NEAR_MISSES))):
         ten, six = str(rng.randint(1_000_000_000, 5_999_999_999)), str(rng.randint(100_000, 999_999))
         day = g.dob(rng)

@@ -114,6 +114,17 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
+      # BLD-A263: Playwright keeps a trace and the page's text for every try that failed, also when the retry passed and
+      # the run ends green. Nothing is uploaded when every first try passed. Made-up data only (non-negotiable 11).
+      - name: Keep the traces of browser tests that failed a try
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-failed-tries
+          path: apps/web/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
+
       # IDs-only logs (non-negotiable 3, checked just above), kept for a week so a failure can be diagnosed
       # after the run (BLD-A171). Never a log the check just refused: artifacts are readable by anyone who can
       # read the repo.
