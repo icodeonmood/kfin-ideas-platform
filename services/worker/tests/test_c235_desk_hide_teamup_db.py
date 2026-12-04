@@ -420,12 +420,12 @@ def _name_rows(db: Conn, idea_uuid: str) -> list[tuple[str, str, str]]:
 
 
 def _typed_again(db: Conn, c: dict[str, Any], draft: str, name: str) -> None:
-    """She types the name again: what the desk hid is hidden in it, and marked as found by the reviewer."""
+    """She types the name again: what the desk hid on Ravi's idea is hidden in it, and it is hers to show (BLD-C267)."""
     from tests.test_hide_store import masked_message, message
 
     mid, _ = message(db, draft, c["asha"]["id"], f"We told {name} to wait a week.", seq=10)
     assert name not in masked_message(db, mid)
-    assert _name_rows(db, draft)[-1] == ("message", "reviewer", "hidden")
+    assert _name_rows(db, draft)[-1] == ("message", "patterns", "hidden")
 
 
 @pytest.mark.parametrize("typed_again", [False, True])
