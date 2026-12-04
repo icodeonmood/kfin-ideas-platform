@@ -169,7 +169,7 @@ async function faintNow(page: Page): Promise<Map<string, string>> {
         const ink = line.ink.map((v, i) => v * line.alpha + under[i]! * (1 - line.alpha));
         worst = Math.min(worst, contrast(ink, under));
       }
-      if (worst < line.least) out.push([line.key, worst.toFixed(2)]);
+      if (worst < line.least + 0.9) out.push([line.key, worst.toFixed(2)]);
     }
     return out;
   }, png);
