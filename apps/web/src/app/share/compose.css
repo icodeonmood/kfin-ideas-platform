@@ -1540,7 +1540,10 @@
 }
 
 .cz.capture.has .tin,
-.cz.capture.has .cdock > *,
+.cz.capture.has .cdock > * {
+  max-width: none;
+}
+
 .cz.capture.has .cdock::before {
   max-width: none;
 }
