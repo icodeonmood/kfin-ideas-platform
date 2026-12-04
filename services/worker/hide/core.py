@@ -172,15 +172,31 @@ def details_for(conn: Conn, idea_uuid: str, source: str, source_id: str) -> list
     return [dict(r) for r in rows]
 
 
+# A detail the review desk hid on this idea: it hid something here (its `hide.desk_hidden` audit row), and not only a team-up
+# text. Its hide on another idea also marks 'reviewer' the ask a draft sent there, kept under the draft. The desk never looked
+# at that draft, so what its sharer shows there stays their choice (BLD-C264, BLD-C267). Params: `entity` (`idea:<uuid>`).
+BY_DESK = (
+    "found_by = 'reviewer' AND source <> 'teamup' AND EXISTS (SELECT 1 FROM audit_log "
+    "WHERE entity = %(entity)s AND action = 'hide.desk_hidden')"
+)
+
+
 def known_values(
     conn: Conn, idea_uuid: str, extra_tags: set[str] | None = None
 ) -> dict[str, tuple[str, str]]:
     """Values hidden on this idea by a reviewer or the gatekeeper (and `extra_tags`), to hide again wherever they
-    appear: value -> (kind, found_by). Read from the vault; never leaves the worker."""
+    appear: value -> (kind, found_by). One the desk hid on another idea only is hidden too, as a find of the rules, so
+    that the person can show it (`BY_DESK`). Read from the vault; never leaves the worker."""
     rows = conn.execute(
-        "SELECT DISTINCT vault_tag, kind, found_by FROM hidden_details WHERE idea_uuid = %s AND vault_tag IS NOT NULL "
-        "AND state = 'hidden' AND (found_by IN ('reviewer', 'gatekeeper') OR vault_tag = ANY(%s::text[]))",
-        (idea_uuid, sorted(extra_tags or set())),
+        f"SELECT DISTINCT vault_tag, kind, CASE WHEN found_by = 'reviewer' AND NOT ({BY_DESK}) THEN 'patterns' "  # noqa: S608
+        "ELSE found_by END AS found_by FROM hidden_details WHERE idea_uuid = %(idea)s AND vault_tag IS NOT NULL "
+        "AND state = 'hidden' AND (found_by IN ('reviewer', 'gatekeeper') OR vault_tag = ANY(%(tags)s::text[])) "
+        "ORDER BY found_by, kind",
+        {
+            "idea": idea_uuid,
+            "entity": f"idea:{uuid.UUID(idea_uuid)}",
+            "tags": sorted(extra_tags or set()),
+        },
     ).fetchall()
     if not rows:
         return {}
@@ -189,7 +205,7 @@ def known_values(
     for r in rows:
         if r["vault_tag"] in mapping:
             value = mapping[r["vault_tag"]][1]
-            found_by = "reviewer" if r["found_by"] == "reviewer" else str(r["found_by"])
+            found_by = str(r["found_by"])
             if value and (value not in out or found_by == "reviewer"):
                 out[value] = (str(r["kind"]), found_by)
     return out

@@ -39,6 +39,7 @@ from core.db import Conn
 from core.logging import get_logger
 from hide import detect
 from hide.core import (
+    BY_DESK,
     SHOW_REASONS,
     VAULT_TYPE,
     HideError,
@@ -964,17 +965,20 @@ def _owned_detail(conn: Conn, idea_uuid: str, hid: str, by: str) -> tuple[dict[s
 
 
 def _desk_hid(conn: Conn, idea_uuid: str, detail: dict[str, Any]) -> bool:
-    """The review desk hid this detail, or the same value elsewhere on the idea: the desk's hide wins (BLD-C066)."""
-    if detail["found_by"] == "reviewer":
+    """The review desk hid this detail, or the same value elsewhere on this idea: the desk's hide wins (BLD-C066). Values
+    are compared, not vault tags: the same number found as a folio and hidden as a name has two (BLD-C267)."""
+    desks = conn.execute(
+        f"SELECT id, vault_tag FROM hidden_details WHERE idea_uuid = %(idea)s AND {BY_DESK}",  # noqa: S608
+        {"idea": idea_uuid, "entity": f"idea:{uuid.UUID(idea_uuid)}"},
+    ).fetchall()
+    if any(str(d["id"]) == str(detail["id"]) for d in desks):
         return True
-    if not detail.get("vault_tag"):
+    real = vault.mapping(conn, scope_for(idea_uuid)) if desks else {}
+    if str(detail["vault_tag"]) not in real:
         return False
-    return (
-        conn.execute(
-            "SELECT 1 FROM hidden_details WHERE idea_uuid = %s AND vault_tag = %s AND found_by = 'reviewer' LIMIT 1",
-            (idea_uuid, detail["vault_tag"]),
-        ).fetchone()
-        is not None
+    value = real[str(detail["vault_tag"])][1]
+    return any(
+        detect.same_value(value, real[str(d["vault_tag"])][1]) for d in desks if str(d["vault_tag"]) in real
     )
 
 
@@ -988,9 +992,10 @@ def show(conn: Conn, idea_uuid: str, hid: str, *, reason: object, by: str) -> di
             raise HideError(403, "forbidden")
         if detail["state"] == "shown":
             return detail_view(detail)
+        # Marked the desk's, and it is not: the desk hid the value on another idea (BLD-C267). "Hide it" must work after.
         row = conn.execute(
-            "UPDATE hidden_details SET state = 'shown', reason = %s, shown_by = %s, shown_at = %s "
-            "WHERE id = %s RETURNING *",
+            "UPDATE hidden_details SET state = 'shown', reason = %s, shown_by = %s, shown_at = %s, "
+            "found_by = CASE found_by WHEN 'reviewer' THEN 'patterns' ELSE found_by END WHERE id = %s RETURNING *",
             (reason, by, dt.datetime.now(dt.UTC), hid),
         ).fetchone()
         assert row is not None
@@ -1062,16 +1067,12 @@ def _hidden_rows(conn: Conn, idea_uuid: str) -> list[tuple[str, HiddenValue]]:
     the others. `chosen`: the desk hid it, or someone pressed "Hide it" on it (a `hide.rehidden` audit row names it), or it
     was carried from such a detail into this text (a `hide.carried` row says `chosen`, BLD-C265).
 
-    The desk hid it only if it hid something on this idea (its `hide.desk_hidden` audit row), outside a team-up text. Its
-    hide on another idea also marks 'reviewer' the ask a draft sent there, kept under the draft, and then the same value
-    typed again in the draft (`core.known_values`). The desk never looked at that draft: what its sharer shows there
-    stays their choice."""
+    The desk's are those it hid on this idea (`core.BY_DESK`)."""
     rows = conn.execute(
-        "SELECT vault_tag, kind, found_by, desks OR EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = %(entity)s "
+        "SELECT vault_tag, kind, found_by, desks OR EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = %(entity)s "  # noqa: S608 (fixed SQL)
         "AND (a.action = 'hide.rehidden' OR (a.action = 'hide.carried' AND a.after->>'chosen' = 'true')) "
         "AND a.after->>'hidden_id' = d.id::text) AS chosen FROM ("
-        "SELECT *, found_by = 'reviewer' AND source <> 'teamup' AND EXISTS (SELECT 1 FROM audit_log "
-        "WHERE entity = %(entity)s AND action = 'hide.desk_hidden') AS desks FROM hidden_details "
+        f"SELECT *, {BY_DESK} AS desks FROM hidden_details "
         "WHERE idea_uuid = %(idea)s AND state = 'hidden' AND vault_tag IS NOT NULL) d "
         "ORDER BY vault_tag, desks DESC, chosen DESC, kind, found_by",
         {"idea": idea_uuid, "entity": f"idea:{uuid.UUID(idea_uuid)}"},
