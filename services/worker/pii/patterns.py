@@ -160,14 +160,15 @@ def _has_context(text: str, start: int, end: int, keywords: tuple[re.Pattern[str
 
 def scan(text: str, *, kfin_domains: list[str] | None = None, rules: Rules | None = None) -> list[Match]:
     """Every personal-data match in `text`, with the action that applies (block or warn). Positions are in `text` as
-    typed. With digits of an Indian script in it, both the text as typed and its copy in 0-9 are read, so a number is
-    found in either and nothing the first finds is lost ("9876500012" with a Hindi digit after it; BLD-F119)."""
+    typed. With digits of an Indian script in it, its copy in 0-9 is read, then the text as typed: a number only the
+    second finds is kept ("9876500012" with a Hindi digit after it), a piece of one the first found is not (BLD-F119)."""
     r = rules or load_rules()
     domains = [d.lower() for d in (kfin_domains or [])]
+    reads = tuple(dict.fromkeys((fold_digits(text, r), text)))
     found: list[Match] = []
-    seen: set[tuple[str, int, int]] = set()
     for p in r.patterns:
-        for read in dict.fromkeys((text, fold_digits(text, r))):
+        spans: list[tuple[int, int]] = []
+        for read in reads:
             for m in p.regex.finditer(read):
                 value = m.group(0)
                 digits = re.sub(r"[^0-9]", "", value)
@@ -177,9 +178,9 @@ def scan(text: str, *, kfin_domains: list[str] | None = None, rules: Rules | Non
                     continue
                 if p.context and not _has_context(read, m.start(), m.end(), p.context, r.window):
                     continue
-                if (p.id, m.start(), m.end()) in seen:
+                if any(s <= m.start() and m.end() <= e for s, e in spans):
                     continue
-                seen.add((p.id, m.start(), m.end()))
+                spans.append(m.span())
                 action: Action = p.action
                 if p.warn_if_kfin_domain and value.rsplit("@", 1)[-1].lower() in domains:
                     action = "warn"

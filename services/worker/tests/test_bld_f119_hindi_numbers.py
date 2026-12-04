@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import random
 import re
+import time
+from collections.abc import Callable
 from dataclasses import replace
 
 import generators as g
@@ -31,9 +33,15 @@ def digits(n: int, first: str = "1") -> str:
     return random.choice(first) + "".join(random.choice("0123456789") for _ in range(n - 1))
 
 
+R8_REGEX = {  # before an account or a folio could be typed in fours
+    "bank_account": r"(?<![0-9])[0-9]{9,18}(?![0-9])",
+    "folio": r"(?<![0-9])[0-9]{6,15}(?:/[0-9]{1,2})?(?![0-9])",
+}
+
+
 def r8_rules() -> Rules:
-    """The rules as r8 had them: today's without the digits and the words in other scripts, and without the words
-    added in English letters."""
+    """The rules as r8 had them: today's without the digits and the words in other scripts, without the words added in
+    English letters, and with r8's two regexes for an account and a folio."""
     rules = load_rules()
     patterns = []
     for p in rules.patterns:
@@ -41,7 +49,12 @@ def r8_rules() -> Rules:
             i for i, word in enumerate(p.words) if word.isascii() and word not in ADDED_IN_ENGLISH_LETTERS
         ]
         patterns.append(
-            replace(p, words=tuple(p.words[i] for i in kept), context=tuple(p.context[i] for i in kept))
+            replace(
+                p,
+                regex=re.compile(R8_REGEX[p.id]) if p.id in R8_REGEX else p.regex,
+                words=tuple(p.words[i] for i in kept),
+                context=tuple(p.context[i] for i in kept),
+            )
         )
     return replace(rules, patterns=tuple(patterns), digits={})
 
@@ -103,6 +116,14 @@ def test_bld_f119_a_phone_in_hindi_digits_hides_with_no_word_beside_it() -> None
     phone = in_script(digits(10, "6789"))
     assert hidden(f"{phone} पर फोन करें") == [("phone", phone)]
     assert detect.mask("phone", phone) == f"Phone ••••{phone[-2:]}"  # the last two as typed
+
+
+def test_bld_f119_a_number_in_both_kinds_of_digits_is_one_find() -> None:
+    """ "१9६471589०": read as typed, "471589" alone has the shape of a folio. Only the whole number is a detail."""
+    for value in ("१9६471589०", "480468275670/0९"):
+        assert [m.start for m in scan(f"फोलियो {value} अटका है")] == [7]
+        assert hidden(f"फोलियो {value} अटका है") == [("folio", value)]
+    assert hidden("Call 9876500012९ today") == [("phone", "9876500012")]  # only as typed is it a phone
 
 
 def test_bld_f119_a_folio_with_its_slash_hides_whole() -> None:
@@ -196,6 +217,21 @@ def test_bld_f119_two_numbers_are_not_joined(text: str) -> None:
     assert scan(text) == []
 
 
+@pytest.mark.parametrize("word", ["account ", "folio ", "The SIP is ", "no "])
+@pytest.mark.parametrize("group", ["2000", "1900", "5000", "2024"])
+@pytest.mark.parametrize("gap", [" ", "-", ""])
+@pytest.mark.parametrize("script", [str, in_script])
+def test_bld_f119_a_long_run_of_years_or_amounts_is_read_at_once(
+    word: str, group: str, gap: str, script: Callable[[str], str]
+) -> None:
+    """Lane A's review: 2000 is a year and a round hundred, and the check for both took twice as long for each more of
+    them: 22 took over a second, and 40 would have taken days. Now 2,000 take a few milliseconds."""
+    for groups in (24, 2_000):  # 24 first: a slow rule takes seconds here, and the run never hangs
+        start = time.perf_counter()
+        scan(script(word + (group + gap) * groups + "1"))
+        assert time.perf_counter() - start < 1, groups
+
+
 # ---- what stays as typed ---------------------------------------------------------------------------------------
 
 
@@ -236,15 +272,18 @@ def test_bld_f119_r8s_rules_had_only_the_english_words() -> None:
 
 
 def test_bld_f119_nothing_found_before_is_lost() -> None:
-    """On every shared vector, and with a Hindi digit or word put against a number, today's rules find at least the
-    spans r8's did."""
+    """On every shared vector, and with a Hindi digit or word put against a number, what r8's rules found is found
+    today, alone or inside the whole number it was a piece of."""
     before = r8_rules()
     texts = [str(v["text"]) for v in build(n=5)["vectors"]]
     texts += [t.replace(" ", join) for t in texts[::7] for join in ("१", "खाता")]
     texts += [f"call {digits(10, '6789')}{in_script(str(i))} now" for i in range(10)]
     for text in texts:
-        old = {(m.pattern_id, m.start, m.end) for m in scan(text, rules=before)}
-        assert old <= {(m.pattern_id, m.start, m.end) for m in scan(text)}, text
+        now = scan(text)
+        for m in scan(text, rules=before):
+            assert any(n.pattern_id == m.pattern_id and n.start <= m.start and m.end <= n.end for n in now), (
+                text
+            )
 
 
 def test_bld_f119_the_digit_table_is_one_for_one_and_covers_every_script() -> None:

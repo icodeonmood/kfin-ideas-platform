@@ -131,15 +131,15 @@ function hasContext(text: string, start: number, end: number, keywords: RegExp[]
 }
 
 /**
- * Every match, with positions in `text` as typed. With digits of an Indian script in it, both the text as typed and
- * its copy in 0-9 are read, so nothing the first finds is lost (BLD-F119).
+ * Every match, with positions in `text` as typed. With digits of an Indian script in it, its copy in 0-9 is read, then
+ * the text as typed: a number only the second finds is kept, a piece of one the first found is not (BLD-F119).
  */
 export function scan(text: string, kfinDomains: string[] = []): PatternMatch[] {
   const domains = kfinDomains.map((d) => d.toLowerCase());
   const found: PatternMatch[] = [];
-  const seen = new Set<string>();
-  const reads = [...new Set([text, foldDigits(text)])];
+  const reads = [...new Set([foldDigits(text), text])];
   for (const p of compiled) {
+    const spans: [number, number][] = [];
     for (const read of reads) {
       p.regex.lastIndex = 0;
       for (const m of read.matchAll(p.regex)) {
@@ -151,9 +151,8 @@ export function scan(text: string, kfinDomains: string[] = []): PatternMatch[] {
         if (p.raw.checksum === "luhn" && !(number.length >= 13 && number.length <= 19 && luhnValid(number)))
           continue;
         if (p.context.length && !hasContext(read, start, end, p.context)) continue;
-        const at = `${p.raw.id}:${start}:${end}`;
-        if (seen.has(at)) continue;
-        seen.add(at);
+        if (spans.some(([s, e]) => s <= start && end <= e)) continue;
+        spans.push([start, end]);
         let action: Action = p.raw.action;
         if (p.raw.warn_if_domain_in_env && domains.includes((value.split("@").pop() ?? "").toLowerCase())) {
           action = "warn";
