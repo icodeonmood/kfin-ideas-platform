@@ -5,6 +5,7 @@ The whole of it is in test_bld_b296_files_look_db.py. Synthetic people, files an
 
 from __future__ import annotations
 
+import random
 from typing import Any
 
 import pytest
@@ -13,6 +14,7 @@ from attachments import files as F
 from attachments import look
 from attachments.files import Viewer, rights
 from desk.store import CUSTOMER_DETAIL, closed_to_look, has_detail, state_shown
+from hide import detect
 from hide import files as hide_files
 from ideapage import sharer
 from tests.test_bld_b297_convo_found_files import _get
@@ -110,6 +112,74 @@ def test_a_value_is_found_on_its_page_as_whole_words_in_any_case() -> None:
 def test_a_file_with_no_text_has_nothing_in_it() -> None:
     assert hide_files.finder([])("Rekha Sharma") == []
     assert hide_files.finder([("page 1", "  ")])("Rekha Sharma") == []
+
+
+# As hidden, then ways to write it in a file. "I" has four forms when case is left out.
+WRITTEN = {
+    "Rekha Sharma": [
+        "REKHA  sharma",
+        "rekha\nSharma",
+        "Rekha\u00a0Sharma",
+        "Rekha Sharmaji",
+        "Rekha  K Sharma",
+    ],
+    "Meena\n \u00a0Patil": ["meena patil", "MEENA\u2003Patil", "Meena\u3000\r\nPatil", "MeenaPatil"],
+    "Sunita Iyer": ["SUN\u0130TA IYER", "sun\u0131ta \u0131yer", "Sunita\tIyer"],
+    "stra\u00dfe": ["STRASSE", "STRA\u1e9eE", "stra\u00dfe"],
+    "सुनीता जोशी": ["सुनीता  जोशी", "सुनीता जोशी,", "सुनीता जोशीजी"],
+    "D'Souza-Rao": ["d'souza-rao", "D'Souza Rao"],
+    "9876543210": [
+        "98765 43210",
+        "९८७६५४३२१०",
+        "९८७६५ ४३२१०",
+        "no9876543210",
+        "98765-432\n10",
+        "19876543210",
+    ],
+    "९८७६५ ४३२१०": ["9876543210", "98765 43210", "९८७६५ ४३२१०"],
+    "1234567/89": ["1234567 / 89", "12345 67/89", "१२३४५६७/८९", "1234567/891"],
+    "+91 98765 43210": ["+919876543210", "+ 91-98765-43210", "919876543210"],
+    "+91-98111\n22233": ["+91 98111 22233", "+919811122233", "+९१ ९८१११ २२२३३"],
+    "7654321\u00a0/\t12": ["7654321/12", "7654321 /12", "76543-21/1\n2"],
+    "4417": ["4417", "४४१७", "44 17"],
+}
+
+
+def test_the_quick_look_never_rules_out_a_value_that_is_there() -> None:
+    """Lane A's read: a file is read for every value hidden on its idea, and an idea with a list of customers has thousands.
+    So the text is made ready once, and most values are ruled out by one plain search."""
+    rnd = random.Random(296)
+    ways = [w for written in WRITTEN.values() for w in written] + list(WRITTEN)
+    there = 0
+    for _ in range(300):
+        text = rnd.choice([" ", ", ", "\n"]).join(
+            rnd.sample(ways, 4) + rnd.sample(["and", "•••• 10", "फोन"], 2)
+        )
+        may_be, pages = detect.quick_look(text), hide_files.finder([("page 1", text)])
+        for value in WRITTEN:
+            places = detect.value_places(text, value)
+            assert may_be(value) or not places, (value, text)
+            assert len(pages(value)) == len(places)
+            there += bool(places)
+    assert there > 500
+    assert not detect.quick_look("Rekha")("") and not detect.quick_look("")("Rekha")
+
+
+def test_only_the_values_that_may_be_in_the_file_are_looked_for_in_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[str] = []
+    places = detect.value_places
+
+    def spied(text: str, value: str, **kw: Any) -> list[tuple[int, int]]:
+        asked.append(value)
+        return places(text, value, **kw)
+
+    monkeypatch.setattr(detect, "value_places", spied)
+    pages = hide_files.finder(PIECES)
+    hidden = [f"Rekha {n}" for n in ("Verma", "Iyer", "Rao")] + [str(9_000_000_000 + n) for n in range(500)]
+    assert [v for v in [*hidden, "Rekha Sharma", "9876543210"] if pages(v)] == ["Rekha Sharma", "9876543210"]
+    assert asked == ["Rekha Sharma", "9876543210"]
 
 
 def test_a_file_is_read_again_as_the_type_its_check_found() -> None:
