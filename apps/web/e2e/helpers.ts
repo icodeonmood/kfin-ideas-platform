@@ -63,7 +63,7 @@ export async function settleMotion(page: Page) {
   });
 }
 
-export async function expectNoSeriousAxeIssues(page: Page) {
+export async function expectNoSeriousAxeIssues(page: Page, { sideways = true } = {}) {
   await settleMotion(page);
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
@@ -72,7 +72,7 @@ export async function expectNoSeriousAxeIssues(page: Page) {
     .filter((v) => v.impact === "serious" || v.impact === "critical")
     .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
   expect(blocking, `axe on ${page.url()}`).toEqual([]);
-  await expectNoSidewaysScroll(page);
+  if (sideways) await expectNoSidewaysScroll(page);
 }
 
 /** WCAG 1.4.10 reflow (BLD-A163): no sideways page scroll at the page's own width, nor at 320 CSS px (a 1280 px
