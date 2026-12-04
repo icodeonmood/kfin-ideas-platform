@@ -29,7 +29,7 @@ from __future__ import annotations
 import datetime as dt
 import importlib
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import partial
 from types import ModuleType
@@ -44,11 +44,13 @@ from hide.core import (
     VAULT_TYPE,
     HideError,
     _seal_words,
+    agreed_names,
     audit,
     carried_marks,
     detail_view,
     details_for,
     has_words,
+    holding,
     idea_row,
     is_uuid,
     layout,
@@ -704,6 +706,20 @@ def _sweep(
     return out
 
 
+def sweep_agreed(conn: Conn, idea_uuid: str, values: Iterable[str], *, again: bool = False) -> int:
+    """Mask names that both the rules and the gatekeeper found (`core.agreed_names`) in every copy of the idea, the longest
+    first. None inside a name the sharer shows. Returns the copies changed (BLD-C277)."""
+    values = sorted(dict.fromkeys(values), key=len, reverse=True)
+    if not values:
+        return 0
+    inside = holding(_sharer_shows(conn, idea_row(conn, idea_uuid), _hidden_rows(conn, idea_uuid)))
+    return sum(
+        _sweep(conn, idea_uuid, v, "name", found_by="gatekeeper", again=again).copies
+        for v in values
+        if not inside(v)
+    )
+
+
 def _lines_about(
     conn: Conn,
     idea_uuid: str,
@@ -929,6 +945,7 @@ def desk_hide(
             raise HideError(404, "not_found")  # the desk never sees a draft
         _refuse_own(conn, by, idea)
         lock(conn, idea_uuid)
+        quoted = {a.hidden_id for a in agreed_names(conn, idea_uuid)}
         if source_kind in ("message", "answer", "conversation"):
             found = load_sealed(conn, idea_uuid, source_kind, source_id)
             if not found:
@@ -942,6 +959,9 @@ def desk_hide(
             start, end = _range(text, start, end, units, selected)
             row, value = _hide_plain(conn, idea_uuid, source_kind, source_id, text, start, end, write)
         swept = _sweep(conn, idea_uuid, value, str(row["kind"]))
+        # A name its owner had shown is hidden again, and with it what the gatekeeper quoted from it (BLD-C277).
+        again = [v for a in agreed_names(conn, idea_uuid) if a.hidden_id not in quoted for v in a.values]
+        copies = swept.copies + sweep_agreed(conn, idea_uuid, again)
         hid = str(row["id"])
         notified = _notify_sharer(conn, idea, by)
         audit(
@@ -950,9 +970,9 @@ def desk_hide(
             "hide.desk_hidden",
             idea_uuid,
             {"hidden_id": hid, "kind": row["kind"], "source": source_kind, "source_id": source_id,
-             "other_copies": swept.copies, "rehidden": swept.rehidden, "sharer_notified": notified},
+             "other_copies": copies, "rehidden": swept.rehidden, "sharer_notified": notified},
         )  # fmt: skip
-    log.info("hide.desk_hidden", idea_id=idea_uuid, hidden_id=hid, other_copies=swept.copies)
+    log.info("hide.desk_hidden", idea_id=idea_uuid, hidden_id=hid, other_copies=copies)
     return detail_view(row)
 
 
@@ -1225,7 +1245,8 @@ def hidden_now(conn: Conn, idea_uuid: str) -> HiddenNow:
     """Every value with a hidden detail on the idea and none its sharer still shows: a title, a part or a reason made
     from the sharer's words must not hold it. The same value found as two kinds has two vault tags, so values are
     compared, not tags; a chosen value is `found_by` whoever chose it, the desk first. With a name the rules found, the
-    full names in it (`detect.names_in`). Empty when the idea is gone. Never leaves the worker."""
+    full names in it (`detect.names_in`), and the part of it that the gatekeeper quoted (`core.agreed_names`). Empty when the
+    idea is gone. Never leaves the worker."""
     rows = _hidden_rows(conn, idea_uuid)
     if not rows:
         return HiddenNow((), 0)
@@ -1238,15 +1259,31 @@ def hidden_now(conn: Conn, idea_uuid: str) -> HiddenNow:
         for name in detect.names_in(v.value, shown)
         if name.casefold() not in own
     ]
+    inside = holding(shown)
+    agreed = {v.casefold(): v for a in agreed_names(conn, idea_uuid) for v in a.values if not inside(v)}
+    # A name that both found counts as the gatekeeper's: a file is not read for every name the rules alone found (BLD-B296).
+    rows = [
+        (tag, v._replace(found_by="gatekeeper"))
+        if (v.kind, v.found_by, v.chosen) == ("name", "patterns", False) and v.value.casefold() in agreed
+        else (tag, v)
+        for tag, v in rows
+    ]
+    own = {v.value.casefold() for _, v in rows}
+    rows += [
+        (f"agreed {value}", HiddenValue("name", value, "gatekeeper", False))
+        for folded, value in agreed.items()
+        if folded not in own
+    ]
     chosen = sorted((v for _, v in rows if v.chosen), key=lambda v: v.found_by != "reviewer")
     by_tag: dict[str, HiddenValue] = {}
     for tag, v in rows:
         by_tag.setdefault(tag, v)
     hidden: list[HiddenValue] = []
     still_shown = 0
+    may_show = detect.quick_look("\n".join(shown))  # a sheet can hold thousands of hidden names
     for v in by_tag.values():
         choice = next((c for c in chosen if detect.same_value(v.value, c.value)), None)
-        if any(detect.same_value(v.value, s) for s in shown):
+        if may_show(v.value) and any(detect.same_value(v.value, s) for s in shown):
             still_shown += choice is not None
         else:
             hidden.append(v._replace(chosen=choice is not None, found_by=(choice or v).found_by))
@@ -1301,6 +1338,9 @@ def hide_again(conn: Conn, idea_uuid: str, hid: str, *, by: str) -> dict[str, An
             copies = _sweep(
                 conn, idea_uuid, value, str(updated["kind"]), found_by=str(updated["found_by"]), again=True
             ).copies
+        ids = {str(d["id"]) for d in done}
+        agreed = [v for a in agreed_names(conn, idea_uuid) if a.hidden_id in ids for v in a.values]
+        copies += sweep_agreed(conn, idea_uuid, agreed, again=True)
         audit(conn, by, "hide.rehidden", idea_uuid,
               {"hidden_id": hid, "kind": updated["kind"], "other_copies": copies})  # fmt: skip
         for d in others:

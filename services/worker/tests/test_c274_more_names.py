@@ -224,6 +224,17 @@ def readable(text: str, name: str, carried: str) -> list[int]:
             "Sunita Vabbureni Joshi Dipali told lakkemadu. Sunita Vabbureni Joshi left.",
             "Sunita Vabbureni Joshi",
         ),
+        # The carried value stands in a longer name now, which reaches over "A." into the next sentence.
+        (
+            "Jayapal Gowramma Vikas",
+            "9876543210, A. Jaswinder Kapoor Jayapal Gowramma Vikas Joshi Mukesh Vijayan Gowda, Mukesh Vijayan Gowda,",
+            "Mukesh Vijayan Gowda",
+        ),
+        (
+            "Rani Annmary Somasundaram",
+            "folio 2304992/67, Vinod Khan-J. Musunuri Rani Annmary Somasundaram Vinod Khan",
+            "Vinod Khan",
+        ),
         # "Dipali" is a find by itself now, so the carried value counts as found here, and it reaches the next sentence.
         ("Dipali. Sunita", "9876543210-Dipali. Sunita Vabbureni Joshi left.", "Sunita Vabbureni Joshi"),
     ],
@@ -249,6 +260,70 @@ def test_bld_c274_the_name_the_first_tables_read_is_carried_with_the_longer_one(
     """Hidden as "Sunita Vabbureni Joshi" before. With "Dipali" known it is hidden as one name of four words, and the person's
     other texts still say the three."""
     assert before in detect.names_in(now)
+
+
+@pytest.mark.parametrize(
+    ("customer", "text"),
+    [
+        ("Naidu Shreya Anirudh", "Naidu Shreya Anirudh Vaithilingam Udayan 9876543210 called."),
+        (
+            "Pandey Dhruv",
+            "A Meera twice Pandey Dhruv Andrew Zodinsanga_viswanath wahengbam, folio 5131961/30. viswanath wahengbam_",
+        ),
+        (
+            "Jayant Ambalal Seth",
+            "6236694065, Customer form Raxqzv Jayant Ambalal Seth Joshi Form Pillai SubhankarPillai Subhankar",
+        ),
+        ("Dutta Girish", "9876543210, Dutta Girish Mirchandani Lhamo"),
+        ("reena rupankar joshi", "8138359940, reena rupankar joshi Siddiqui Madhuri-Joshi Madurai Sip"),
+        ("D'Souza Ayaan", "folio 5131961/30 pravinchandra kazi D'Souza Ayaan a Sip"),
+        ("Rajan Ishita", "9876543210, Rajan Ishita Rajan Ishita"),
+    ],
+)
+def test_bld_c274_a_customer_hidden_in_one_text_is_hidden_in_the_persons_next_one(
+    customer: str, text: str
+) -> None:
+    """Lane F's finds. Customers are typed one after another with no comma. The new tables know more of their names, so they
+    are hidden as one longer name, and the next text says one customer alone."""
+    first = detect.find(None, text, gatekeeper=False, directory=NOBODY)
+    names = {n for f in first if f.kind == "name" for n in (f.value, *detect.names_in(f.value))}
+    carried = {n: ("name", "patterns") for n in names if detect.in_name_tables(n)}
+    later = f"{customer} rang again about it."
+    found = detect.find(None, later, gatekeeper=False, directory=NOBODY, carried=carried)
+    hidden = {i for f in found for i in range(f.start, f.end)}
+    assert [ch for i, ch in enumerate(customer) if ch.isalpha() and i not in hidden] == []
+
+
+@pytest.mark.parametrize(
+    ("value", "names"),
+    [
+        ("pandey dhruv andrew zodinsanga", {"pandey dhruv", "andrew zodinsanga"}),
+        ("Jayant Ambalal Seth Joshi", {"Jayant Ambalal Seth"}),
+        # The last name can stand right after a first name, which is another customer's.
+        ("Arulraj Meghali Bhat Vivek", {"Bhat Vivek"}),
+        ("Biakzuala Salma Kamaldeep Mehta Abhinav", {"Kamaldeep Mehta", "Mehta Abhinav"}),
+        ("Sunita Joshi Asha", {"Sunita Joshi", "Joshi Asha"}),
+    ],
+)
+def test_bld_c274_a_name_in_either_order_is_looked_for_inside_a_row_of_names(
+    value: str, names: set[str]
+) -> None:
+    assert names <= set(detect.names_in(value))
+
+
+@pytest.mark.parametrize(
+    ("value", "names"),
+    [
+        ("Jaipur Ravi Kumar Sharma", ["Ravi Kumar Sharma"]),
+        ("Prasad Ravi Sharma", ["Ravi Sharma"]),  # "Prasad" is a first and a last name
+        ("Jaipur Sunita, Joshi Asha", ["Joshi Asha"]),  # never across a comma
+    ],
+)
+def test_bld_c274_a_piece_of_a_name_the_first_tables_knew_is_not_looked_for(
+    value: str, names: list[str]
+) -> None:
+    """ "Ravi Kumar" of "Ravi Kumar Sharma" is mostly somebody else. Those names are read as before."""
+    assert detect.names_in(value) == names
 
 
 @pytest.mark.parametrize(

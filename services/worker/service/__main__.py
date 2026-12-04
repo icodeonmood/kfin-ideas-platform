@@ -1,11 +1,14 @@
 """Worker entry point: `python -m service`. Runs the roles listed in WORKER_ROLES as threads.
 
-If any role stops unexpectedly the whole process exits, so the container restarts in a clean state.
+If any role stops unexpectedly the whole process exits, so the container restarts in a clean state. The job that was
+running then gets its try back, unless it was the job runner that stopped; on a stop or a restart too (BLD-A266).
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
+import socket
 import threading
 import time
 from typing import Any
@@ -31,7 +34,11 @@ def _guard(name: str, target: object) -> threading.Thread:
         except Exception:
             log.exception("service.role_crashed", role=name)
         finally:
-            os._exit(1)
+            try:
+                if name != "jobs":
+                    jobs.give_back()
+            finally:
+                os._exit(1)
 
     t = threading.Thread(target=run, name=name, daemon=True)
     t.start()
@@ -59,10 +66,17 @@ def ticker(poll_seconds: float = 20.0) -> None:
             time.sleep(poll_seconds)
 
 
+class Server(uvicorn.Server):
+    """On a stop signal (`docker stop`, a restart, an upgrade) the job that is running gets its try back first, and then
+    the server waits for the requests it is answering. A worker killed for its memory gets no signal (BLD-A266)."""
+
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        await asyncio.to_thread(jobs.give_back)
+        await super().shutdown(sockets)
+
+
 def _serve_api(settings: Any) -> None:
     """The API on the default network and 127.0.0.1 only, never the speech network (BLD-C017)."""
-    import socket
-
     from core.netbind import BindError, api_hosts
 
     try:
@@ -85,7 +99,7 @@ def _serve_api(settings: Any) -> None:
         access_log=False,  # request lines can carry IDs in paths; we log our own events
         log_config=None,
     )
-    uvicorn.Server(config).run(sockets=sockets)
+    Server(config).run(sockets=sockets)
 
 
 def _speech_route_guard() -> None:

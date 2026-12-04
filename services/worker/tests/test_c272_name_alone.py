@@ -18,7 +18,8 @@ from pii.detect import Directory, _lexicon
         ("Jaipur Sunita Joshi", ["Sunita Joshi"]),
         ("Kiran Raxqzv Farhan Qureshi", ["Farhan Qureshi"]),
         ("Ramesh Verma / Sunita Joshi", ["Ramesh Verma", "Sunita Joshi"]),
-        ("Sunita Joshi Sunita", ["Sunita Joshi"]),
+        # The last two words can be a customer written last name first (BLD-C274).
+        ("Sunita Joshi Sunita", ["Sunita Joshi", "Joshi Sunita"]),
         ("jaipur sunita joshi", ["sunita joshi"]),
         ("Jaipur सुनीता जोशी", ["सुनीता जोशी"]),
         ("रवि शर्मा / सुनीता जोशी", ["रवि शर्मा", "सुनीता जोशी"]),
@@ -27,7 +28,7 @@ from pii.detect import Directory, _lexicon
         ("Asha Farhan Qureshi", ["Farhan Qureshi"]),
         (
             "Sunita Joshi Asha Ravi Kumar Sharma",
-            ["Sunita Joshi", "Asha Ravi Kumar Sharma", "Ravi Kumar Sharma"],
+            ["Sunita Joshi", "Asha Ravi Kumar Sharma", "Ravi Kumar Sharma", "Joshi Asha", "Joshi Asha Ravi"],
         ),
         ("आशा रवि शर्मा", ["रवि शर्मा"]),
         ("Ravi Shankar Sharma", ["Shankar Sharma"]),

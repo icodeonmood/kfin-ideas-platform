@@ -322,6 +322,11 @@ def _places(text: str, value: str, *, skip_masks: bool) -> list[tuple[int, int]]
 _ANY_I = {0x130: "i", 0x131: "i"}
 
 
+def plain(text: str) -> str:
+    """`text` in one case, with one space between its words and its digits as 0-9."""
+    return " ".join(fold_digits(text).translate(_ANY_I).casefold().split())
+
+
 def quick_look(text: str) -> Callable[[str], bool]:
     """For a long text and many values: whether a value may be in `text`, at the price of one plain search. True for every one
     that `value_places` finds, and for a few that it does not (a part of a word, a place inside a mask). `text` is made ready
@@ -329,10 +334,6 @@ def quick_look(text: str) -> Callable[[str], bool]:
     number, which is typed with any (BLD-B296)."""
     digits = fold_digits(text)
     bare = re.sub(r"[\s-]+", "", digits)
-
-    def plain(t: str) -> str:
-        return " ".join(t.translate(_ANY_I).casefold().split())
-
     words = plain(digits)
 
     def may_be(value: str) -> bool:
@@ -426,6 +427,33 @@ def _full_names(text: str) -> list[tuple[int, int]]:
     return sorted({*_name_pairs(text), *_name_pairs(text, core=True), *hindi})
 
 
+def _names_in_a_row(text: str) -> list[str]:
+    """Customers can be typed one after another with no comma, and the next text says one of them alone. So every name of
+    two to four words side by side: first names and a last name, or a last name and first names ("Mehta Abhinav" of "Salma
+    Kamaldeep Mehta Abhinav Anupam Shah", BLD-C274, lane F). Two people can give one ("Joshi Asha" of "Sunita Joshi Asha"):
+    better that than a customer left out. Not a piece of a name the first tables knew ("Ravi Kumar" of "Ravi Kumar Sharma",
+    mostly somebody else)."""
+    from pii.detect import _latin_words, _lexicon, _name_pairs, _spaced
+
+    given, surnames = _lexicon()
+    words = _latin_words(text)
+    known = iter([*_name_pairs(text, core=True), (len(text), len(text))])
+    s, e = next(known)
+    out: list[str] = []
+    for i, (start, _, first) in enumerate(words):
+        while e <= start:
+            s, e = next(known)
+        for before, word in zip(words[i : i + 3], words[i + 1 : i + 4], strict=False):
+            if not _spaced(text, before, word):
+                break
+            whole = (first in given and word[2] in surnames) or (first in surnames and word[2] in given)
+            if whole and not (s <= start and word[1] <= e):
+                out.append(text[start : word[1]])
+            if word[2] not in given:
+                break
+    return out
+
+
 def names_in(value: str, shown: Iterable[str] = ()) -> list[str]:
     """The full names inside a longer one the rules found. The name model reads "Jaipur Sunita Joshi 62…21" as one name, and
     the idea's other texts say "Sunita Joshi" (BLD-C272). They are looked for there beside the value itself, never "Jaipur"
@@ -447,6 +475,7 @@ def names_in(value: str, shown: Iterable[str] = ()) -> list[str]:
         given_at = (at for said, given, _ in _table_words(name) for at, _, w in said[:-1] if w in given)
         last = name[max(given_at, default=0) :]
         names += [name, last] if in_name_tables(last) else [name]
+    names += _names_in_a_row(value)
     keep = [(k, k.casefold()) for k in shown]
     return [
         n
@@ -517,6 +546,7 @@ def _with_carried(
         rest: list[Found] = []
         whole: list[Found] = []
         pieces: set[Found] = set()
+        inner: list[Found] = []
         run_into = meeting(chosen)  # no place meets another, so what one takes is not there for the next
         for f in non_overlapping(places):
             over = run_into(f.start, f.end)
@@ -527,10 +557,16 @@ def _with_carried(
                 grown |= {replace(f, carried=False)} if over else set()
             elif f.kind == "name":
                 rest += _left_words(f, over)
+                # Inside a longer name the rules found, it hides the names beside it as it does alone (BLD-C274).
+                around = (
+                    c for c in over if c.kind == "name" and c.found_by == "patterns" and c.value != f.value
+                )
+                if any(c.start <= f.start and f.end <= c.end for c in around):
+                    inner.append(f)
             else:
                 rest += _parts(f, over)
         chosen = non_overlapping([c for c in chosen if c not in pieces] + whole + rest)
-        added = [f for f in chosen if f.carried or f in grown]
+        added = [f for f in chosen if f.carried or f in grown] + inner
         # A folio or a phone is a detail whoever found it, and hides the names in its sentence. A carried name hides only
         # another name in our tables: the rules would also take "Groww" beside it, which is readable today.
         near = _outside(text, names_near(text, people(), [f for f in added if f.kind != "name"]), chosen)
@@ -593,6 +629,22 @@ def _parts(f: Found, over: list[Found], *, person: bool = False) -> list[Found]:
 
 
 _TWO_INITIALS = re.compile(r"(?:(?<![^\W\d_])[^\W\d_](?![^\W\d_])\.?\s*){2,}")
+
+
+_TITLE = re.compile(f"(?:(?i:{_TITLES})|{_DEVA_TITLES})\\.?")
+
+
+def also_quoted(name: Found, quote: Found) -> str | None:
+    """The part of a name the rules hid that the assistant's quote from the same text covers too (BLD-C277): "Joshi" of
+    "Sunita Joshi". All of it when the quote has only a title or everyday words more ("Mrs Sunita Joshi called"). None when
+    the quote is about something else as well ("Sunita Joshi, 12 Lake View Road"): its own rest is a detail then."""
+    if name.start <= quote.start and quote.end <= name.end:
+        return quote.value
+    if quote.start <= name.start and name.end <= quote.end:
+        rest = [n for part in _parts(quote, [name]) for n in _named(part)]
+        return name.value if all(_TITLE.fullmatch(n.value) for n in rest) else None
+    s, e = max(name.start, quote.start), min(name.end, quote.end)
+    return name.value[s - name.start : e - name.start] if s < e else None
 
 
 def _initials(text: str, f: Found, over: list[Found]) -> list[Found]:
