@@ -370,7 +370,7 @@ def known_finds(text: str, known: Mapping[str, tuple[str, str]]) -> list[Found]:
     """Every place a value already hidden on this idea appears again, as whole words in any case. `known`: value ->
     (kind, found_by). Each find carries the characters as written there."""
     out: list[Found] = []
-    may_be = quick_look(text)  # an idea with a list of customers has thousands of values (BLD-C275)
+    may_be = quick_look(text)  # a sheet can hold thousands of names, and few of them are in any one text
     for value, (kind, found_by) in known.items():
         if may_be(value):
             out.extend(Found(s, e, kind, text[s:e], found_by) for s, e in value_places(text, value))
