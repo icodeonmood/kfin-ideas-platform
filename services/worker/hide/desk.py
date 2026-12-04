@@ -1096,7 +1096,5 @@ def hide_again(conn: Conn, idea_uuid: str, hid: str, *, by: str) -> dict[str, An
         for d in others:
             audit(conn, by, "hide.rehidden", idea_uuid,
                   {"hidden_id": str(d["id"]), "kind": d["kind"], "with_hidden_id": hid})  # fmt: skip
-    log.info(
-        "hide.rehidden", idea_id=idea_uuid, hidden_id=hid, other_details=len(others), other_copies=copies
-    )
+    log.info("hide.rehidden", idea_id=idea_uuid, hidden_id=hid, also_hidden=len(others), other_copies=copies)
     return detail_view(updated)
