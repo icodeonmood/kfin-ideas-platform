@@ -42,3 +42,31 @@
 .admin-asks ul {
   padding-inline-start: 1.25rem;
 }
+
+/* Under 880px a row becomes a stacked block, as every `.table` does on a phone (globals.css, 40rem): the switches'
+   table needs 834px and pushed the page sideways between the two (WCAG 1.4.10, BLD-D048). */
+@media (max-width: 879.98px) {
+  .admin-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .admin-table,
+  .admin-table :is(tbody, tr, th, td) {
+    display: block;
+  }
+
+  .admin-table tr {
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .admin-table :is(th, td) {
+    border: 0;
+    padding: 0.25rem 0;
+    overflow-wrap: anywhere;
+  }
+}

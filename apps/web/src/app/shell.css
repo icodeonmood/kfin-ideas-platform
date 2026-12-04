@@ -898,6 +898,28 @@
   box-shadow: none;
 }
 
+/* With the steps in it the bar needs 872px. Where that does not fit, or the save status is a long one, the status and
+   "Save and close" go to a second line rather than push the page sideways (WCAG 1.4.10, BLD-D048). The bar's controls
+   are 44px, so 10px above and below keeps one line at 64. Edit's bar has no steps; its own line wraps inside it. */
+@media (min-width: 640.02px) {
+  .tbar-in:has(.tsteps) {
+    flex-wrap: wrap;
+    row-gap: 0;
+    padding-block: 10px;
+  }
+}
+
+/* A little closer together, so a phone on its side (844px) keeps the one line, as does 880px beside a scrollbar */
+@media (min-width: 640.02px) and (max-width: 899.98px) {
+  .tbar-in:has(.tsteps) {
+    column-gap: 12px;
+  }
+
+  .tsteps-nodes li + li::before {
+    width: 14px;
+  }
+}
+
 .saved {
   display: inline-flex;
   align-items: center;

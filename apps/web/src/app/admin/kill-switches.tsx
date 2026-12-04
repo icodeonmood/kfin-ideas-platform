@@ -48,7 +48,7 @@ export function KillSwitches({ initial }: { initial: Switch[] }) {
         {message}
       </p>
       {
-        <table className="table">
+        <table className="table admin-table">
           <caption className="visually-hidden">Kill switches and their state</caption>
           <thead>
             <tr>
