@@ -322,6 +322,31 @@ def test_bld_c265_the_rest_of_a_carried_number_is_hidden_beside_what_the_assista
     assert [(f.value, f.kind, f.carried) for f in found] == [(left, "account", True), (quote, "name", False)]
 
 
+@pytest.mark.parametrize(
+    ("quote", "hidden"),
+    [
+        ("is 4125557", ["is 4125557"]),
+        ("557/89 and", ["4125", "557/89 and"]),
+        ("number", ["number", "4125557/89"]),
+    ],
+)
+def test_bld_c265_one_or_two_digits_left_of_a_carried_number_are_no_detail(
+    quote: str, hidden: list[str]
+) -> None:
+    """They would be hidden wherever they stand in the text (lane A)."""
+    text = "The number is 4125557/89 and 89 forms wait."
+    at = text.index(quote)
+    found = detect.find(
+        None,
+        text,
+        gatekeeper=False,
+        directory=PEOPLE,
+        gate=[detect.Found(at, at + len(quote), "name", quote, "gatekeeper")],
+        carried={"4125557/89": ("folio", "reviewer")},
+    )
+    assert [f.value for f in found] == hidden
+
+
 @pytest.mark.parametrize("word", ["Customer", "का"])
 def test_bld_c265_a_word_people_say_beside_a_number_is_no_name_in_a_copy(word: str) -> None:
     """The one list of such words is BLD-F119's, `pii/names/ordinary.txt` (lane A)."""

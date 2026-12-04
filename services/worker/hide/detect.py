@@ -403,7 +403,12 @@ def _with_carried(
                 rest += [Found(s, e, "name", text[s:e], f.found_by, carried=True) for s, e in free]
             else:
                 left = left_over(f.start, f.value, [(c.start, c.end) for c in over])
-                rest += [replace(f, start=s, end=e, value=value) for s, e, value in left]
+                rest += [
+                    replace(f, start=s, end=e, value=value)
+                    for s, e, value in left
+                    # one or two digits would be hidden wherever they stand in the text
+                    if any(ch.isalpha() for ch in value) or sum(ch.isdigit() for ch in value) > 2
+                ]
         chosen = non_overlapping(chosen + rest)
         added = [f for f in chosen if f.carried]
         free = [(s, e) for s, e in people() if all(e <= c.start or s >= c.end for c in chosen)]
