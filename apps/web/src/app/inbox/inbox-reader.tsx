@@ -384,6 +384,7 @@ function OpenItem({
   onOp,
   onAnswered,
   onNext,
+  onUse,
 }: {
   item: InboxEntry;
   /** False while the page hydrates without the search this tab keeps (DEC-110), as for the mark-read effect */
@@ -397,6 +398,7 @@ function OpenItem({
   onOp: (a: Action) => void;
   onAnswered: (item: InboxEntry) => void | Promise<void>;
   onNext: () => void;
+  onUse: () => void;
 }) {
   const [detail, setDetail] = useState<Detail>(null);
   useEffect(() => {
@@ -414,7 +416,7 @@ function OpenItem({
     // Once per item once ready: the component is keyed by it, and `ready` only ever turns true.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready]);
-  const request = useRequest(item, onAnswered, onNext);
+  const request = useRequest(item, onAnswered, onNext, onUse);
   const Title = phone ? "h1" : "h2";
   return (
     <>
@@ -925,6 +927,9 @@ export function InboxReader({
               onOp={(a) => void runOp(open, a)}
               onAnswered={onAnswered}
               onNext={() => step(1)}
+              // Answering an item that opened by itself chooses it, so a window made narrower does not close it under the
+              // person, with the reason they were typing (BLD-D047).
+              onUse={() => select(open)}
             />
           </>
         ) : (
