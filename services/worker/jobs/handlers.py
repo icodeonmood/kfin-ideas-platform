@@ -228,6 +228,21 @@ def file_check_gave_up(conn: Conn, payload: dict[str, Any]) -> None:
     files.gave_up(conn, str(payload["attachment_id"]))
 
 
+@handler("file.look")
+def look_at_file(conn: Conn, payload: dict[str, Any]) -> None:
+    """A checked file, closed when a value was hidden on its idea, read for what is hidden there (BLD-B296)."""
+    from attachments import look
+
+    look.look(conn, str(payload["attachment_id"]), scan=bool(payload.get("scan")))
+
+
+@on_dead("file.look")
+def file_look_gave_up(conn: Conn, payload: dict[str, Any]) -> None:
+    from attachments import look
+
+    look.gave_up(conn, str(payload["attachment_id"]))
+
+
 @handler("attachment.digest")
 def attachment_digest(conn: Conn, payload: dict[str, Any]) -> None:
     """attachment-digest and the file text in the index, once the idea is submitted (§4.2 attachments step 6)."""

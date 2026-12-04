@@ -28,7 +28,9 @@ from __future__ import annotations
 
 import bisect
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import cache
 
 from core.db import Conn
 from hide import detect, links
@@ -100,6 +102,24 @@ def _join(pieces: list[tuple[str, str]]) -> tuple[str, list[int], list[str]]:
 def text_of(pieces: list[tuple[str, str]]) -> str:
     """The file's text as hide reads it: its pieces joined, empty ones left out."""
     return _join(pieces)[0]
+
+
+def finder(pieces: list[tuple[str, str]]) -> Callable[[str], list[int | None]]:
+    """For one file's text: where a value is in it, in any case and as whole words, as the page of each place (None when
+    the place is not a page). A value asked for twice is looked for once, and one that can't be there costs a plain search: an
+    idea with a list of customers has thousands (BLD-B296)."""
+    text, starts, where = _join(pieces)
+    may_be = detect.quick_look(text)
+
+    @cache
+    def pages(value: str) -> list[int | None]:
+        if not may_be(value):
+            return []
+        return [
+            page_of(where[bisect.bisect_right(starts, s) - 1]) for s, _ in detect.value_places(text, value)
+        ]
+
+    return pages
 
 
 def asked_of(name: str, pieces: list[tuple[str, str]]) -> str:

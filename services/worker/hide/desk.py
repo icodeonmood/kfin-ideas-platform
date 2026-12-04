@@ -428,8 +428,8 @@ def _sweep_files(
     *,
     again: bool,
 ) -> None:
-    """The name of each file and link on the idea, and the address of each link (BLD-F122). Nothing else of a file changes: it
-    opens for whoever its checks said (DEC-107).
+    """The name of each file and link on the idea, and the address of each link (BLD-F122). What a file says is read last, by
+    `_sweep`'s step 11.
 
     A link's address is kept as it was typed, so it gets a detail per place, as a message does. A file's name is kept only as
     its masked copy and is masked in place, and so is the name of a link whose address will not open."""
@@ -692,6 +692,10 @@ def _sweep(
     # 10. The review desk's own texts: sent questions, decision reasons, reversal and merge notes, the worth note
     # (lane B's writer, BLD-B278; non-negotiable 4).
     out.copies += _sweep_desk_texts(conn, idea_uuid, value, kind, found_by)
+    # 11. The idea's checked files close until each has been read for what is hidden now (lane B's, BLD-B296).
+    from attachments.look import close  # it imports this module
+
+    close(conn, idea_uuid)
     if names and (kind, found_by) == ("name", "patterns") and detect.names_in(value):
         shown = _sharer_shows(conn, idea_row(conn, idea_uuid), _hidden_rows(conn, idea_uuid))
         for name in detect.names_in(value, shown):

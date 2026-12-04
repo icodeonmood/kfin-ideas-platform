@@ -33,7 +33,7 @@ from convo.render import COMMITTEE, DESK, Ctx, plural, when
 from convo.store import People, Person, load_idea, now, unseal
 from core import killswitch
 from core.db import Conn
-from desk.store import CUSTOMER_DETAIL
+from desk.store import CUSTOMER_DETAIL, has_detail, state_shown
 from desk.when import deadline as answer_by
 from hide.files import FOUND_WHO
 from ideapage import read as page_read
@@ -475,7 +475,7 @@ def _file_item(ctx: Ctx, f: dict[str, Any]) -> dict[str, Any]:
     opens = check not in ("checking", "failed")  # never before both checks pass (BLD-B286)
     item: dict[str, Any] = {
         "id": f["id"], "kind": f["kind"], "name": name, "type": ext, "size": int(f["bytes"]),
-        "state": f["file_state"] or "checked", "added_by": ctx.people.by_code(f["uploaded_by_code"]).ref(),
+        "state": state_shown(f) or "checked", "added_by": ctx.people.by_code(f["uploaded_by_code"]).ref(),
         "added_at": f["created_at"],
     }  # fmt: skip
     if opens:
@@ -484,7 +484,7 @@ def _file_item(ctx: Ctx, f: dict[str, Any]) -> dict[str, Any]:
     # file only until it is checked, so a checked one still reads "Checked" for them, as before (BLD-F114)
     if sees_unchecked(ctx) or (not opens and sees_unchecked_file(ctx, f)):
         item["check"] = check
-    if f["file_state"] == CUSTOMER_DETAIL:
+    if has_detail(f):
         item["customer_detail"] = True
         if _added(ctx, f):  # C-FILE.row's found line is for whoever added the file, nobody else (BLD-B289)
             item["problem"] = problem_line(f, CUSTOMER_DETAIL, uploader=True) or FOUND_WHO
