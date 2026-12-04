@@ -125,11 +125,32 @@ def mask_tokens(text: str) -> list[tuple[int, int]]:
 
 
 def _masks_in(text: str) -> list[Found]:
-    """The masks in a copy, each as a detail with no value (`found_by` MASK): a name, or any kind of number."""
+    """The masks in a copy, each as a detail with no value (`found_by` MASK): a name, or any kind of number. Four dots
+    typed against a value ("••••9876543210") are not one: more of the same number or word follows its last characters."""
     name = config().labels["name"]
+
+    def goes_on(e: int) -> bool:
+        last, after = text[e - 1], text[e : e + 1]
+        if last.isdigit():
+            return after.isdigit()
+        return after != "" and not after.isdigit() and all(re.match(word_char(), ch) for ch in (last, after))
+
     return [
-        Found(s, e, "name" if text.startswith(name, s) else "folio", "", MASK) for s, e in mask_tokens(text)
+        Found(s, e, "name" if text.startswith(name, s) else "folio", "", MASK)
+        for s, e in mask_tokens(text)
+        if not goes_on(e)
     ]
+
+
+def _clear_of(text: str, start: int, end: int, masks: list[Found]) -> list[tuple[int, int]]:
+    """The pieces of a name's place outside the masks: the rules can read "Kiran Rao Phone ••••10" as one name."""
+    pieces = [(start, end)]
+    for m in masks:
+        pieces = [(a, b) for s, e in pieces for a, b in ((s, min(e, m.start)), (max(s, m.end), e)) if a < b]
+    trimmed = [
+        (s + len(p) - len(p.lstrip()), e - len(p) + len(p.rstrip())) for s, e in pieces if (p := text[s:e])
+    ]
+    return [(s, e) for s, e in trimmed if any(ch.isalnum() for ch in text[s:e])]
 
 
 def noun(kind: str, *, article: bool = False) -> str:
@@ -573,22 +594,20 @@ def find(
     words behind it to read; a mask in it is left as it is and counts as a detail for the names beside it."""
     masks = _masks_in(text) if masked else []
 
-    def outside(s: int, e: int) -> bool:
-        return all(e <= m.start or s >= m.end for m in masks)
-
     @cache  # read once, and only when it is needed
     def everyone() -> list[tuple[int, int]]:
-        return [(s, e) for s, e in people_in(conn, text, directory) if outside(s, e)]
+        return [place for s, e in people_in(conn, text, directory) for place in _clear_of(text, s, e, masks)]
 
     found = known_finds(text, known or {}) + pattern_finds(text) + list(gate)
     if gatekeeper and conn is not None and scope is not None:
         found += gatekeeper_finds(conn, text, scope).finds
-    found = [f for f in found if outside(f.start, f.end)]
+    # A number found over a mask is hidden, as without `masked`: the dots were typed before it.
+    masks = [m for m in masks if all(f.end <= m.start or f.start >= m.end for f in found)]
     chosen = non_overlapping(found + [m for m in masks if m.kind != "name"])
     if names and chosen:
         people = [(s, e) for s, e in everyone() if all(e <= c.start or s >= c.end for c in chosen)]
         chosen = non_overlapping(chosen + names_near(text, people, chosen))
-    places = [f for f in carried_finds(text, carried or {}) if outside(f.start, f.end)]
+    places = carried_finds(text, carried or {})  # never over a mask (`value_places`)
     places += [m for m in masks if m.kind == "name"]  # as a carried name: hides only a name in our tables
     if places:
         chosen = _with_carried(text, chosen, places, everyone if names else list)
