@@ -2,7 +2,7 @@ import { expect, test, type Browser, type Locator, type Page } from "@playwright
 
 import { PERSONAS, setSwitch, signIn } from "./helpers";
 import { uniqueWord } from "./unique-word";
-import { sql } from "./variants-lib";
+import { personWithFlag, removeFlagRows, sql } from "./variants-lib";
 import { answer, openAsSharer, openPicker, PLUS } from "./wd-attach";
 import { DRAFT, MATCHES, serveDraft } from "./wd-check";
 import { REF, serveIdea } from "./wd-edit";
@@ -393,6 +393,29 @@ const REST: Box[] = [
   },
 ];
 
+/** The S1 question card (at 0% on the live side), for lane C's BLD-C266. */
+let flagged: string | null = null;
+const S1: Box[] = [
+  {
+    screen: "Tell it, the S1 question card",
+    box: "answer to question 1",
+    open: async (page) => {
+      flagged = await personWithFlag(page, "s1", test.info());
+      await page.goto("/share?new=1");
+      const box = page.getByRole("textbox", { name: /^(Describe the problem|For example: )/ });
+      await box.fill(WORDS);
+      await expect(page.getByText("Enter starts your draft. Shift and Enter for a new line.")).toBeVisible();
+      await box.press("Enter");
+      await page.waitForURL(/\/share\/[0-9a-f-]{36}$/);
+      const name = "How often does it happen, roughly?";
+      const card = page.getByRole("group", { name });
+      await expect(card).toBeVisible();
+      await page.waitForTimeout(1_000);
+      return card.getByRole("textbox", { name });
+    },
+  },
+];
+
 /** Where the typed words are now: in a box on screen, in a box that is folded away, shown as saved text, or nowhere. */
 function look(page: Page, text: string) {
   return page.evaluate((words) => {
@@ -472,5 +495,12 @@ if (process.env.WIDTH_AI === "off") {
   test.describe("assistant on", () => {
     cases(TELL, "assistant on");
     cases(REST, "assistant on");
+  });
+  test.describe("S1 on", () => {
+    test.afterEach(async () => {
+      await removeFlagRows(flagged);
+      flagged = null;
+    });
+    cases(S1, "assistant on, S1 on");
   });
 }
