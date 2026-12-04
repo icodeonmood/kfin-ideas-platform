@@ -165,6 +165,8 @@ class Reader:
         inside = self._function(at)
         if not isinstance(node, ast.Name) or inside is None:
             return None
+        if node.id in {p.arg for p in ast.walk(inside) if isinstance(p, ast.arg)}:
+            return None  # the caller's dict, on a path that does not replace it
         found: list[str] = []
         for n in ast.walk(inside):
             if isinstance(n, ast.Global | ast.Nonlocal) and node.id in n.names:
@@ -353,6 +355,7 @@ def test_bld_a260_a_refused_name_is_found(code: str, names: list[str]) -> None:
         'log.info("a.b", **{key: 1})',
         'log.info("a.b", **{"n": 1, **more})',
         'def f(c):\n    log.info("a.b", **c)',
+        'def f(c, x):\n    if x:\n        c = {"n": 1}\n    log.info("a.b", **c)',
         'def f():\n    c = made()\n    log.info("a.b", **c)',
         'def f():\n    c = {"n": 1}\n    c["summary"] = 2\n    log.info("a.b", **c)',
         'def f():\n    c = {"n": 1}\n    c.update(more)\n    log.info("a.b", **c)',
