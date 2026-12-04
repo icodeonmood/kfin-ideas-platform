@@ -11,6 +11,7 @@ import { devices, expect, test, type Browser, type BrowserContext, type Locator,
 
 import { resizeTo, setSwitch, signIn } from "../e2e/helpers";
 import { personWithFlag } from "../e2e/variants-lib";
+import { pdfWith } from "./lib";
 
 const OUT = path.join(__dirname, "..", "test-results", "journeys", "shots");
 type Form = "desk" | "phone";
@@ -183,6 +184,44 @@ async function hideName(w: Walk, page: Page, where: string) {
   w.note(`${where}: the hidden details after "Hide it"`, await tile(page).innerText());
 }
 
+/** On a phone "Ready to send?" is on the page all the time: its list and its button say what the server says now, without
+ * a reload (BLD-C280). `want`: what one row has to say, so that the server's own answer is looked at too. */
+async function listFollows(w: Walk, page: Page, form: Form, after: string, want: { row: string; says: RegExp }, ms = 10_000) {
+  if (form !== "phone") return;
+  const opened = await page.evaluate(() => performance.timeOrigin);
+  const id = new URL(page.url()).pathname.split("/")[2]!;
+  const onPage = async () =>
+    one(
+      (await page.locator(".ck-rows .ck-row").evaluateAll((rows) =>
+        rows.map(
+          (r) =>
+            `${r.querySelector("dt")!.lastChild!.textContent}: ${r.querySelector(".ck-v")!.textContent} [${r.querySelector(".ck-mark.ok") ? "ok" : "!"}]`,
+        ),
+      )).join(" // ") + ` // ${await page.getByRole("button", { name: /^Submit\b/ }).innerText()}`,
+    );
+  const onServer = async () => {
+    const v = (await (await page.request.get(`/api/drafts/${id}/send`)).json()) as {
+      rows: { label: string; value: string | null; ok: boolean }[];
+      button: string;
+    };
+    return one(
+      v.rows.map((r) => `${r.label}: ${r.value?.trim() || "Not given."} [${r.ok ? "ok" : "!"}]`).join(" // ") + ` // ${v.button}`,
+    );
+  };
+  let page1 = "";
+  let server = "";
+  for (const from = Date.now(); Date.now() - from < ms; await page.waitForTimeout(250)) {
+    page1 = await onPage();
+    server = await onServer();
+    if (page1 === server && want.says.test(page1.split(" // ").find((r) => r.startsWith(`${want.row}: `)) ?? "")) break;
+  }
+  const row = page1.split(" // ").find((r) => r.startsWith(`${want.row}: `)) ?? "no such row";
+  w.ok(`"Ready to send?" after ${after}: the row "${want.row}" is right`, want.says.test(row), row);
+  w.ok(`"Ready to send?" after ${after}: the list and the button are the server's, without a reload`, page1 === server && (await page.evaluate(() => performance.timeOrigin)) === opened, page1 === server ? page1 : `PAGE ${page1} SERVER ${server}`);
+  await page.locator(".ck-rows").scrollIntoViewIfNeeded();
+  await w.shot(page, `list-after-${after.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`);
+}
+
 /** BLD-C264 in one go: "Show it", a title with the name in it, "Hide it", and the title is masked without a reload. */
 async function showChangeHide(
   w: Walk,
@@ -238,6 +277,7 @@ async function showChangeHide(
     w.ok(`${where}: while it is shown, what happens has the name`, (await lines(page)).includes(`${c.name} fills the same form twice`));
     await page.evaluate(() => window.scrollTo(0, 0));
     await w.shot(page, `${where}-title-with-the-name`, { full: true });
+    if (where === "check") await listFollows(w, page, form, "the title is changed", { row: "Title", says: new RegExp(`${c.name} waits weeks`) });
   });
   if (colleague)
     await w.step(colleague.page, "a colleague looks while the name is shown", async () => {
@@ -260,7 +300,17 @@ async function showChangeHide(
       await page.waitForTimeout(500);
       if (form === "phone") await changeFix(page).scrollIntoViewIfNeeded();
       await w.shot(page, "check-my-fix-with-the-name");
+      await listFollows(w, page, form, "the fix is added", { row: "Your fix", says: /^Your fix: (?!None added)\S/ });
+      if (form === "phone") w.ok('the button says "Submit with my fix"', (await page.getByRole("button", { name: "Submit with my fix", exact: true }).count()) === 1);
       await toPart(page, form, "Your words");
+    });
+  // On one of the two phone walks the page is opened anew while the name is shown, so the list comes with the name in it.
+  if (where === "check" && form === "phone" && w.name === "1off")
+    await w.step(page, "check: opened while the name is shown", async () => {
+      await page.reload();
+      await expect(page.locator(".ck-title").first()).toBeVisible();
+      await listFollows(w, page, form, "opening while the name is shown", { row: "Title", says: new RegExp(`${c.name} waits weeks`) });
+      await page.evaluate(() => window.scrollTo(0, 0));
     });
   await w.step(page, `${where}: Hide it, and the title is masked without a reload`, async () => {
     const opened = await page.evaluate(() => performance.timeOrigin);
@@ -272,6 +322,10 @@ async function showChangeHide(
     w.ok(`${where}: "Hide it" masks what happens without a reload`, (await lines(page)).includes(`${masked(c)} fills the same form twice`), await lines(page));
     await page.evaluate(() => window.scrollTo(0, 0));
     await w.shot(page, `${where}-hidden-again`, { full: true });
+    if (where === "check") {
+      await listFollows(w, page, form, "Hide it", { row: "Title", says: new RegExp(`^Title: ${masked(c)} waits weeks`) });
+      w.ok('after "Hide it" the name is nowhere on the page, the list included', !(await allText(page)).includes(c.name));
+    }
   });
   if (where === "check")
     await w.step(page, "check: my fix after Hide it", async () => {
@@ -309,6 +363,22 @@ async function sortAndSend(w: Walk, page: Page, form: Form): Promise<string> {
   await w.shot(page, "sorting", { full: form === "desk" });
   await page.getByRole("button", { name: form === "phone" ? "Yes, that’s right" : "Confirm sorting" }).click();
   await page.waitForTimeout(1_200);
+  await listFollows(w, page, form, "the sorting is confirmed", { row: "Sorting", says: /^Sorting: (?!Not confirmed yet).+ \[ok\]$/ });
+  // The rest of the list, on a phone: who would help, a link, and a file whose check ends by itself (BLD-C280).
+  if (form === "phone")
+    await w.step(page, "the rest of the list follows", async () => {
+      await page.getByRole("button", { name: "Someone from tech", exact: true }).click();
+      await listFollows(w, page, form, "a helper is picked", { row: "Who would help", says: /^Who would help: .*tech/i });
+      await page.getByRole("textbox", { name: /^Paste a link, or attach files/ }).fill("https://status.kfintech.example/refunds");
+      await page.getByRole("button", { name: "Add a link" }).click();
+      await listFollows(w, page, form, "a link is added", { row: "Proof", says: /^Proof: 1 link \[ok\]$/ });
+      const chooser = page.waitForEvent("filechooser");
+      await page.getByRole("button", { name: "Attach files" }).click();
+      await page.getByRole("button", { name: "browse", exact: true }).click();
+      await (await chooser).setFiles({ name: "refund-steps.pdf", mimeType: "application/pdf", buffer: pdfWith("The four steps of a refund, as the branch does them.") });
+      await listFollows(w, page, form, "the file is checked", { row: "Proof", says: /^Proof: .*1 file.* \[ok\]$/ }, 90_000);
+      await page.waitForTimeout(500);
+    });
   await toPart(page, form, "Send it");
   const submit = page.getByRole("button", { name: /^Submit\b/ });
   await submit.scrollIntoViewIfNeeded();
@@ -815,6 +885,12 @@ for (const form of FORMS)
       await expect(a.getByText(/^This draft is open on your laptop\. Carry on here\?$/)).toBeVisible();
       w.ok("the words go back in the box", (await addBox(a).inputValue()) === held);
       await w.shot(a, "open-on-your-laptop");
+      const card = a.locator(".ban").filter({ hasText: "Carry on here?" });
+      const [cb, bb, tb] = [await card.boundingBox(), await card.getByRole("button").boundingBox(), await card.locator(".bt").boundingBox()];
+      const sizes = JSON.stringify({ card: cb, button: bb, words: tb }, (_, v) => (typeof v === "number" ? Math.round(v) : v));
+      w.ok('the button "Continue that draft" is on one line', !!bb && bb.height <= 52 && bb.width >= 120, sizes);
+      w.ok("the button is inside its card", !!cb && !!bb && bb.x >= cb.x && bb.x + bb.width <= cb.x + cb.width && bb.y + bb.height <= cb.y + cb.height, sizes);
+      w.ok("the button is under the words, from the same edge", !!bb && !!tb && bb.y >= tb.y + tb.height - 1 && Math.abs(bb.x - tb.x) <= 1, sizes);
       await addBox(b).fill(theirs);
       await b.getByRole("button", { name: "Add to your draft" }).click();
       await expect(b.locator(".msg.me:not(.queued)").filter({ hasText: theirs })).toBeVisible();
