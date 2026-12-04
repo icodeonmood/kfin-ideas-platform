@@ -213,3 +213,63 @@ describe("C-INBOX-READER with a request open", () => {
     server.remove();
   });
 });
+
+describe("C-INBOX-READER when the window crosses 759 px (BLD-D047)", () => {
+  // On a desk the first item opens by itself; narrower, nothing is open until the person chooses it.
+  let desktop: boolean;
+  let tellWidth: Set<() => void>;
+  const reason = () => host.querySelector<HTMLTextAreaElement>("#ibx-reason");
+  async function turn(to: "phone" | "desk") {
+    desktop = to === "desk";
+    await act(async () => tellWidth.forEach((tell) => tell()));
+    await settle();
+  }
+
+  beforeEach(() => {
+    desktop = true;
+    tellWidth = new Set();
+    window.matchMedia = ((q: string) => ({
+      get matches() {
+        return desktop;
+      },
+      media: q,
+      addEventListener: (_: string, tell: () => void) => tellWidth.add(tell),
+      removeEventListener: (_: string, tell: () => void) => tellWidth.delete(tell),
+    })) as unknown as typeof window.matchMedia;
+  });
+
+  it("S-H2B.rules/1: Decline chooses the item that opened by itself, so the reason being typed stays", async () => {
+    await open(null);
+    expect(host.querySelector(".ibx-reading")).toBeNull(); // open by itself, not chosen
+    await act(async () => button("Decline")!.click());
+    await settle();
+    const words = "We have someone from your branch already.";
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(reason()!, words);
+      reason()!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const box = reason();
+    for (const to of ["phone", "desk"] as const) {
+      await turn(to);
+      expect(reason()).toBe(box); // the same box, never closed
+      expect(reason()!.value).toBe(words);
+      expect(document.activeElement).toBe(box);
+      expect(host.querySelector(".ibx-reading")).not.toBeNull();
+    }
+    expect(calls.filter((c) => c.includes("/answer"))).toEqual([]);
+  });
+
+  it("S-H2B.rules/2: an answer chooses it too, so its result is still there on a phone", async () => {
+    await open(null);
+    await act(async () => button("Merge it")!.click());
+    await settle();
+    await turn("phone");
+    expect(host.querySelector(".ibx-result")?.textContent).toBe("Kavya withdrew this request.");
+  });
+
+  it("an item that opened by itself and was not used still closes on a phone, as before", async () => {
+    await open(null);
+    await turn("phone");
+    expect(host.querySelector("#ibx-title")).toBeNull();
+  });
+});
