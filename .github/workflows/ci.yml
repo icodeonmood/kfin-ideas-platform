@@ -24,7 +24,7 @@ jobs:
   # lane G's ask): every run off main walks every journey (apps/web/journeys) on its own runner, beside the gates,
   # with no retries. On main the suite runs from journeys.yml's own push trigger instead, and lane G reads those runs.
   journeys:
-    if: github.ref != 'refs/heads/main'
+    if: false  # throwaway: only the S1 test
     uses: ./.github/workflows/journeys.yml
 
   gates:
@@ -73,6 +73,15 @@ jobs:
 
       - name: End-to-end and accessibility (axe)
         run: make e2e
+
+      - name: Keep the traces of the failed tries (throwaway, BLD-D046)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: s1-traces
+          path: apps/web/test-results/**/trace.zip
+          retention-days: 7
+          if-no-files-found: warn
 
       - name: Golden sets
         run: make eval
