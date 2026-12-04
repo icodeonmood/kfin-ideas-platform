@@ -6,7 +6,7 @@
  */
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 
-import { expectNoSeriousAxeIssues, signIn } from "./helpers";
+import { expectNoSeriousAxeIssues, openAccountMenu, signIn } from "./helpers";
 import { uniqueWord } from "./unique-word";
 import { personWithFlag, removeFlagRows, sql } from "./variants-lib";
 
@@ -72,6 +72,28 @@ async function axeAtEachWidth(page: Page) {
 }
 
 const some = () => `Synthetic words that stay ${uniqueWord()}`;
+
+/** The words are in no box, nowhere on the page, and nowhere the browser keeps things for the site. */
+async function gone(page: Page, words: string, when: string) {
+  const all = await page.evaluate(() =>
+    JSON.stringify([
+      Array.from(document.querySelectorAll<HTMLInputElement>("input, textarea"), (box) => box.value),
+      document.body.textContent,
+      Object.entries(localStorage),
+      Object.entries(sessionStorage),
+      history.state,
+    ]),
+  );
+  expect(all, when).not.toContain(words);
+}
+
+/** Goes to a page as the site's own links do: the document, and anything held in it, stays. */
+async function follow(page: Page, to: string) {
+  await page.evaluate((href) => {
+    (window as unknown as { next: { router: { push(href: string): void } } }).next.router.push(href);
+  }, to);
+  await page.waitForURL((url) => url.pathname === to);
+}
 
 async function newPerson(page: Page): Promise<string> {
   const id = `SYN-WC${Math.random().toString(36).slice(2, 8).toUpperCase()}${Date.now().toString(36).toUpperCase()}`;
@@ -230,6 +252,64 @@ test.describe("typed words stay when the window crosses a width where the layout
     await staysThrough(page, note, some);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: `Team up on ${idea.title}` })).toBeFocused();
+  });
+
+  test("words typed and not saved go with the page: another draft, a send, signing out (non-negotiable 4)", async ({
+    page,
+  }) => {
+    await newPerson(page);
+    const first = await tell(page);
+    const second = await tell(page);
+    const title = () => page.getByRole("textbox", { name: "Title", exact: true });
+    const openTitle = () => page.getByRole("button", { name: "Change the title", exact: true }).click();
+
+    const inTitle = some();
+    await openTitle();
+    await title().fill(inTitle);
+    await follow(page, `/share/${first}`);
+    await openTitle();
+    await gone(page, inTitle, "another draft");
+    await follow(page, `/share/${second}`);
+    await openTitle();
+    await gone(page, inTitle, "the first draft again");
+
+    const link = () => page.getByRole("textbox", { name: /Paste a link, or attach files/ });
+    const inLink = `https://example.com/${uniqueWord()}`;
+    await follow(page, `/share/${second}/check`);
+    await page.getByRole("button", { name: /^(?:\d )?Proof\b/ }).click();
+    await link().fill(inLink);
+    await follow(page, `/share/${first}/check`);
+    await page.getByRole("button", { name: /^(?:\d )?Proof\b/ }).click();
+    await expect(link()).toHaveValue("");
+    await gone(page, inLink, "another draft's Check it");
+
+    const sorted = await page.request.patch(`/api/drafts/${first}/sorting`, {
+      data: {
+        affects: ["Investors"],
+        kind: "problem",
+        area: "Investor service",
+        brings: ["saves_time"],
+        confirm: true,
+      },
+    });
+    expect(sorted.status(), await sorted.text()).toBe(200);
+    await link().fill(inLink);
+    await page.getByRole("button", { name: /^(?:\d )?Send it\b/ }).click();
+    await page.getByRole("button", { name: "Submit" }).click();
+    await page.waitForURL(/\/ideas\/IDEA-/);
+    await gone(page, inLink, "sent");
+
+    await follow(page, `/share/${second}`);
+    await openTitle();
+    await title().fill(inTitle);
+    await openAccountMenu(page);
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await page.waitForURL((url) => !url.pathname.startsWith("/share"));
+    await gone(page, inTitle, "signed out");
+    await newPerson(page);
+    await page.goto("/share");
+    await expect(page.getByRole("textbox", { name: /^(Describe the problem|For example: )/ })).toBeVisible();
+    await gone(page, inTitle, "the next person in this browser");
   });
 
   test("S-H2B: the reason for declining, on an item that opened by itself", async ({ page, browser }) => {

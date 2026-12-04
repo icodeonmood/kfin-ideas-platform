@@ -3296,6 +3296,8 @@ describe("S-05 what is being typed when the window crosses 720 px (BLD-D047)", (
     expect(saves().filter((c) => c.url.endsWith("/title"))).toEqual([]);
     expect(document.body.textContent).toContain(MASKED);
     expect(document.body.textContent).not.toContain("Kiran Rao");
+    await click(button("Change the title"));
+    expect(box("Title").value).toBe(MASKED); // opened again: the line as it is now, never the old words
   });
 
   it("L-HIDE.rules/6 (BLD-C264): what is typed stays while the page is read after Hide it, with a turn in between", async () => {
@@ -3337,5 +3339,40 @@ describe("S-05 what is being typed when the window crosses 720 px (BLD-D047)", (
     expect(box("Title")).toBeNull();
     await click(button("Change the title"));
     expect(box("Title").value).toBe("Investors call to ask why a redemption was rejected");
+  });
+
+  it("S-05.rules/5: a line whose save failed, and a link not added, are still there when a desk goes to another part and back", async () => {
+    await open("desk", [
+      (m, u) =>
+        m === "PATCH" && u.endsWith("/parts/title") ? { status: 500, body: { error: {} } } : undefined,
+      ...base(),
+    ]);
+    await click(button("Change the title"));
+    await type(box("Title"), "A shorter title");
+    await act(async () =>
+      box("Title").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
+    );
+    await settle();
+    await railTo("Proof");
+    await type(linkBox(), "https://example.com/rejections");
+    const before = saves().length;
+    await railTo("Your words");
+    expect(box("Title").value).toBe("A shorter title");
+    expect(document.body.textContent).toContain(CHECK_COPY.failed);
+    expect(document.activeElement).toBe(document.querySelector("h1")); // not the box, whose blur would save it
+    await railTo("Proof");
+    expect(linkBox().value).toBe("https://example.com/rejections");
+    expect(saves()).toHaveLength(before);
+  });
+
+  it("leaving the page drops the words: opened again, no line is open and the link box is empty", async () => {
+    await open("phone");
+    await click(button("Change the title"));
+    await type(box("Title"), "A shorter title");
+    await type(linkBox(), "https://example.com/rejections");
+    await act(async () => root.render(null));
+    await open("phone");
+    expect(box("Title")).toBeNull();
+    expect(linkBox().value).toBe("");
   });
 });

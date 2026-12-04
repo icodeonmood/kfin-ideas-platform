@@ -1051,6 +1051,8 @@ describe("S-04B: a part changed by hand when the window crosses 640 px (BLD-D047
     expect(host.querySelector(".ed")).toBeNull();
     expect(text()).toContain(MASKED);
     expect(text()).not.toContain("Kiran Rao");
+    act(() => button("Change the title")!.click());
+    expect(box().value).toBe(MASKED); // opened again: the part as it is now, never the old words
   });
 
   it("what is typed stays while the draft is read after Hide it, with a turn in between", async () => {
@@ -1074,6 +1076,20 @@ describe("S-04B: a part changed by hand when the window crosses 640 px (BLD-D047
     act(() => box().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(host.querySelector(".ed")).toBeNull();
     await turn("desk");
+    expect(host.querySelector(".ed")).toBeNull();
+    act(() => button("Change Area")!.click());
+    expect(box().value).toBe("Investor service");
+  });
+
+  it("leaving the page drops the words: opened again, every part has its own", async () => {
+    await open("desk");
+    act(() => button("Change Area")!.click());
+    type(box(), "Operations");
+    await turn("phone");
+    act(() => root.unmount());
+    host.remove();
+    await mount(false);
+    act(() => (host.querySelector(".dpeek") as HTMLButtonElement).click());
     expect(host.querySelector(".ed")).toBeNull();
     act(() => button("Change Area")!.click());
     expect(box().value).toBe("Investor service");
