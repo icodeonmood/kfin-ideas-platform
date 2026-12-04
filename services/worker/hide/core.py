@@ -302,12 +302,11 @@ def carried_values(conn: Conn, idea_uuid: str, by: str, here: list[dict[str, Any
         if not whole:
             continue
         hidden = (str(r["kind"]), str(r["found_by"]))
-        names = detect.names_in(whole) if hidden == ("name", "patterns") else []
-        for value in (whole, *names):
-            if (rid not in stay or value != whole) and (
-                showing.is_shown(value) or not (rid in choices or detect.in_name_tables(value))
-            ):
-                continue
+        keep = rid in stay or (
+            not showing.is_shown(whole) and (rid in choices or detect.in_name_tables(whole))
+        )
+        names = detect.names_in(whole, showing.shown.values()) if hidden == ("name", "patterns") else []
+        for value in [whole, *names] if keep else names:
             if rid in choices:
                 chosen.append(value)
             if hidden[0] == "name" and len(value.split()) == 1:

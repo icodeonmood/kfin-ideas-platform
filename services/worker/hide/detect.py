@@ -375,12 +375,23 @@ def _full_names(text: str) -> list[tuple[int, int]]:
     return sorted({*_name_pairs(text), *hindi})
 
 
-def names_in(value: str) -> list[str]:
+def names_in(value: str, shown: Iterable[str] = ()) -> list[str]:
     """The full names inside a longer one the rules found. The name model reads "Jaipur Sunita Joshi 62…21" as one name, and
     the idea's other texts say "Sunita Joshi" (BLD-C272). They are looked for there beside the value itself, never "Jaipur"
-    or a first name alone."""
-    names = dict.fromkeys(value[s:e] for s, e in _full_names(value))
-    return [n for n in names if n != value.strip()]
+    or a first name alone. "Asha Farhan Qureshi" can be two people, so the name from its last given name on is looked for as
+    well. Not a name inside one of `shown`, what the person shows: that one would be hidden in part."""
+    from pii.detect import _deva_lexicon, _deva_tokens, _latin_words, _lexicon
+
+    names: list[str] = []
+    for s, e in _full_names(value):
+        name = value[s:e]
+        words = ((_latin_words(name), _lexicon()[0]), (_deva_tokens(name), _deva_lexicon()[0]))
+        last = name[max((at for said, given in words for at, _, w in said[:-1] if w in given), default=0) :]
+        names += [name, last] if in_name_tables(last) else [name]
+    keep = list(shown)
+    return [
+        n for n in dict.fromkeys(names) if n != value.strip() and not any(value_places(k, n) for k in keep)
+    ]
 
 
 def carried_finds(text: str, carried: Mapping[str, tuple[str, str]]) -> list[Found]:

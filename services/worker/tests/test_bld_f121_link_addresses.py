@@ -142,7 +142,7 @@ def test_bld_f121_a_name_beside_a_folio_hides_when_the_address_is_encoded() -> N
     [  # decoded, the name model reads each of these whole, up to the folio or the PAN, as one person
         ("http://intranet.kfintech.com:8080/lookup?name=Sunita+Joshi&pan=TYLCL१४४१D&q=R07", ["Sunita+Joshi"]),
         ("https://mfs.kfintech.com/kyc/status/6914434/Sunita+Joshi?pan=FCOFH6988Y", ["Sunita+Joshi"]),
-        ("https://example.org/investor/search/Sunita%20Joshi?mobile=९३३७९७४६६६", ["Sunita", "Joshi"]),
+        ("https://example.org/investor/search/Sunita%20Joshi?mobile=९३३७९७४६६६", ["Sunita%20Joshi"]),
         ("www.amfiindia.com/Servicing/Transmission%20Cases?q=R07&q=nominee&pan=HNPPF7360G", []),
         ("www.amfiindia.com/Reports/FY26/Branch?pan=TUPPY७६५६Z/CRGFC९०००N/Sunita+Joshi", ["Sunita+Joshi"]),
         ("https://example.org/investor/search/Sunita+Joshi?folio=5350696/33&id=6919", ["Sunita+Joshi"]),

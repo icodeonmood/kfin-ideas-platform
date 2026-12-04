@@ -32,6 +32,13 @@ def test_bld_c272_a_name_beside_an_email_is_hidden_whole(text: str, name: str, e
         assert f"[{email}]" in out
 
 
-def test_bld_c272_an_address_with_an_email_in_it_stays_readable_round_the_email() -> None:
-    text = "https://example.org/?mail=asha40@gmail.com"
-    assert hidden(text) == tagged(text) == "https://example.org/?mail=[asha40@gmail.com]"
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://example.org/?mail=asha40@gmail.com",
+        "https://x.in/?e=asha40@gmail.com&n=list",
+        "x.in/a?e=asha40@gmail.com",
+    ],
+)
+def test_bld_c272_an_address_with_an_email_in_it_stays_readable_round_the_email(text: str) -> None:
+    assert hidden(text) == tagged(text) == text.replace("asha40@gmail.com", "[asha40@gmail.com]")

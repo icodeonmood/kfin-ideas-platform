@@ -62,6 +62,7 @@ DONE = "hide.names_backfilled"  # the audit row that says it has finished
 ACTOR = "system:hide"
 # The set of rules the pass applies. Change it whenever the rules in `hide/detect.py`, `pii/detect.py` or
 # `pii/patterns.yaml` come to find more: the pass then runs once more, on the worker's next start (BLD-C263).
+# BLD-C271 comes before the next change: without it the pass hides a name again whose two pieces a person shows (BLD-C270).
 RULES = "r9"
 ENTITY = f"job:{JOB}:{RULES}"  # a full run's audit row; a run limited to some ideas audits on SOME
 SOME = f"{ENTITY}:ideas"

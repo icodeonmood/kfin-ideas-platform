@@ -540,7 +540,14 @@ def _sweep_teamup(conn: Conn, idea_uuid: str, value: str, kind: str, found_by: s
 
 
 def _sweep(
-    conn: Conn, idea_uuid: str, value: str, kind: str, *, found_by: str = "reviewer", again: bool = False
+    conn: Conn,
+    idea_uuid: str,
+    value: str,
+    kind: str,
+    *,
+    found_by: str = "reviewer",
+    again: bool = False,
+    names: bool = True,
 ) -> Swept:
     """Mask `value`, as whole words in any case, in every copy of this idea (L-HIDE.rules/7), the team-up texts others
     read about it included (BLD-C235). Texts with the owner's words get a detail per place (their masked copy is
@@ -551,8 +558,8 @@ def _sweep(
     person's list reads as it did before "Show it", and no shown detail is touched: `hide_again` has hidden the
     person's own, and another person's is theirs.
 
-    The full names inside a longer one the rules found ("Sunita Joshi" of "Jaipur Sunita Joshi") are masked after it, in
-    the same way (BLD-C272)."""
+    `names`: the full names inside a longer one the rules found ("Sunita Joshi" of "Jaipur Sunita Joshi") are masked after
+    it, in the same way, but not what the sharer shows (BLD-C272)."""
     out = Swept()
     masked = detect.mask(kind, value)
 
@@ -700,9 +707,11 @@ def _sweep(
     # 10. The review desk's own texts: sent questions, decision reasons, reversal and merge notes, the worth note
     # (lane B's writer, BLD-B278; non-negotiable 4).
     out.copies += _sweep_desk_texts(conn, idea_uuid, value, kind, found_by)
-    for name in detect.names_in(value) if (kind, found_by) == ("name", "patterns") else ():
-        also = _sweep(conn, idea_uuid, name, kind, found_by=found_by, again=again)
-        out.copies, out.lists = out.copies + also.copies, [*out.lists, *also.lists]
+    if names and (kind, found_by) == ("name", "patterns") and detect.names_in(value):
+        shown = _sharer_shows(conn, idea_row(conn, idea_uuid), _hidden_rows(conn, idea_uuid))
+        for name in detect.names_in(value, shown):
+            also = _sweep(conn, idea_uuid, name, kind, found_by=found_by, again=again, names=False)
+            out.copies, out.lists = out.copies + also.copies, [*out.lists, *also.lists]
     return out
 
 
@@ -1118,15 +1127,15 @@ def hidden_now(conn: Conn, idea_uuid: str) -> HiddenNow:
     rows = _hidden_rows(conn, idea_uuid)
     if not rows:
         return HiddenNow((), 0)
+    shown = _sharer_shows(conn, idea_row(conn, idea_uuid), rows)
     rows += [
         (f"{tag} {name}", v._replace(value=name))
         for tag, v in rows
         if (v.kind, v.found_by) == ("name", "patterns")
-        for name in detect.names_in(v.value)
+        for name in detect.names_in(v.value, shown)
         if not any(detect.same_value(name, other.value) for _, other in rows)
     ]
     chosen = sorted((v for _, v in rows if v.chosen), key=lambda v: v.found_by != "reviewer")
-    shown = _sharer_shows(conn, idea_row(conn, idea_uuid), rows)
     by_tag: dict[str, HiddenValue] = {}
     for tag, v in rows:
         by_tag.setdefault(tag, v)
