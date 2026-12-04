@@ -7,7 +7,7 @@ their sentence. It applies every rule each time, and runs once for each set of t
 - r8: a name after a title or initials, "Dr. Ramesh Verma" (BLD-C256, BLD-C259), and one written with ऩ, ऱ or ऴ.
 - r9: a number in the digits of an Indian script, or beside a word like "फोलियो" or "khata" (BLD-F119), and the name
   beside such a number. In stored links too, read as typed and decoded, in files' names and in the review desk's own texts
-  (BLD-F121).
+  (BLD-F121), and in the words about an idea that the assistant wrote (BLD-F120).
 - r9: what each person hid in their other texts on the idea (BLD-C265), and a message's stored English copy.
 
 How it runs:
@@ -34,11 +34,13 @@ How it runs:
   (`names_backfill_incomplete`), so the runner tries again and the next start queues it (BLD-F121).
 - A sealed row's key is turned back into its caller's source id (`caller_id`) before anything reads by it, as the
   re-check sweep does: a team-up decline reason or a draft's ask is kept under the idea's uuid.
-- Logs and audits counts only: texts, links, file names and desk texts read, new details, other copies changed, unreadable,
-  failed. Safe to run again: a detail hidden before is found again with its own vault tag and is not new, and a mask is not
-  a find, so a second run changes nothing in a person's own words. In a desk text or a file's name, which are read as they
-  stand, it can hide a little more, never less: a new mask can be the detail that a name beside it needed.
-- The stored links come after the sealed words, then the files' names and the review desk's texts (`hide/stored.py`).
+- Logs and audits counts only: texts, links, file names, desk texts and ideas read, new details, other copies changed,
+  unreadable, failed. Safe to run again: a detail hidden before is found again with its own vault tag and is not new, and a
+  mask is not a find, so a second run changes nothing in a person's own words. In what is read as it stands (a desk text, a
+  file's name, the words about an idea) it can hide a little more, never less: a new mask can be the detail that a name
+  beside it needed.
+- The stored links come after the sealed words, then the files' names and the review desk's texts, and last the words about
+  each idea, all its texts in one transaction (`hide/stored.py`).
 """
 
 from __future__ import annotations
@@ -62,12 +64,13 @@ DONE = "hide.names_backfilled"  # the audit row that says it has finished
 ACTOR = "system:hide"
 # The set of rules the pass applies. Change it whenever the rules in `hide/detect.py`, `pii/detect.py` or
 # `pii/patterns.yaml` come to find more: the pass then runs once more, on the worker's next start (BLD-C263).
+# BLD-C271 comes before the next change: without it the pass hides a name again whose two pieces a person shows (BLD-C270).
 RULES = "r9"
 ENTITY = f"job:{JOB}:{RULES}"  # a full run's audit row; a run limited to some ideas audits on SOME
 SOME = f"{ENTITY}:ideas"
 
 COUNTS = (
-    "texts", "links", "file_names", "desk_texts", "details", "other_copies", "unreadable", "failed",
+    "texts", "links", "file_names", "desk_texts", "ideas", "details", "other_copies", "unreadable", "failed",
 )  # fmt: skip
 
 Work = Callable[
@@ -88,7 +91,7 @@ def queue_once(conn: Conn) -> int | None:
 
 
 def run(conn: Conn, payload: dict[str, Any]) -> dict[str, int]:
-    """Every sealed text, then every stored link, file's name and desk text, oldest first; `payload["ideas"]`, when given,
+    """Every sealed text, then every stored link, file's name, desk text and idea, oldest first; `payload["ideas"]`, when given,
     limits it to those ideas (the worker queues `{}`: all of them). Returns the counts it audits. Raises a LookupError when
     the stored texts do not open with this server's keys, before anything is read, and when a text failed, after all the
     others are done."""
@@ -122,9 +125,12 @@ def run(conn: Conn, payload: dict[str, Any]) -> dict[str, int]:
         read("file_names", partial(stored.file_name, conn, att_id, idea_uuid), idea_uuid, "file", att_id)
     for t in text_recheck.stored(conn, only):
         read("desk_texts", partial(stored.desk_text, conn, t), t.idea_uuid, "desk", t.detail_id)
+    for idea_uuid in stored.ideas(conn, only):
+        closed = partial(_unreadable, counts, idea_uuid, "version")
+        read("ideas", partial(stored.idea_lines, conn, idea_uuid, closed), idea_uuid, "idea", idea_uuid)
     log.info(
         "hide.names_backfilled", checked_count=counts["texts"], link_count=counts["links"],
-        file_count=counts["file_names"], desk_count=counts["desk_texts"],
+        file_count=counts["file_names"], desk_count=counts["desk_texts"], idea_count=counts["ideas"],
         hidden_count=counts["details"], other_copies=counts["other_copies"],
         unreadable_count=counts["unreadable"], failed_count=counts["failed"],
     )  # fmt: skip
@@ -145,8 +151,7 @@ def _tried(
     try:
         return work()
     except CryptoError:
-        counts["unreadable"] += 1
-        log.error("hide.stored_unreadable", idea_id=idea_uuid, source_code=source, stored_id=stored_id)
+        _unreadable(counts, idea_uuid, source, stored_id)
     except Exception as exc:
         if conn.closed:
             raise  # nothing after it could run either
@@ -156,6 +161,11 @@ def _tried(
             error_type=type(exc).__name__,
         )  # fmt: skip
     return None
+
+
+def _unreadable(counts: dict[str, int], idea_uuid: str, source: str, stored_id: int | str) -> None:
+    counts["unreadable"] += 1
+    log.error("hide.stored_unreadable", idea_id=idea_uuid, source_code=source, stored_id=stored_id)
 
 
 def _one(conn: Conn, idea_uuid: str, source: str, source_id: str, owner: str) -> tuple[int, int] | None:
