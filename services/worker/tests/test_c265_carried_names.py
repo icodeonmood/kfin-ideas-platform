@@ -355,6 +355,13 @@ def test_bld_c265_a_word_people_say_beside_a_number_is_no_name_in_a_copy(word: s
     assert _names(f"{word} Folio ••••89 belongs to {NAME}.", masked=True) == [NAME]
 
 
+@pytest.mark.parametrize("digits", ["12", "4/7", "2026", "४/७"])
+def test_bld_f121_digits_beside_a_mask_are_no_name_in_a_copy(digits: str) -> None:
+    """The name model reads "Kiran PAN ••••4F 4/7" as one person. A copy has no "Show it" to put the "4/7" back (lane A)."""
+    assert _names(f"Kiran PAN ••••4F {digits} closed is late", masked=True) == ["Kiran"]
+    assert "344859" in _names("Kiran PAN ••••4F 344859 is late", masked=True)  # it may be a customer's
+
+
 def test_bld_c265_nothing_changes_in_a_text_with_no_mask_in_it() -> None:
     for text in (f"Folio 12345678/89 belongs to {NAME}. Groww replied.", f"{NAME} called about Groww."):
         assert _names(text, masked=True) == _names(text)

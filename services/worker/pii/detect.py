@@ -591,6 +591,16 @@ def web_addresses(text: str) -> list[tuple[int, int]]:
     return [m.span() for m in re.finditer(r"\S+", text) if _WEB.search(m.group(0))]
 
 
+def known_names(text: str) -> list[Span]:
+    """The places of the names our tables know in `text`, a run of them as one; a single word only with its capital."""
+    out = []
+    for known, run in groupby(_latin_words(text), key=lambda w: any(w[2] in names for names in _lexicon())):
+        words = list(run)
+        if known and (len(words) > 1 or text[words[0][0]].isupper()):
+            out.append((words[0][0], words[-1][1]))
+    return out
+
+
 def name_left_over(at: int, value: str, over: Iterable[Span]) -> list[tuple[int, int, str]]:
     """`left_over` for what was read as a person's name. The English name model reads some web addresses with a number in
     them whole as one ("https://example.org/lookup?pan=…", for one PAN in seven), and what is left of it would hide the
@@ -603,13 +613,8 @@ def name_left_over(at: int, value: str, over: Iterable[Span]) -> list[tuple[int,
     for a, b in webs:
         # Between the numbers in it: a name that ran over one would be cut again for good.
         for start, end in _gaps(a, b, better):
-            words = _latin_words(value[start - at : end - at])
-            for known, run in groupby(words, key=lambda w: any(w[2] in names for names in _lexicon())):
-                named = list(run)
-                s, e = start + named[0][0], start + named[-1][1]
-                piece = value[s - at : e - at]
-                if known and (len(named) > 1 or piece[0].isupper()):
-                    out.append((s, e, piece))
+            piece = value[start - at : end - at]
+            out += [(start + s, start + e, piece[s:e]) for s, e in known_names(piece)]
     return out
 
 

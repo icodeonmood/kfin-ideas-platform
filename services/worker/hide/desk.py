@@ -47,6 +47,7 @@ from hide.core import (
     carried_marks,
     detail_view,
     details_for,
+    has_words,
     idea_row,
     is_uuid,
     layout,
@@ -86,8 +87,8 @@ class Sealed:
 
     @property
     def in_place(self) -> bool:
-        """No owner's words and no owner to seal them for (an author no longer mapped): the masked copy is the only
-        copy, so it is masked in place and its details carry no span. Spans would point into a copy that changes
+        """No owner's words, and no owner to seal them for (an author no longer mapped, or words that will not open): the
+        masked copy is the only one to read, so it is masked in place and its details carry no span. Spans would point into a copy that changes
         with each hide, and a second hide would garble it (BLD-C066)."""
         return not self.has_words and not self.owner_user
 
@@ -130,12 +131,16 @@ def load_sealed(conn: Conn, idea_uuid: str, source: str, source_id: str | None =
         if masked is None:
             continue
         words = own_words(conn, source, sid, idea_uuid=idea_uuid)
+        owner = str(r["owner"]) if r["owner"] else None
+        if words is None and has_words(conn, source, sid, idea_uuid=idea_uuid):
+            # Their words are kept and will not open: masked in place, never sealed over (BLD-F121).
+            owner = None
         out.append(
             Sealed(
                 source,
                 sid,
                 table,
-                str(r["owner"]) if r["owner"] else None,
+                owner,
                 masked,
                 words or masked,
                 words is not None,
@@ -1136,14 +1141,16 @@ def hidden_now(conn: Conn, idea_uuid: str) -> HiddenNow:
     return HiddenNow(tuple(sorted(hidden, key=lambda v: -len(v.value))), still_shown)
 
 
-def lock_copies(conn: Conn, idea_uuid: str) -> None:
-    """Hide's lock on the idea and on every idea an ask it sent is read on, in uuid order and before any row: the desk
+def lock_copies(conn: Conn, *idea_uuids: str) -> None:
+    """Hide's lock on each idea and on every idea an ask it sent is read on, in uuid order and before any row: the desk
     sweeps an ask under the other idea's lock (BLD-C239)."""
     asked = conn.execute(
-        "SELECT DISTINCT other_idea_uuid FROM merge_requests WHERE draft_uuid = %s AND other_idea_uuid IS NOT NULL",
-        (idea_uuid,),
+        "SELECT DISTINCT other_idea_uuid FROM merge_requests WHERE draft_uuid = ANY(%s::uuid[]) "
+        "AND other_idea_uuid IS NOT NULL",
+        (list(idea_uuids),),
     ).fetchall()
-    for key in sorted({str(uuid.UUID(idea_uuid)), *(str(r["other_idea_uuid"]) for r in asked)}):
+    own = {str(uuid.UUID(i)) for i in idea_uuids}
+    for key in sorted(own | {str(r["other_idea_uuid"]) for r in asked}):
         lock(conn, key)
 
 

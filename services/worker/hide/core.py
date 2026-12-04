@@ -24,6 +24,7 @@ import dataclasses
 import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from types import ModuleType
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -355,6 +356,8 @@ def layout(owner: str, details: list[dict[str, Any]]) -> tuple[str, list[Seg]]:
         key=lambda d: int(d["span_start"]),
     ):
         s, e = int(d["span_start"]), int(d["span_end"])
+        if d["state"] == "hidden" and s < pos < e:
+            s = pos  # it starts inside the one before it: what is left of it is hidden too (BLD-F121)
         if s < pos or e > len(owner) or e <= s:
             continue  # a stale or overlapping span never breaks the copy
         plain = owner[pos:s]
@@ -458,6 +461,16 @@ def own_words(conn: Conn, source: str, source_id: str, *, idea_uuid: str) -> str
     return open_text(
         "idea_words_sealed", "text_encrypted", f"{source}:{key}", row["text_encrypted"], vault=True
     )
+
+
+def has_words(conn: Conn, source: str, source_id: str, *, idea_uuid: str) -> bool:
+    """Whether the person's own words are kept for this text, though they may not open: `own_words` is None for both a
+    text that is gone and one that will not open (BLD-F121)."""
+    row = conn.execute(
+        "SELECT 1 FROM idea_words_sealed WHERE idea_uuid = %s AND source = %s AND source_id = %s",
+        (idea_uuid, source, sealed_key(idea_uuid, source_id)),
+    ).fetchone()
+    return row is not None
 
 
 def forget(conn: Conn, idea_uuid: str, *, source: str, source_id: str) -> int:
@@ -590,11 +603,13 @@ def _hide(
     recheck: bool = False,
     gate: detect.Gate | None = None,
     add_only: bool = False,
+    read: ModuleType = detect,
 ) -> tuple[Hidden, list[dict[str, Any]]]:
     """`hide_into`, also returning the stored rows. `recheck`: a queued re-check, which raises
     `GatekeeperUnavailable` instead of going on without the gatekeeper. `add_only`: no detail is removed; one not
     found again stays as it was, shown or hidden, and is returned with the rest (the names backfill, BLD-C252: with
-    the gatekeeper left out, a detail it found and the person chose to show is not found again)."""
+    the gatekeeper left out, a detail it found and the person chose to show is not found again). `read`: the module
+    that reads the text with its `find` and `value_places`, `hide.links` for a link's address (BLD-F121)."""
     if source not in DETAIL_SOURCES:
         raise ValueError("unknown hide source")
     idea_row(conn, idea_uuid)
@@ -619,7 +634,7 @@ def _hide(
         carried = carried_values(
             conn, idea_uuid, by, [d for d in before if str(d["id"]) in marks and d["state"] == "hidden"]
         )
-        found = detect.find(
+        found = read.find(
             conn, text, scope=scope, known=known, gatekeeper=False, gate=gate.finds, carried=carried.values
         )
         by_tag: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -666,7 +681,7 @@ def _hide(
                 continue
             free = [
                 (s, e)
-                for s, e in detect.value_places(text, carried.shown.get(str(d["vault_tag"]), ""))
+                for s, e in read.value_places(text, carried.shown.get(str(d["vault_tag"]), ""))
                 if all(e <= k["span_start"] or s >= k["span_end"] for k in kept)
             ]
             if free and d["span_start"] is not None:
@@ -742,16 +757,17 @@ def _gatekeeper_skipped(
     )
 
 
-def preview(
+def read_copy(
     conn: Conn | None,
     text: str,
     *,
     idea_uuid: str | None = None,
     by: str | None = None,
     message: str | None = None,
-) -> Hidden:
-    """Spans and the masked copy of a text with no row of its own, with nothing stored and no model call: patterns, the
-    idea's already-hidden values, names, and with `by` (who typed it) what they hid in their other texts on the idea.
+) -> list[detect.Found]:
+    """What to hide in a text with no words of a person's behind it, with nothing stored and no model call: patterns, the
+    idea's already-hidden values, names, and with `by` (who typed it) what they hid in their other texts on the idea. The
+    text may be masked already; a mask in it stays as it is.
 
     `message`: the text is the English copy of this message, which `_hide` has read already. The copy then hides what the
     message hides. With no row there is no "Show it" here, so a name only the rules find stays readable while this message
@@ -778,11 +794,24 @@ def preview(
             and any(detect.same_value(v, f.value) and (f.carried or not only) for v, only in shows.items())
         )
 
-    found = [
+    return [
         f
         for f in detect.find(conn, text, known=known, gatekeeper=False, carried=carried.values, masked=True)
         if not open_here(f)
     ]
+
+
+def preview(
+    conn: Conn | None,
+    text: str,
+    *,
+    idea_uuid: str | None = None,
+    by: str | None = None,
+    message: str | None = None,
+) -> Hidden:
+    """Spans and the masked copy of a text with no row of its own, with nothing stored and no model call: what `read_copy`
+    finds in it."""
+    found = read_copy(conn, text, idea_uuid=idea_uuid, by=by, message=message)
     rows = [
         {"id": f"preview-{i}", "span_start": f.start, "span_end": f.end, "kind": f.kind,
          "masked": detect.mask(f.kind, f.value), "state": "hidden"}
