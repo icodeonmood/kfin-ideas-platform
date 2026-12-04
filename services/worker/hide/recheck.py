@@ -105,6 +105,9 @@ def settle(
     and is not new (`before`), so settling again changes nothing. One that was only carried here from the typer's other
     texts (BLD-C265) is theirs alone and is not swept, until it is found in the text itself.
 
+    A name the rules had hidden before is not new when the gatekeeper quotes it. It is swept then too, once, as what the
+    gatekeeper finds by itself is (BLD-C277).
+
     A message's stored English copy is then read again too (BLD-C265; `by`: whose message it is). Before, only its numbers
     were hidden, and what the message hides already is not new, so no sweep reaches the copy."""
     from hide import desk
@@ -124,6 +127,7 @@ def settle(
             continue
         value = words[int(d["span_start"]) : int(d["span_end"])]
         copies += desk._sweep(conn, idea_uuid, value, str(d["kind"]), found_by=str(d["found_by"])).copies
+    copies += desk.sweep_agreed(conn, idea_uuid, [v for d in kept for v in d.get("agreed", ())])
     if source == "message":
         copies += core.english_again(conn, idea_uuid, source_id, by)
     return len(fresh), copies

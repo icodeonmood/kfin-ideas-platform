@@ -1,0 +1,65 @@
+"""BLD-C277 (L-HIDE.detect): which part of a name the rules hid the assistant's quote covers too, and what is then looked for in
+the idea's other texts. The rest is in `test_bld_c277_agreed_names_db.py`. Made-up names only."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from hide.core import agreed_values
+from hide.detect import Found, also_quoted
+from pii import detect as tagger
+
+
+def _part(text: str, name: str, quote: str) -> str | None:
+    def found(value: str, by: str) -> Found:
+        at = text.index(value)
+        return Found(at, at + len(value), "name", value, by)
+
+    return also_quoted(found(name, "patterns"), found(quote, "gatekeeper"))
+
+
+@pytest.mark.parametrize(
+    ("quote", "part"),
+    [
+        ("Sunita Joshi", "Sunita Joshi"),
+        ("Joshi", "Joshi"),
+        ("Mrs Sunita Joshi", "Sunita Joshi"),
+        ("Sunita Joshi called", "Sunita Joshi"),
+        ("customer Mrs Sunita Joshi called twice", "Sunita Joshi"),
+        # About more than the name: what is left of the quote is a detail of its own.
+        ("Sunita Joshi called twice from 12 Lake View Road", None),
+        ("Jaipur customer Mrs Sunita Joshi", None),
+        ("12 Lake View Road", None),
+    ],
+)
+def test_bld_c277_the_part_of_the_name_that_the_quote_covers(quote: str, part: str | None) -> None:
+    text = "The Jaipur customer Mrs Sunita Joshi called twice from 12 Lake View Road."
+    assert _part(text, "Sunita Joshi", quote) == part
+
+
+def test_bld_c277_a_quote_that_runs_over_the_end_of_the_name() -> None:
+    text = "Jaipur Kiran Raxqzv folio 1234567/89"
+    assert _part(text, "Jaipur Kiran", "Kiran Raxqzv") == "Kiran"
+
+
+@pytest.mark.parametrize(
+    ("whole", "quote", "values"),
+    [
+        ("Sunita Joshi", "Sunita Joshi", ("Sunita Joshi",)),
+        ("Sunita Joshi", "Joshi", ("Sunita Joshi", "Joshi")),
+        ("Jaipur Sunita Joshi", "Joshi", ("Jaipur Sunita Joshi", "Sunita Joshi", "Joshi")),
+        ("Jaipur Sunita Joshi", "Jaipur Sunita Joshi", ("Jaipur Sunita Joshi", "Sunita Joshi")),
+        ("Jaipur Sunita Joshi", "Jaipur", ("Jaipur Sunita Joshi", "Jaipur")),
+        ("Kiran Raxqzv", "Raxqzv", ("Kiran Raxqzv", "Raxqzv")),
+        ("Groww Priya Verma", "Groww Priya Verma", ("Groww Priya Verma",)),  # a colleague
+    ],
+)
+def test_bld_c277_what_is_looked_for(
+    monkeypatch: pytest.MonkeyPatch, whole: str, quote: str, values: tuple[str, ...]
+) -> None:
+    staff = tagger.Directory(employee_names={"priya verma": "u1"}).compile()
+    monkeypatch.setattr(tagger, "directory", lambda *_a: staff)
+    conn: Any = None
+    assert agreed_values(conn, whole, quote) == values

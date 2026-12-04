@@ -500,6 +500,22 @@ def _parts(f: Found, over: list[Found], *, person: bool = False) -> list[Found]:
 _TWO_INITIALS = re.compile(r"(?:(?<![^\W\d_])[^\W\d_](?![^\W\d_])\.?\s*){2,}")
 
 
+_TITLE = re.compile(f"(?:(?i:{_TITLES})|{_DEVA_TITLES})\\.?")
+
+
+def also_quoted(name: Found, quote: Found) -> str | None:
+    """The part of a name the rules hid that the assistant's quote from the same text covers too (BLD-C277): "Joshi" of
+    "Sunita Joshi". All of it when the quote has only a title or everyday words more ("Mrs Sunita Joshi called"). None when
+    the quote is about something else as well ("Sunita Joshi, 12 Lake View Road"): its own rest is a detail then."""
+    if name.start <= quote.start and quote.end <= name.end:
+        return quote.value
+    if quote.start <= name.start and name.end <= quote.end:
+        rest = [n for part in _parts(quote, [name]) for n in _named(part)]
+        return name.value if all(_TITLE.fullmatch(n.value) for n in rest) else None
+    s, e = max(name.start, quote.start), min(name.end, quote.end)
+    return name.value[s - name.start : e - name.start] if s < e else None
+
+
 def _initials(text: str, f: Found, over: list[Found]) -> list[Found]:
     """Two or more initials of `f` outside `over` ("A. K." of "A. K. Sharma"). A lone letter is none: "a" would be hidden all
     over the idea. "a/c" is none either."""

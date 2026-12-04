@@ -29,7 +29,7 @@ from __future__ import annotations
 import datetime as dt
 import importlib
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import partial
 from types import ModuleType
@@ -44,12 +44,14 @@ from hide.core import (
     VAULT_TYPE,
     HideError,
     _seal_words,
+    agreed_names,
     audit,
     carried_marks,
     detail_view,
     details_for,
     has_words,
     idea_row,
+    inside,
     is_uuid,
     layout,
     lock,
@@ -700,6 +702,20 @@ def _sweep(
     return out
 
 
+def sweep_agreed(conn: Conn, idea_uuid: str, values: Iterable[str], *, again: bool = False) -> int:
+    """Mask names that both the rules and the gatekeeper found (`core.agreed_names`) in every copy of the idea, the longest
+    first. None inside a name the sharer shows. Returns the copies changed (BLD-C277)."""
+    values = sorted(dict.fromkeys(values), key=len, reverse=True)
+    if not values:
+        return 0
+    shown = _sharer_shows(conn, idea_row(conn, idea_uuid), _hidden_rows(conn, idea_uuid))
+    return sum(
+        _sweep(conn, idea_uuid, v, "name", found_by="gatekeeper", again=again).copies
+        for v in values
+        if not inside(v, shown)
+    )
+
+
 def _lines_about(
     conn: Conn,
     idea_uuid: str,
@@ -1221,7 +1237,8 @@ def hidden_now(conn: Conn, idea_uuid: str) -> HiddenNow:
     """Every value with a hidden detail on the idea and none its sharer still shows: a title, a part or a reason made
     from the sharer's words must not hold it. The same value found as two kinds has two vault tags, so values are
     compared, not tags; a chosen value is `found_by` whoever chose it, the desk first. With a name the rules found, the
-    full names in it (`detect.names_in`). Empty when the idea is gone. Never leaves the worker."""
+    full names in it (`detect.names_in`), and the part of it that the gatekeeper quoted (`core.agreed_names`). Empty when the
+    idea is gone. Never leaves the worker."""
     rows = _hidden_rows(conn, idea_uuid)
     if not rows:
         return HiddenNow((), 0)
@@ -1233,6 +1250,12 @@ def hidden_now(conn: Conn, idea_uuid: str) -> HiddenNow:
         if (v.kind, v.found_by) == ("name", "patterns")
         for name in detect.names_in(v.value, shown)
         if name.casefold() not in own
+    ]
+    rows += [
+        (f"agreed {value}", HiddenValue("name", value, "gatekeeper", False))
+        for a in agreed_names(conn, idea_uuid)
+        for value in a.values
+        if value.casefold() not in own and not inside(value, shown)
     ]
     chosen = sorted((v for _, v in rows if v.chosen), key=lambda v: v.found_by != "reviewer")
     by_tag: dict[str, HiddenValue] = {}
@@ -1297,6 +1320,9 @@ def hide_again(conn: Conn, idea_uuid: str, hid: str, *, by: str) -> dict[str, An
             copies = _sweep(
                 conn, idea_uuid, value, str(updated["kind"]), found_by=str(updated["found_by"]), again=True
             ).copies
+        ids = {str(d["id"]) for d in done}
+        agreed = [v for a in agreed_names(conn, idea_uuid) if a.hidden_id in ids for v in a.values]
+        copies += sweep_agreed(conn, idea_uuid, agreed, again=True)
         audit(conn, by, "hide.rehidden", idea_uuid,
               {"hidden_id": hid, "kind": updated["kind"], "other_copies": copies})  # fmt: skip
         for d in others:
