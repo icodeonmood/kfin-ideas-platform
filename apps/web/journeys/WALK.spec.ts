@@ -218,7 +218,22 @@ async function listFollows(w: Walk, page: Page, form: Form, after: string, want:
   const row = page1.split(" // ").find((r) => r.startsWith(`${want.row}: `)) ?? "no such row";
   w.ok(`"Ready to send?" after ${after}: the row "${want.row}" is right`, want.says.test(row), row);
   w.ok(`"Ready to send?" after ${after}: the list and the button are the server's, without a reload`, page1 === server && (await page.evaluate(() => performance.timeOrigin)) === opened, page1 === server ? page1 : `PAGE ${page1} SERVER ${server}`);
-  await page.locator(".ck-rows").scrollIntoViewIfNeeded();
+  // The end of the list on the Submit bar, or the row in question under the task bar: the row and the button in one picture.
+  await page.evaluate((label) => {
+    const box = (el: Element) => el.getBoundingClientRect();
+    const rows = Array.from(document.querySelectorAll(".ck-rows .ck-row"));
+    const it = rows.find((r) => r.querySelector("dt")!.lastChild!.textContent === label) ?? rows[0]!;
+    window.scrollBy({ top: box(document.querySelector(".ck-rows")!).bottom - box(document.querySelector(".ck-send")!).top, behavior: "instant" });
+    if (box(it).top < 72) window.scrollBy({ top: box(it).top - 72, behavior: "instant" });
+  }, want.row);
+  await page.waitForTimeout(200);
+  const at = await page.evaluate((label) => {
+    const it = Array.from(document.querySelectorAll(".ck-rows .ck-row")).find((r) => r.querySelector("dt")!.lastChild!.textContent === label);
+    const bar = document.querySelector(".ck-send")!.getBoundingClientRect();
+    const b = it?.getBoundingClientRect();
+    return { in: !!b && b.top >= 56 && b.bottom <= bar.top + 1 && bar.bottom <= window.innerHeight + 1, row: b && [b.top, b.bottom], bar: [bar.top, bar.bottom] };
+  }, want.row);
+  w.ok(`the row "${want.row}" and the button are in one view`, at.in, JSON.stringify(at));
   await w.shot(page, `list-after-${after.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`);
 }
 
@@ -292,16 +307,28 @@ async function showChangeHide(
   if (where === "check")
     await w.step(page, "check: my fix with the name in it", async () => {
       await toPart(page, form, "Your fix");
-      await page.getByRole("button", { name: "Add your fix" }).click();
-      const sheet = page.getByRole("dialog", { name: "Your fix" });
-      await sheet.getByRole("textbox", { name: /How would you solve it/ }).fill(`Send ${c.name} one clear message when the form is accepted.`);
-      await sheet.getByRole("button", { name: "Add my fix" }).click();
-      await expect(sheet).toHaveCount(0);
-      await page.waitForTimeout(500);
+      const add = async () => {
+        await page.getByRole("button", { name: "Add your fix" }).click();
+        const sheet = page.getByRole("dialog", { name: "Your fix" });
+        await sheet.getByRole("textbox", { name: /How would you solve it/ }).fill(`Send ${c.name} one clear message when the form is accepted.`);
+        await sheet.getByRole("button", { name: "Add my fix" }).click();
+        await expect(sheet).toHaveCount(0);
+        await page.waitForTimeout(500);
+      };
+      await add();
       if (form === "phone") await changeFix(page).scrollIntoViewIfNeeded();
       await w.shot(page, "check-my-fix-with-the-name");
       await listFollows(w, page, form, "the fix is added", { row: "Your fix", says: /^Your fix: (?!None added)\S/ });
-      if (form === "phone") w.ok('the button says "Submit with my fix"', (await page.getByRole("button", { name: "Submit with my fix", exact: true }).count()) === 1);
+      if (form === "phone") {
+        const button = async (name: string) => (await page.getByRole("button", { name, exact: true }).count()) === 1;
+        w.ok('the button says "Submit with my fix"', await button("Submit with my fix"));
+        await page.getByRole("button", { name: "Remove your fix" }).click();
+        await listFollows(w, page, form, "the fix is removed again", { row: "Your fix", says: /^Your fix: None added \[ok\]$/ });
+        w.ok('the button says "Submit" again', await button("Submit"));
+        await add();
+        await listFollows(w, page, form, "the fix is added once more", { row: "Your fix", says: /^Your fix: (?!None added)\S/ });
+        w.ok('the button says "Submit with my fix" again', await button("Submit with my fix"));
+      }
       await toPart(page, form, "Your words");
     });
   // On one of the two phone walks the page is opened anew while the name is shown, so the list comes with the name in it.
