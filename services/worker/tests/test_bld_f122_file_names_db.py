@@ -330,6 +330,26 @@ def test_bld_f122_a_name_the_gatekeeper_finds_in_the_text_is_masked_in_the_files
     )  # its place in the file's text, not after the name
 
 
+@pytest.mark.parametrize("quoted", ["{name}, {phone}", None])
+def test_bld_f122_a_name_the_files_text_hides_beside_a_number_is_masked_in_the_files_name_too(
+    w: World, monkeypatch: pytest.MonkeyPatch, stood_in: Callable[[str], None], quoted: str | None
+) -> None:
+    """Quoted together with the number, or found beside it by the rules alone, it is not in the file's name as it was quoted
+    (lane A). What is found in a file stays in the file: the idea's other texts are as they were."""
+    w.call_them(NAME)
+    phone = digits(8, "6789") + "10"
+    finds(monkeypatch, quoted.format(name=w.name, phone=phone) if quoted else "Nobody")
+    other, _ = message(w.db, w.iid, w.uid, f"{w.name} is an example", gatekeeper=False)
+    stood_in(f"{w.name}, {phone} called.")
+    att = added(w, f"{w.name} form.pdf")
+    assert name_of(w.db, att) == f"{w.masked} form.pdf"
+    assert {str(d["masked"]) for d in details_for(w.db, w.iid, "file", att)} == {
+        w.masked,
+        mask("phone", phone),
+    }
+    assert masked_message(w.db, other) == f"{w.name} is an example"
+
+
 def test_bld_f122_a_file_with_no_text_is_not_asked_about(
     w: World, monkeypatch: pytest.MonkeyPatch, stood_in: Callable[[str], None]
 ) -> None:

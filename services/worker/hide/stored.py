@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from core.crypto import CryptoError
@@ -98,28 +99,31 @@ def file_name(conn: Conn, att_id: str, idea_uuid: str) -> tuple[int, int] | None
         row = conn.execute(f"SELECT a.name, {_ADDED_BY}", (att_id, idea_uuid)).fetchone()
         if row is None:
             return None
-
-        def write(name: str) -> None:
-            conn.execute("UPDATE attachments SET name = %s WHERE id = %s", (name[:FILE_NAME_MAX], att_id))
-
-        source_id, by = f"{att_id}{NAME_SUFFIX}", str(row["added_by"] or "system:hide")
-        return _mask_copy(conn, idea_uuid, "file", source_id, str(row["name"]), by=by, write=write)
+        by = str(row["added_by"] or "system:hide")
+        read = core.copy_reader(conn, idea_uuid=idea_uuid, by=by)
+        found = _mask_name(conn, idea_uuid, att_id, str(row["name"]), read, by)
+        return len(found), _mask_elsewhere(conn, idea_uuid, _rules_only(found))
 
 
-def named_by_gatekeeper(
+def name_after_check(
     conn: Conn, idea_uuid: str, att_id: str, name: str, gate: detect.Gate, *, by: str
 ) -> None:
-    """Mask in a new file's name what the gatekeeper named in it or in the file's text (BLD-F122). `name`: as it is stored,
-    read under the file's lock."""
+    """A new file's name, read again once its text is hidden (`files.hide_file`, BLD-F122): what the gatekeeper named in either
+    is masked in it, and so is what that text now hides, such as the name in a quote of a name and a number. What is found
+    stays here, as a find in a file never spreads to the idea's other copies. `name`: as it is stored, under the file's
+    lock."""
+    read = core.copy_reader(conn, idea_uuid=idea_uuid, by=by)
     named = {f.value: (f.kind, f.found_by) for f in gate.finds}
-    found = detect.non_overlapping(detect.known_finds(name, named))
-    if not found:
-        return
-    source_id = f"{att_id}{NAME_SUFFIX}"
-    conn.execute("UPDATE attachments SET name = %s WHERE id = %s", (_masked(name, found), att_id))
-    for f in found:
-        desk._copy_detail(conn, idea_uuid, "file", source_id, f.kind, f.value, f.found_by)
-    _detected(conn, idea_uuid, found, by=by, about={"source": "file", "source_id": source_id})
+    _mask_name(conn, idea_uuid, att_id, name, replace(read, known=named | read.known), by)
+
+
+def _mask_name(
+    conn: Conn, idea_uuid: str, att_id: str, name: str, read: core.CopyReader, by: str
+) -> list[detect.Found]:
+    def write(new: str) -> None:
+        conn.execute("UPDATE attachments SET name = %s WHERE id = %s", (new[:FILE_NAME_MAX], att_id))
+
+    return _mask_copy(conn, idea_uuid, "file", f"{att_id}{NAME_SUFFIX}", name, read, by=by, write=write)
 
 
 def desk_text(conn: Conn, t: Text) -> tuple[int, int] | None:
@@ -136,7 +140,9 @@ def desk_text(conn: Conn, t: Text) -> tuple[int, int] | None:
         def write(new: str) -> None:
             text_recheck.write(conn, t, new)
 
-        return _mask_copy(conn, t.idea_uuid, "desk", t.detail_id, text, by=t.by, write=write)
+        read = core.copy_reader(conn, idea_uuid=t.idea_uuid, by=t.by)
+        found = _mask_copy(conn, t.idea_uuid, "desk", t.detail_id, text, read, by=t.by, write=write)
+        return len(found), _mask_elsewhere(conn, t.idea_uuid, _rules_only(found))
 
 
 def _mask_copy(
@@ -145,23 +151,26 @@ def _mask_copy(
     source: str,
     source_id: str,
     text: str,
+    read: core.CopyReader,
     *,
     by: str,
     write: Callable[[str], None],
-) -> tuple[int, int]:
-    """Mask in a text that is kept only as its masked copy what today's rules find, with a `hidden_details` row for each
-    value, then mask the values in the idea's other copies. Returns (new details, other copies changed). Under the locks of
-    every idea the text is read on."""
-    read = core.copy_reader(conn, idea_uuid=idea_uuid, by=by)
+) -> list[detect.Found]:
+    """Mask in a text that is kept only as its masked copy what `read` finds, with a `hidden_details` row for each value.
+    Returns what it found. Under the locks of every idea the text is read on."""
     found = read(text)
     if not found:
-        return 0, 0
+        return []
     write(_masked(text, found))
     for f in found:
         _row(conn, idea_uuid, source, source_id, f, by=by, chosen=read.carried)
     _detected(conn, idea_uuid, found, by=by, about={"source": source, "source_id": source_id})
-    new = [(f.kind, f.value) for f in found if f.found_by == "patterns" and not f.carried]
-    return len(found), _mask_elsewhere(conn, idea_uuid, new)
+    return found
+
+
+def _rules_only(found: list[detect.Found]) -> list[tuple[str, str]]:
+    """What the rules alone found: the rest was masked everywhere when it was hidden, or is the person's own choice."""
+    return [(f.kind, f.value) for f in found if f.found_by == "patterns" and not f.carried]
 
 
 def _masked(text: str, found: list[detect.Found]) -> str:

@@ -997,7 +997,7 @@ def _check(conn: Conn, att_id: str) -> str:
             return str(live["file_state"]) if live else "missing"
         finds = hide_files.hide_file(conn, str(row["idea_uuid"]), got.pieces, by=by, att_id=att_id, gate=gate)
         # Found in its name alone, it is no detail in the file, as for one the rules find there when it is added (DEC-107).
-        stored.named_by_gatekeeper(conn, str(row["idea_uuid"]), att_id, str(live["name"]), gate, by=by)
+        stored.name_after_check(conn, str(row["idea_uuid"]), att_id, str(live["name"]), gate, by=by)
         state = CUSTOMER_DETAIL if finds.count else "checked"
         store.put(s.s3_bucket_clean, row["store_key"], data)
         store.delete(s.s3_bucket_quarantine, row["store_key"])
