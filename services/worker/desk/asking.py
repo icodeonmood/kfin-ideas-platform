@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 from attachments.files import CHECKING, FINAL_FAILED, problem_line
@@ -38,7 +38,9 @@ from desk.store import (
     actor,
     audit,
     audited,
+    closed_to_look,
     code_of,
+    has_detail,
     load_idea,
     now,
     own_codes,
@@ -47,6 +49,7 @@ from desk.store import (
     refuse_own,
     removed_after_sending,
     seal,
+    state_shown,
     unseal,
     user_of,
 )
@@ -196,16 +199,25 @@ def _files(
         mine = viewer_code is not None and r["uploaded_by_code"] == viewer_code
         found = (
             (problem_line(dict(r), CUSTOMER_DETAIL, uploader=True) or FOUND_WHO)
-            if mine and r["file_state"] == CUSTOMER_DETAIL
+            if mine and has_detail(r)
             else None
         )
         out.setdefault(str(r["answer_id"]), []).append(
             {"id": r["id"], "kind": r["kind"], "name": r["name"],
              "type": "link" if r["kind"] == "link" else r["mime"], "size": r["bytes"],
              "pages": r["pages"], "state": r["file_state"], "hidden_note": r["hidden_note"],
-             "customer_detail": r["file_state"] == CUSTOMER_DETAIL, **({"problem": found} if found else {})}
+             "customer_detail": has_detail(r), **({"problem": found} if found else {}),
+             **({"was": state_shown(r)} if closed_to_look(r) else {})}
         )  # fmt: skip
     return out
+
+
+def _said(files: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The files as their rows say them: one closed only until it has been looked at reads as it did before (BLD-B296).
+    After `_only`, never before it: who gets a file goes by the state it is in."""
+    return [
+        {**{k: v for k, v in x.items() if k != "was"}, "state": x["was"]} if "was" in x else x for x in files
+    ]
 
 
 def _left_empty(r: dict[str, Any], every: dict[str, list[dict[str, Any]]]) -> bool:
@@ -291,7 +303,7 @@ def _set_json(
             if r["by_code"] != viewer_code:  # the desk, or a co-sharer reading another sharer's sent answer
                 theirs = _only(theirs, DESK_SEES if viewer_code is None else FILES_CHECKED)
             answer = {
-                "id": aid, "question_id": str(r["id"]), "text": _answer_text(r), "files": theirs,
+                "id": aid, "question_id": str(r["id"]), "text": _answer_text(r), "files": _said(theirs),
                 "by": by(str(r["by_code"])), "at": _iso(r["sent_at"] or r["saved_at"]), "added_to": r["added_to"],
                 "added_to_name": PART_NAMES.get(str(r["added_to"]), ""), "saved_at": _iso(r["saved_at"]),
                 "sent_at": _iso(r["sent_at"]), "sent": r["sent_at"] is not None,
@@ -860,7 +872,7 @@ def save_answer(
         _link_files(conn, idea, aid, file_ids)
         return {
             "id": aid, "question_id": qid, "text": masked, "hidden": hidden,
-            "files": _files(conn, [aid]).get(aid, []), "added_to": q["part"],
+            "files": _said(_files(conn, [aid]).get(aid, [])), "added_to": q["part"],
             "added_to_name": PART_NAMES[str(q["part"])], "saved_at": t.isoformat(), "sent": False,
         }  # fmt: skip
 
@@ -1026,7 +1038,7 @@ def answers_by_part(
             {"question_id": str(r["id"]), "question": _question_text(r), "asked_at": _iso(r["asked_at"]),
              "asked_by": REVIEW_DESK, "answer": _answer_text(r) if r["answer_id"] else None,
              "answered_at": _iso(r["sent_at"]), "by": by,
-             "files": files.get(str(r["answer_id"]), []) if r["answer_id"] else [],
+             "files": _said(files.get(str(r["answer_id"]), [])) if r["answer_id"] else [],
              "files_removed": questions.ANSWER_FILES_REMOVED if r["answer_id"] and _left_empty(r, every) else None,
              "removed_note": questions.removed_note(removed.get(str(r["answer_id"]), 0))
              if r["answer_id"] and not _left_empty(r, every) else None}

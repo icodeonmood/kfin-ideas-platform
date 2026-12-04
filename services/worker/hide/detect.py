@@ -317,6 +317,35 @@ def _places(text: str, value: str, *, skip_masks: bool) -> list[tuple[int, int]]
     ]
 
 
+# `re.IGNORECASE` takes "\u0130" and "\u0131" for an "i", and `casefold` does not. They agree on every other character.
+_ANY_I = {0x130: "i", 0x131: "i"}
+
+
+def plain(text: str) -> str:
+    """`text` in one case, with one space between its words and its digits as 0-9."""
+    return " ".join(fold_digits(text).translate(_ANY_I).casefold().split())
+
+
+def quick_look(text: str) -> Callable[[str], bool]:
+    """For a long text and many values: whether a value may be in `text`, at the price of one plain search. True for every one
+    that `value_places` finds, and for a few that it does not (a part of a word, a place inside a mask). `text` is made ready
+    once: its digits as 0-9, then in one case with one space between its words, and without spaces and hyphens for a long
+    number, which is typed with any (BLD-B296)."""
+    digits = fold_digits(text)
+    bare = re.sub(r"[\s-]+", "", digits)
+    words = plain(digits)
+
+    def may_be(value: str) -> bool:
+        value = fold_digits(value)
+        number = _long_number(value)
+        if number is not None:
+            return number in bare
+        look_for = plain(value)
+        return look_for != "" and look_for in words
+
+    return may_be
+
+
 def same_value(a: str, b: str) -> bool:
     """The same value, whatever its gaps and case, and whichever script its digits are in (BLD-F119)."""
     a, b = fold_digits(a), fold_digits(b)
@@ -341,8 +370,10 @@ def known_finds(text: str, known: Mapping[str, tuple[str, str]]) -> list[Found]:
     """Every place a value already hidden on this idea appears again, as whole words in any case. `known`: value ->
     (kind, found_by). Each find carries the characters as written there."""
     out: list[Found] = []
+    may_be = quick_look(text)  # a sheet can hold thousands of names, and few of them are in any one text
     for value, (kind, found_by) in known.items():
-        out.extend(Found(s, e, kind, text[s:e], found_by) for s, e in value_places(text, value))
+        if may_be(value):
+            out.extend(Found(s, e, kind, text[s:e], found_by) for s, e in value_places(text, value))
     return out
 
 
