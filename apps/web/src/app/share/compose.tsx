@@ -37,6 +37,7 @@ import {
   readinessOf,
   type PanelHandle,
   type PanelInterview,
+  type PartEdit,
   type Readiness,
 } from "@/components/compose/draft-panel";
 import { InterviewCard, soFarLine } from "@/components/compose/interview";
@@ -266,6 +267,9 @@ export function Compose({
   // The voice notes waiting in the box, in the order spoken; each goes as its own message (BLD-C150).
   const [voiceNotes, setVoiceNotes] = useState<HeldNote[]>([]);
   const panelRef = useRef<PanelHandle>(null);
+  /** The part being changed by hand. Here, above the panel: crossing the phone's width draws the panel again, and a desk
+   * with Capture first has none (BLD-D047). */
+  const partEdit = useState<PartEdit | null>(null);
   const [elsewhere, setElsewhere] = useState<string | null>(null);
   const [netTick, setNetTick] = useState(0);
   // S-04: the offer of an earlier draft has been looked for (S3 listens only once it is known there is none).
@@ -1473,6 +1477,7 @@ export function Compose({
             moveHref={checkHref}
             hidden={hiddenActions}
             onChangePart={changePart}
+            partEdit={partEdit}
             onFocusQuote={setQuote}
             phone={phone}
             offline={save === "offline"}
