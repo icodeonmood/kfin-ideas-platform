@@ -22,7 +22,7 @@ import time
 import unicodedata
 from bisect import bisect_right
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from heapq import heapify, heappop, heappush
 from itertools import accumulate, count, groupby
@@ -651,17 +651,19 @@ def _parts(f: Found, over: list[Found], d: Directory) -> list[Found]:
 
 
 def _people_first(found: list[Found]) -> list[Found]:
-    """`found` without the clients inside a longer name of a person: "Sundaram" of "Meena Sundaram" is a customer's last name,
-    also where a client is listed by it (BLD-C276)."""
+    """`found`, with a client inside a longer name of a person ranked with the people's: "Sundaram" of "Meena Sundaram" is a
+    customer's last name, also where a client is listed by it (BLD-C276). The longer name wins. Where nothing is left of it
+    round the client's, the client is still tagged: a web address read as a name, or a name with a colleague's in it."""
     clients = {(f.start, f.end) for f in found if f.priority == 4}
     people = sorted((f.start, f.end) for f in found if f.type == "PERSON" and (f.start, f.end) not in clients)
     starts = [s for s, _ in people]
     ends = list(accumulate((e for _, e in people), max))  # the furthest any name up to this one goes
-    return [
-        f
-        for f in found
-        if f.priority != 4 or not (at := bisect_right(starts, f.start)) or ends[at - 1] < f.end
-    ]
+
+    def inside(f: Found) -> bool:
+        at = bisect_right(starts, f.start)
+        return at > 0 and f.end <= ends[at - 1]
+
+    return [replace(f, priority=5) if f.priority == 4 and inside(f) else f for f in found]
 
 
 def detect(
