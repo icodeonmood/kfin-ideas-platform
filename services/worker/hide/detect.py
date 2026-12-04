@@ -388,9 +388,13 @@ def names_in(value: str, shown: Iterable[str] = ()) -> list[str]:
         words = ((_latin_words(name), _lexicon()[0]), (_deva_tokens(name), _deva_lexicon()[0]))
         last = name[max((at for said, given in words for at, _, w in said[:-1] if w in given), default=0) :]
         names += [name, last] if in_name_tables(last) else [name]
-    keep = list(shown)
+    keep = [(k, k.casefold()) for k in shown]
     return [
-        n for n in dict.fromkeys(names) if n != value.strip() and not any(value_places(k, n) for k in keep)
+        n
+        for n in dict.fromkeys(names)
+        if n != value.strip()
+        # a sheet can hold thousands of names: most are ruled out before a pattern is built
+        and not any(n.split()[0].casefold() in folded and value_places(k, n) for k, folded in keep)
     ]
 
 
@@ -514,7 +518,7 @@ def _named(f: Found, *, read: bool = False) -> list[Found]:
 
     def everyday(w: str) -> bool:
         key = _deva_key(w)
-        if key in _deva_stop():
+        if key in _deva_stop() and key != "कुमारी":  # "Miss", and a last name too: "सुनीता कुमारी"
             return True
         if (
             w != w.lower()
@@ -609,15 +613,12 @@ def people_in(conn: Conn | None, text: str, d: Any = None) -> list[tuple[int, in
         for f in detect(text, d, kfin_domains=get_settings().kfin_domains, births=False)
         if f.type == "PERSON"
     ]
+    # A longer find of the name model can end inside a full name our tables know: "Kiran Raxqzv Ravi Kumar", "Sharma". The
+    # two are then one, or no value would hold "Ravi Kumar Sharma" (BLD-C272). The names are read once: a list can be long.
+    inside = {i for a, b in _full_names(text) for i in range(a + 1, b)} if len(people) > 1 else set()
     out: list[tuple[int, int]] = []
     for s, e in sorted(people):
-        # A longer find of the name model can end inside a full name our tables know: "Kiran Raxqzv Ravi Kumar", "Sharma".
-        # The two are then one, or no value would hold "Ravi Kumar Sharma" (BLD-C272).
-        if (
-            out
-            and not text[out[-1][1] : s].strip()
-            and any(a < out[-1][1] and s < b for a, b in _full_names(text))
-        ):
+        if out and s in inside and not text[out[-1][1] : s].strip():
             out[-1] = (out[-1][0], e)
         else:
             out.append((s, e))
