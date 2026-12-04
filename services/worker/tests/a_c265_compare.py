@@ -38,6 +38,20 @@ for label, rows in (("before", old), ("after", new)):
             if gone:
                 lost.append((r["case"], y["op"], y["slot"], gone))
     print(f"{label}: a shown place hidden again by a press that is no hide and not on that text: {len(lost)} {lost[:6]}")
+    for case, op, slot, gone in lost[:6]:
+        print(f"  == {label}, case {case}: {op} {slot} took {gone}")
+        prev: dict = {}
+        for k, t in enumerate(rows[case]["steps"]):
+            print(f"   {k} {t['op']:8}{t['slot']:7}{t['value']:14} did {t['did']!s:5} {t['text'] if t['op'] in ('save', 'title') else ''} {t['err']}")
+            for s, c in t["seen"].items():
+                if prev.get(s) != c:
+                    print(f"        {s:7} {c}")
+            prev = t["seen"]
+            print(f"        shown: {t['shown']}")
+            if any(p[0] in [g[0] for g in gone] for p in gone) and (op, slot) == (t["op"], t["slot"]) and k and all(
+                rows[case]["steps"][k - 1]["shown"].count(g) > t["shown"].count(g) for g in gone
+            ):
+                break
     texts = sum(len(r["same_again"]) for r in rows)
     print(f"{label}: saved again word for word, a different copy: {sum(not v for r in rows for v in r['same_again'].values())} of {texts}")
     two = [(r, s, *v) for r in rows for s, v in r["twice"].items()]
