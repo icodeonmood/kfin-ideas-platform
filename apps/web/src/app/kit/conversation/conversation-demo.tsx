@@ -1,7 +1,7 @@
 "use client";
 
 import { Conversation } from "@/components/convo/conversation";
-import type { ConversationView } from "@/lib/contracts";
+import type { ConversationView, FileItem } from "@/lib/contracts";
 import { REVIEW_DESK_START } from "@/lib/review-desk";
 
 /** Synthetic: the pack's fictional cast and idea ("Ravi's idea, after teaming up"). The e2e spec answers every call
@@ -163,9 +163,110 @@ export const DEMO_LONG_VIEW: ConversationView = {
   ],
 };
 
-export type DemoView = "crew" | "questions" | "long";
+function demoFile(n: number, name: string, more: Partial<FileItem>): FileItem {
+  const id = `ATT-2026-5004${String(n).padStart(2, "0")}`;
+  return {
+    id,
+    kind: "file",
+    name,
+    type: name.split(".").pop()!.toUpperCase(),
+    size: 220_160,
+    state: "checked",
+    added_by: RAVI,
+    added_at: "2026-11-17T11:00:00+05:30",
+    ...(more.check === "checking" || more.check === "failed" ? {} : { view_url: `/api/files/${id}/view` }),
+    ...more,
+  };
+}
+
+const FOUND: Partial<FileItem> = { state: "personal_data_found", check: "checked", customer_detail: true };
+
+/** As the review desk reads it: every state a file's row can be in, on a message and on an answer, one with a customer
+ * detail found among them, and one such file the reader added (DEC-127, BLD-B297; DEC-144, BLD-B286). */
+export const DEMO_FILES_VIEW: ConversationView = {
+  ...DEMO_VIEW,
+  entries: [
+    ...DEMO_VIEW.entries,
+    {
+      type: "message",
+      id: "6c1f6a0e-0000-4000-8000-000000000021",
+      from: RAVI,
+      from_label: "Ravi Nair",
+      you: false,
+      text: "Last week’s calls.",
+      files: [
+        demoFile(1, "branch-call-log-week-47.pdf", FOUND),
+        demoFile(2, "reasons-in-plain-words.xlsx", { check: "checked" }),
+        demoFile(3, "week-48-calls.pdf", { state: "checking", check: "checking" }),
+        demoFile(4, "slip-scan.png", { state: "infected", check: "failed" }),
+      ],
+      at: "2026-11-17T11:00:00+05:30",
+      at_label: "Today, 11:00 am",
+      mentions: [],
+      mentions_you: false,
+      removed: false,
+    },
+    {
+      type: "message",
+      id: "6c1f6a0e-0000-4000-8000-000000000022",
+      from: KAVYA,
+      from_label: "You",
+      you: true,
+      text: "A similar case from March.",
+      files: [
+        demoFile(5, "march-case.pdf", {
+          ...FOUND,
+          problem:
+            "Found a phone number on page 2. Only you, the review desk and the Ones Committee can open it.",
+        }),
+      ],
+      at: "2026-11-17T11:05:00+05:30",
+      at_label: "Today, 11:05 am",
+      mentions: [],
+      mentions_you: false,
+      removed: false,
+    },
+    {
+      type: "answers",
+      id: "6c1f6a0e-0000-4000-8000-000000000023",
+      set_id: "6c1f6a0e-0000-4000-8000-000000000013",
+      from: RAVI,
+      title: "Ravi’s answers to your 1 question",
+      answers: [
+        {
+          id: "6c1f6a0e-0000-4000-8000-000000000024",
+          question_id: "6c1f6a0e-0000-4000-8000-000000000025",
+          text: "Three screenshots attached.",
+          added_to: "evidence",
+          added_to_label: "Attached",
+          at: "2026-11-17T11:10:00+05:30",
+          files: [
+            demoFile(6, "rejection-sms-1.png", FOUND),
+            demoFile(7, "rejection-sms-2.png", { check: "checked" }),
+            demoFile(8, "rejection-sms-3.png", { state: "checking", check: "checking" }),
+            demoFile(9, "rejection-sms-4.png", {
+              ...FOUND,
+              problem:
+                "Found a phone number on page 2. Only you, the review desk and the Ones Committee can open it.",
+            }),
+          ],
+        },
+      ],
+      at: "2026-11-17T11:10:00+05:30",
+      at_label: "Today, 11:10 am",
+    },
+  ],
+};
+
+const VIEWS = {
+  crew: DEMO_VIEW,
+  questions: DEMO_QUESTIONS_VIEW,
+  long: DEMO_LONG_VIEW,
+  files: DEMO_FILES_VIEW,
+} satisfies Record<string, ConversationView>;
+
+export type DemoView = keyof typeof VIEWS;
 
 export function ConversationDemo({ view = "crew" }: { view?: DemoView }) {
-  const initial = view === "questions" ? DEMO_QUESTIONS_VIEW : view === "long" ? DEMO_LONG_VIEW : DEMO_VIEW;
-  return <Conversation initial={initial} ideaId={DEMO_IDEA} />;
+  return <Conversation initial={VIEWS[view]} ideaId={DEMO_IDEA} />;
 }

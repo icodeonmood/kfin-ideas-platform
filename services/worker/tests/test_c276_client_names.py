@@ -124,6 +124,20 @@ def test_bld_c276_a_clients_name_by_itself_is_still_the_client(
         ),
         # A client's name inside a longer one of a client's, and nobody's name round it.
         ("Bajaj Finserv wrote", ["Bajaj", "Bajaj Finserv"], ["Bajaj Finserv"], [("CLIENT_AMC", "Bajaj Finserv")]),
+        # Nothing is left of the longer name, so the client's is tagged: lane F's find, a web address read whole as a name.
+        (
+            "See https://example.org/Axis/lookup?pan=ABCPK1234F today",
+            ["Axis"],
+            ["https://example.org/Axis/lookup?pan=ABCPK1234F"],
+            [("CLIENT_AMC", "Axis"), ("PAN", "ABCPK1234F")],
+        ),
+        # A name with a code in it is nobody's.
+        (
+            "Axis REV-0001 wrote",
+            ["Axis"],
+            ["Axis REV-0001"],
+            [("CLIENT_AMC", "Axis"), ("REVIEWER", "REV-0001")],
+        ),
     ],
 )  # fmt: skip
 def test_bld_c276_a_name_that_runs_into_a_clients(
@@ -136,3 +150,23 @@ def test_bld_c276_a_name_that_runs_into_a_clients(
     people = [tagger.Found(text.index(v), text.index(v) + len(v), "PERSON", v, 5) for v in read_as_people]
     monkeypatch.setattr(tagger, "_people", lambda *_a: people)
     assert [(f.type, f.value) for f in detect(text, listed(*clients), kfin_domains=[])] == tags
+
+
+def test_bld_c276_a_client_beside_a_colleague_in_one_name_is_still_tagged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    text, d = "Priya Verma Axis wrote", listed("Axis")
+    d.employee_names["priya verma"] = "u1"
+    monkeypatch.setattr(tagger, "_people", lambda *_a: [tagger.Found(0, 16, "PERSON", "Priya Verma Axis", 5)])
+    found = detect(text, d.compile(), kfin_domains=[])
+    assert [(f.type, f.value) for f in found] == [("KFIN_EMPLOYEE", "Priya Verma"), ("CLIENT_AMC", "Axis")]
+
+
+def test_bld_c276_a_client_in_a_web_address_is_tagged_whatever_the_name_model_reads() -> None:
+    """The name model reads such an address whole as a name for one PAN in seven."""
+    d = listed("Axis")
+    for i in range(40):
+        pan = f"{chr(65 + i % 26)}BCPK{1234 + 211 * i}{chr(65 + i * 7 % 26)}"
+        text = f"See https://example.org/Axis/lookup?pan={pan} today"
+        found = detect(text, d, kfin_domains=[])
+        assert any(f.start <= text.index("Axis") < f.end for f in found), pan

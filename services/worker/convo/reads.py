@@ -26,14 +26,16 @@ import datetime as dt
 from collections import defaultdict
 from typing import Any
 
-from attachments.files import CHECKING, FINAL_FAILED, file_check
+from attachments.files import CHECKING, FINAL_FAILED, file_check, problem_line
 from convo import render
 from convo.access import COMMITTEE_ROLES, DESK_ROLES, Reader, reader
 from convo.render import COMMITTEE, DESK, Ctx, plural, when
 from convo.store import People, Person, load_idea, now, unseal
 from core import killswitch
 from core.db import Conn
+from desk.store import CUSTOMER_DETAIL
 from desk.when import deadline as answer_by
+from hide.files import FOUND_WHO
 from ideapage import read as page_read
 from ideapage.shape import at_desk, display_status
 from onepc.enums import labels
@@ -413,9 +415,12 @@ def render_answer(a: dict[str, Any]) -> str:
 # Files: only checked ones, by ID, never opened here (non-negotiable 8), and only to readers the attachment route
 # lets open them (BLD-F062): the crew since DEC-129, and only files the files route serves them; other readers get
 # the entry without its files. The review desk and the Ones Committee also get a file still being checked, or that
-# failed, as a row with no way to open it (DEC-144 (2), BLD-B286: `sees_unchecked`)
+# failed, as a row with no way to open it (DEC-144 (2), BLD-B286: `sees_unchecked`). A file with a customer detail
+# found is a row, with its View, for them and the person who added it only (DEC-127, DEC-107, BLD-B297)
 # ---------------------------------------------------------------------------------------------------------------
 UNCHECKED_FILE_STATES = (CHECKING, *FINAL_FAILED)
+# The states whose row only the desk, the committee and the person who added the file get (`sees_unchecked_file`)
+HELD_FILE_STATES = (*UNCHECKED_FILE_STATES, CUSTOMER_DETAIL)
 _FILE_SQL = (
     "SELECT id, kind, name, mime, bytes, pages, item_count, file_state, state, checks, hidden_note, uploaded_by_code, "
     "created_at, {key} AS owner FROM attachments WHERE {key} = ANY(%s::uuid[]) AND kind = 'file' "
@@ -435,24 +440,32 @@ def _view_url(f: dict[str, Any]) -> str:
 
 def sees_unchecked(ctx: Ctx) -> bool:
     """Who gets a file that is not checked yet (DEC-144 (2), BLD-B286): the review desk and the Ones Committee, as a
-    grey "Being checked" row or "Didn’t pass the checks", never with a way to open it (non-negotiables 4 and 8).
-    Everyone else gets checked files only."""
+    grey "Being checked" row or "Didn’t pass the checks", never with a way to open it (non-negotiables 4 and 8). They
+    get a file with a customer detail found too, with its View (DEC-107, DEC-127, BLD-B297). Everyone else gets
+    checked files only."""
     return ctx.reader.desk or ctx.reader.committee
+
+
+def _added(ctx: Ctx, f: dict[str, Any]) -> bool:
+    """Whether the reader added this file."""
+    code = ctx.reader.code
+    return code is not None and f.get("uploaded_by_code") == code
 
 
 def sees_unchecked_file(ctx: Ctx, f: dict[str, Any]) -> bool:
     """Who gets this file before it is checked: whoever `sees_unchecked`, and the person who added it, for their own
     (DEC-144 (2), BLD-F114: a message, or an answer, sent while its file is still being checked shows the sender that
-    file as "Being checked", then "Didn’t pass the checks" if it fails, never with a way to open it). Only the sharer,
-    the review desk and the Ones Committee add files (`Reader.may_attach`); the crew never get an unchecked file."""
-    code = ctx.reader.code
-    return sees_unchecked(ctx) or (code is not None and f.get("uploaded_by_code") == code)
+    file as "Being checked", then "Didn’t pass the checks" if it fails, never with a way to open it). The same people
+    get a file with a customer detail found, and they alone may open it: `opens_found_conversation_file` in
+    attachments/files.py, which lane C's route decides by (DEC-127, BLD-B297). Only the sharer, the review desk and the
+    Ones Committee add files (`Reader.may_attach`); the crew never get an unchecked file, nor one with a detail."""
+    return sees_unchecked(ctx) or _added(ctx, f)
 
 
 def _file_states(ctx: Ctx) -> list[str]:
-    """The states to read: unchecked ones too for a reader who may get one (`sees_unchecked_file` decides per file)."""
+    """The states to read: the held ones too for a reader who may get one (`sees_unchecked_file` decides per file)."""
     some = sees_unchecked(ctx) or ctx.reader.may_attach
-    return [*CLEAN_FILE_STATES, *(UNCHECKED_FILE_STATES if some else ())]
+    return [*CLEAN_FILE_STATES, *(HELD_FILE_STATES if some else ())]
 
 
 def _file_item(ctx: Ctx, f: dict[str, Any]) -> dict[str, Any]:
@@ -471,6 +484,10 @@ def _file_item(ctx: Ctx, f: dict[str, Any]) -> dict[str, Any]:
     # file only until it is checked, so a checked one still reads "Checked" for them, as before (BLD-F114)
     if sees_unchecked(ctx) or (not opens and sees_unchecked_file(ctx, f)):
         item["check"] = check
+    if f["file_state"] == CUSTOMER_DETAIL:
+        item["customer_detail"] = True
+        if _added(ctx, f):  # C-FILE.row's found line is for whoever added the file, nobody else (BLD-B289)
+            item["problem"] = problem_line(f, CUSTOMER_DETAIL, uploader=True) or FOUND_WHO
     if f["pages"] is not None:
         item["pages"] = int(f["pages"])
     if f["hidden_note"]:
@@ -482,8 +499,10 @@ def _listed(ctx: Ctx, f: dict[str, Any]) -> bool:
     """A file the reader gets. The crew (DEC-129) open a file only through lane C's files route, so they never get
     one from before the cut-over (no `file_state`), which opens only on the old route (`/api/attachments/:id`, the
     sharer and the desk)."""
-    if f["file_state"] in UNCHECKED_FILE_STATES and not sees_unchecked_file(ctx, f):
-        return False  # not checked yet: only for the desk, the committee and its sender (BLD-F114)
+    if f["file_state"] in HELD_FILE_STATES and not sees_unchecked_file(ctx, f):
+        # not checked yet (BLD-F114), or with a customer detail found (BLD-B297): only for the desk, the committee
+        # and the person who added it
+        return False
     return ctx.reader.files or f["file_state"] is not None
 
 

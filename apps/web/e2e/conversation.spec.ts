@@ -341,6 +341,44 @@ test("C-QCARD.places S-08 at 375px (BLD-B249, J-TRACK/3): the sharer's open ques
   await expectNoSidewaysScroll(page);
 });
 
+test("BLD-B297 at 375px (DEC-127, DEC-107): a file with a customer detail is a marked row with its View, on a message and on an answer; the status words on the dark answer can be read; axe; no sideways scroll", async ({
+  page,
+}) => {
+  const line =
+    "Found a phone number on page 2. Only you, the review desk and the Ones Committee can open it.";
+  await page.goto("/kit/conversation?view=files");
+  await expect(page.getByRole("heading", { level: 1, name: TITLE })).toBeVisible();
+  const row = (name: string) => page.getByRole("listitem").filter({ hasText: name }).last();
+  const marked = (name: string) => `${name}, which has a customer detail`;
+
+  // On a message: the desk's words for someone else's file, the found line for the reader's own
+  const theirs = row("branch-call-log-week-47.pdf");
+  await expect(theirs).toContainText("Has a customer detail");
+  await expect(theirs).not.toContainText("Checked for personal details");
+  await expect(
+    theirs.getByRole("link", { name: `View ${marked("branch-call-log-week-47.pdf")}`, exact: true }),
+  ).toHaveAttribute("href", "/api/files/ATT-2026-500401/view");
+  await expect(row("march-case.pdf")).toContainText(line);
+  // The other states read as before, and neither of the last two opens (non-negotiables 4 and 8)
+  await expect(row("reasons-in-plain-words.xlsx")).toContainText("Checked for personal details");
+  await expect(row("week-48-calls.pdf")).toContainText("Being checked");
+  await expect(row("slip-scan.png")).toContainText("Didn’t pass the checks");
+  for (const name of ["week-48-calls.pdf", "slip-scan.png"])
+    await expect(row(name).getByRole("link")).toHaveCount(0);
+
+  // On an answer: the same words, and the link's name says it too
+  const chips = page.getByRole("list", { name: "Files with this answer" });
+  await expect(chips.getByRole("link", { name: marked("rejection-sms-1.png"), exact: true })).toHaveAttribute(
+    "href",
+    "/api/files/ATT-2026-500406/view",
+  );
+  await expect(row("rejection-sms-1.png")).toContainText("Has a customer detail");
+  await expect(row("rejection-sms-4.png")).toContainText(line);
+  await expect(chips.getByRole("link")).toHaveCount(3); // never the one still being checked
+  await settleMotion(page);
+  await expectNoSeriousAxeIssues(page); // color-contrast included: the words on the answer's dark ground
+});
+
 /** The kit's people and box, so the stand-in GET can answer with Kavya's message after she sends it. */
 function kitView(): Record<string, unknown> {
   return {

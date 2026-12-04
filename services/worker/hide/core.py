@@ -772,48 +772,62 @@ def _gatekeeper_skipped(
     )
 
 
-def read_copy(
-    conn: Conn | None,
-    text: str,
-    *,
-    idea_uuid: str | None = None,
-    by: str | None = None,
-    message: str | None = None,
-) -> list[detect.Found]:
-    """What to hide in a text with no words of a person's behind it, with nothing stored and no model call: patterns, the
-    idea's already-hidden values, names, and with `by` (who typed it) what they hid in their other texts on the idea. The
-    text may be masked already; a mask in it stays as it is.
+@dataclass(frozen=True)
+class CopyReader:
+    """Finds what to hide in the texts with no words of a person's behind them (`copy_reader`). Never leaves the worker."""
+
+    conn: Conn | None
+    known: dict[str, tuple[str, str]]
+    carried: Carried
+    shows: dict[str, bool]  # value the message shows -> only against the carrying
+    read: ModuleType = detect  # `hide.links` for the name of a file or a link
+    names: bool = True  # whether a name is looked for beside a detail
+
+    def __call__(self, text: str) -> list[detect.Found]:
+        """What to hide in `text`, which may be masked already; a mask in it stays as it is."""
+        found = self.read.find(
+            self.conn,
+            text,
+            known=self.known,
+            gatekeeper=False,
+            names=self.names,
+            carried=self.carried.values,
+            masked=True,
+        )
+        return [f for f in found if not self._open(f)]
+
+    def _open(self, f: detect.Found) -> bool:
+        return (
+            f.kind == "name"
+            and f.found_by == "patterns"
+            and any(
+                detect.same_value(v, f.value) and (f.carried or not only) for v, only in self.shows.items()
+            )
+        )
+
+
+def copy_reader(
+    conn: Conn | None, *, idea_uuid: str | None = None, by: str | None = None, message: str | None = None
+) -> CopyReader:
+    """Reads texts with no words of a person's behind them, with nothing stored and no model call: patterns, the idea's
+    already-hidden values, names, and with `by` (who typed it) what they hid in their other texts on the idea.
 
     `message`: the text is the English copy of this message, which `_hide` has read already. The copy then hides what the
     message hides. With no row there is no "Show it" here, so a name only the rules find stays readable while this message
     shows it; what the person shows on another message does not open it. One the message shows only against the carrying
     (`carried_marks`) is hidden beside a folio here, as it would be there."""
-    known: dict[str, tuple[str, str]] = {}
-    carried = Carried()
-    shows: dict[str, bool] = {}  # value -> only against the carrying
-    if conn is not None and idea_uuid and is_uuid(idea_uuid):
-        own = details_for(conn, idea_uuid, "message", message) if message else []
-        marks = carried_marks(conn, idea_uuid, own)
-        hides = [d for d in own if d["state"] == "hidden"]
-        known = known_values(conn, idea_uuid)
-        carried = carried_values(conn, idea_uuid, by or "", hides)
-        for tag, value in carried.shown.items():
-            places = [d for d in own if d["vault_tag"] == tag]
-            if places and all(d["state"] == "shown" for d in places):
-                shows[value] = all(str(d["id"]) in marks for d in places)
-
-    def open_here(f: detect.Found) -> bool:
-        return (
-            f.kind == "name"
-            and f.found_by == "patterns"
-            and any(detect.same_value(v, f.value) and (f.carried or not only) for v, only in shows.items())
-        )
-
-    return [
-        f
-        for f in detect.find(conn, text, known=known, gatekeeper=False, carried=carried.values, masked=True)
-        if not open_here(f)
-    ]
+    if conn is None or not idea_uuid or not is_uuid(idea_uuid):
+        return CopyReader(conn, {}, Carried(), {})
+    own = details_for(conn, idea_uuid, "message", message) if message else []
+    marks = carried_marks(conn, idea_uuid, own)
+    hides = [d for d in own if d["state"] == "hidden"]
+    carried = carried_values(conn, idea_uuid, by or "", hides)
+    shows: dict[str, bool] = {}
+    for tag, value in carried.shown.items():
+        places = [d for d in own if d["vault_tag"] == tag]
+        if places and all(d["state"] == "shown" for d in places):
+            shows[value] = all(str(d["id"]) in marks for d in places)
+    return CopyReader(conn, known_values(conn, idea_uuid), carried, shows)
 
 
 def preview(
@@ -824,9 +838,9 @@ def preview(
     by: str | None = None,
     message: str | None = None,
 ) -> Hidden:
-    """Spans and the masked copy of a text with no row of its own, with nothing stored and no model call: what `read_copy`
-    finds in it."""
-    found = read_copy(conn, text, idea_uuid=idea_uuid, by=by, message=message)
+    """Spans and the masked copy of a text with no row of its own, with nothing stored and no model call: what
+    `copy_reader` finds in it."""
+    found = copy_reader(conn, idea_uuid=idea_uuid, by=by, message=message)(text)
     rows = [
         {"id": f"preview-{i}", "span_start": f.start, "span_end": f.end, "kind": f.kind,
          "masked": detect.mask(f.kind, f.value), "state": "hidden"}

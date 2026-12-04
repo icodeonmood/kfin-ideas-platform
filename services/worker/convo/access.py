@@ -8,7 +8,8 @@ else gets 404, never 403, so the answer never says that the conversation exists.
 Files on messages and answers go only to readers the attachment route lets open them (BLD-F062, DEC-107): the
 sharer, and the roles `view_review_queue` names in `policy/rbac.yaml` (`apps/web/src/server/attachments.ts`,
 `accessible()`), and since DEC-129 the crew too, who open the checked ones through lane C's files route (`rights()`
-lets the sharer and the crew open a checked file; a file with a customer detail never reaches the conversation).
+lets the sharer and the crew open a checked file). A file with a customer detail found goes only to the review desk, the
+Ones Committee and the person who added it, the people who may open it (DEC-127, BLD-B297).
 """
 
 from __future__ import annotations
