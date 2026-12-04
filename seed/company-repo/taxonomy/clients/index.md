@@ -20,6 +20,8 @@ kfin:
 ---
 ```
 
+Beside a short name ("Bajaj"), list the longer ones people write ("Bajaj Finserv"). A longer name that is not listed can be read as a person's, and hidden beside a customer's number.
+
 No contacts, contract terms or pricing here: names and aliases only.
 
 No entries yet.

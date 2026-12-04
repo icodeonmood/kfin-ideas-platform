@@ -22,7 +22,7 @@ from hide.core import own_words, scope_for, sealed_key
 from hide.detect import mask, to_utf16
 from onepc.context import open_text, seal_text, sealed_context
 from pii import vault
-from tests import helpers
+from tests import chance, helpers
 
 pytestmark = pytest.mark.stack
 
@@ -86,15 +86,15 @@ def remove_made(conn: Any, since: Any) -> None:
 def made_up() -> tuple[str, str, str, str]:
     """A folio, PAN and phone made up for this test (their last two characters fixed, so the masks read the same),
     and the words that hold them."""
-    folio = f"{secrets.randbelow(9_000_000) + 1_000_000}/89"
-    pan = f"ABCPK{secrets.randbelow(900) + 100}4F"
-    phone = f"98{secrets.randbelow(900_000) + 100_000}10"
+    folio = f"{chance.rng.randrange(1_000_000, 10_000_000)}/89"
+    pan = f"ABCPK{chance.rng.randrange(100, 1_000)}4F"
+    phone = f"98{chance.rng.randrange(100_000, 1_000_000)}10"
     return folio, pan, phone, f"SIP failed for the investor. Folio {folio}, PAN {pan}, call {phone} after 6."
 
 
 def made_up_name() -> str:
     """A customer's name made up for this test: "Kiran" and a surname no other row holds."""
-    return "Kiran Ra" + "".join(secrets.choice(string.ascii_lowercase) for _ in range(4))
+    return "Kiran Ra" + "".join(chance.rng.choice(string.ascii_lowercase) for _ in range(4))
 
 
 def person(conn: Any) -> tuple[str, str]:
@@ -181,10 +181,10 @@ def masked_in(conn: Any, table: str, row_id: str) -> str:
 
 
 def pass_counts(**some: int) -> dict[str, int]:
-    """What the stored-words pass (`hide.backfill.run`) returns when these are its only counts above 0."""
+    """What the stored-words pass (`hide.backfill.run`) returns for one idea when these are its only other counts above 0."""
     from hide.backfill import COUNTS
 
-    return dict.fromkeys(COUNTS, 0) | some
+    return dict.fromkeys(COUNTS, 0) | {"ideas": 1} | some
 
 
 def test_l_hide_rules_3_4_the_masked_copy_is_all_others_get_and_no_value_is_stored_in_clear(hdb: Any) -> None:

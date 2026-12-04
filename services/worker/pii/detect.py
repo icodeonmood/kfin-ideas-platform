@@ -20,11 +20,12 @@ import re
 import threading
 import time
 import unicodedata
+from bisect import bisect_right
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from heapq import heapify, heappop, heappush
-from itertools import count, groupby
+from itertools import accumulate, count, groupby
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -605,9 +606,10 @@ def name_left_over(at: int, value: str, over: Iterable[Span]) -> list[tuple[int,
     """`left_over` for what was read as a person's name. The English name model reads some web addresses with a number in
     them whole as one ("https://example.org/lookup?pan=…", for one PAN in seven), and what is left of it would hide the
     address from everyone else (BLD-F119). So an address is no piece. The names our tables know in one are ("Sunita%20Joshi",
-    "Sunita"), and a single word only with its capital."""
+    "Sunita"), and a single word only with its capital. An email beside a name makes it no address: ".com" is the email's."""
     better = list(over)
-    webs = [(at + s, at + e) for s, e in web_addresses(value)]
+    plain = "".join("x" if any(s <= i < e for s, e in better) else ch for i, ch in enumerate(value, at))
+    webs = [(at + s, at + e) for s, e in web_addresses(plain)]
     out = left_over(at, value, [*better, *webs])
     for a, b in webs:
         # Between the numbers in it: a name that ran over one would be cut again for good.
@@ -620,9 +622,11 @@ def name_left_over(at: int, value: str, over: Iterable[Span]) -> list[tuple[int,
 def _parts(f: Found, over: list[Found], d: Directory) -> list[Found]:
     """What is left to tag of a name that runs into a number or an address ("Asha ९७६२६७१६११", read as one name). With no space
     before the number a colleague or a client has no find of their own, and gets their own tag here. What is never a person
-    stays as it is, and so does a name with a colleague, a client or a code in it. A part of a colleague's or a client's
-    name ranks with the people's: it must not push a whole one out."""
-    if f.priority not in (3, 4, 5) or any(c.priority in (2, 3, 4) for c in over):
+    stays as it is, and so does a name with a colleague or a code in it. Outside a client's name the rest is a person's:
+    "Rahul" of "Rahul Bajaj" beside "Bajaj Finserv" (BLD-C276). A part of a colleague's or a client's name ranks with the
+    people's, and so does a client's whole name: it must not push a whole one out ("Suresh Birla", "Birla 9876543210")."""
+    never = (2, 3) if f.type == "PERSON" else (2, 3, 4)
+    if f.priority not in (3, 4, 5) or any(c.priority in never for c in over):
         return []
     out: list[Found] = []
     for start, end, value in name_left_over(f.start, f.value, [(c.start, c.end) for c in over]):
@@ -631,7 +635,7 @@ def _parts(f: Found, over: list[Found], d: Directory) -> list[Found]:
         if name in d.employee_names:
             out.append(Found(start, end, "KFIN_EMPLOYEE", value, 3, d.employee_names[name]))
         elif client:
-            out.append(Found(start, end, client, value, 4))
+            out.append(Found(start, end, client, value, 5))
         elif f.type != "PERSON":
             out.append(Found(start, end, f.type, value, 5))
         elif (
@@ -644,6 +648,22 @@ def _parts(f: Found, over: list[Found], d: Directory) -> list[Found]:
         ):
             out.append(Found(start, end, "PERSON", value, 5))
     return out
+
+
+def _people_first(found: list[Found]) -> list[Found]:
+    """`found`, with a client inside a longer name of a person ranked with the people's: "Sundaram" of "Meena Sundaram" is a
+    customer's last name, also where a client is listed by it (BLD-C276). The longer name wins. Where nothing is left of it
+    round the client's, the client is still tagged: a web address read as a name, or a name with a colleague's in it."""
+    clients = {(f.start, f.end) for f in found if f.priority == 4}
+    people = sorted((f.start, f.end) for f in found if f.type == "PERSON" and (f.start, f.end) not in clients)
+    starts = [s for s, _ in people]
+    ends = list(accumulate((e for _, e in people), max))  # the furthest any name up to this one goes
+
+    def inside(f: Found) -> bool:
+        at = bisect_right(starts, f.start)
+        return at > 0 and f.end <= ends[at - 1]
+
+    return [replace(f, priority=5) if f.priority == 4 and inside(f) else f for f in found]
 
 
 def detect(
@@ -698,4 +718,4 @@ def detect(
         # the table alone, without the English NER model, which reads nothing in this script but noise.
         found.extend(_deva_found(text, d.never_person))
 
-    return settle(found, lambda f: f.priority, lambda f, over: _parts(f, over, d))
+    return settle(_people_first(found), lambda f: f.priority, lambda f, over: _parts(f, over, d))

@@ -268,6 +268,20 @@ Run every command from the release checkout, the one the server was deployed or 
 
    Paste back: all of it. Pass: the tag and commit lane A sent for full mode, the same commit in `installed.json`, and `scripts/eval/live.sh`.
 
+   **Then check that every stored text could be opened (BLD-A267).** On its first start after the upgrade to r9, the worker reads every stored text once and counts the ones it can't open. The assistant can never check such a text, so somebody looks at each one before it is switched on. Do this now, not later: step 5 makes a new worker container, and the old one's log goes with it.
+
+   ```bash
+   docker exec kfin-ideas-uat-postgres-1 psql -U ideas -d ideas -c "SELECT at, after->>'failed' AS failed, after->>'unreadable' AS unreadable FROM audit_log WHERE action = 'hide.names_backfilled' AND entity = 'job:hide.names_backfill:r9' ORDER BY at DESC LIMIT 1"
+   ```
+
+   Paste back: the row. Pass: one row with `failed` 0 and `unreadable` 0. No row means the worker hasn't finished, or could not: don't go on, and tell lane A. With `unreadable` above 0, don't go on to step 2 yet. List those texts; the lines have IDs only, never a word of a text:
+
+   ```bash
+   docker logs kfin-ideas-uat-worker-1 2>&1 | grep -F hide.stored_unreadable
+   ```
+
+   Paste back: its lines. Each one names the idea (`idea_id`), where the text is kept (`source_code`) and the text's own ID (`stored_id`). If there are fewer lines than `unreadable`, the container is newer than that read: say so, and lane A sends a command that lists them again. Lanes A and F look at each text: what it is, who can still see its masked copy, and whether it was stored with another key (IT compares the keys; nobody ever pastes one). Its details were hidden by the patterns and the names only. The product lead then says whether full mode goes on. With 5 or more such texts it doesn't start until they are dealt with: the check in step 7 takes five texts at a time, the oldest first, and would never reach the ones behind them.
+
 2. **Put the route's credentials in the app env file.** InfoSec or IT adds `ANTHROPIC_API_KEY` for the Anthropic route, or `AWS_REGION` and the AWS credentials for Bedrock (D1 says which route). On Bedrock, an instance role needs no key lines: `AWS_REGION` alone is enough. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` go together or not at all. If the server reaches the internet through a proxy, its `HTTPS_PROXY` (and `NO_PROXY`) lines go in the same file. If InfoSec or lane A names model IDs, `LLM_FAST_MODEL` and `LLM_REASONING_MODEL` go in now too: step 3 measures the models this file names. `LLM_MODE` stays `fake` for now. The running worker reads its settings only when it starts, so it does not use the key yet. The web app never gets the key (BLD-A246). Check without printing a secret:
 
    ```bash
@@ -333,15 +347,15 @@ Run every command from the release checkout, the one the server was deployed or 
    ```
 
    Run all four straight after step 6, then every 10 minutes until the first two counts are both 0. Paste back: the counts each time. The first count is the number of people's texts still to check, the second the review desk's. Each goes at about 300 an hour, side by side, so the larger count N takes about N/300 hours (600 take about two hours). Pass:
-   - each of the first two counts falls between reads and reaches 0. Either can rise a little and fall again: a text people wrote in the last 10 minutes waits until it settles, and a new text is checked as it is written unless the model route fails on it;
+   - each of the first two counts falls between reads and reaches 0. Either can rise a little and fall again: a text people wrote in the last 10 minutes waits until it settles, and a new text is checked as it is written unless the model route fails on it. If step 1 found texts that can't be opened and the product lead said go on, the first count stops above 0: it passes when it is no higher than step 1's `unreadable` and the same on two reads 10 minutes apart. The second count still reaches 0;
    - in the jobs read, `hide.recheck` rows that are `running`, plus `queued` ones with `due` `t`, stay at 5 or fewer; `desk.text_recheck` has at most one row `queued` or `running`; and `done` grows for both. A `queued` row with a `last_error` and `due` `f` is a re-check waiting to try again after the model route failed: that is fine while the counts still fall. A `queued` row with `last_error` `waiting_gatekeeper` that shows on two reads in a row means a switch is off: go back to step 6. `dead` rows from before this build are history;
    - the fourth read prints one row: `since` is the time of step 6 (the switch-on; if it is empty, stop and tell lane A), the source and the code are empty and the count is `0`. Any other row means a re-check gave up since the switch-on: `desk` in the source is a review desk text, any other source is people's words. Paste its source, code and count, whatever the code says, for the product lead. Those texts are hidden by the patterns and names only, never by the gatekeeper.
 
-   If either of the first two counts is the same on two reads 10 minutes apart, with `ai.all` and `agent.gatekeeper` both on, send all four reads to lane A.
+   If either of the first two counts is the same on two reads 10 minutes apart, with `ai.all` and `agent.gatekeeper` both on, and it isn't a first count that passes as above, send all four reads to lane A.
 
-   Step 8 waits until the first two counts are both 0, so similar ideas come on only after every text written while the assistant was off has had the gatekeeper's check. Until then, a similar-idea card could show a name or an address the gatekeeper would have hidden. Each re-check updates the similar-ideas index within seconds, so step 8 needs nothing more. Step 9 does not wait.
+   Step 8 waits until the first two counts are both 0 (or the first has stopped and passes as above), so similar ideas come on only after every text written while the assistant was off, and that can be opened, has had the gatekeeper's check. Until then, a similar-idea card could show a name or an address the gatekeeper would have hidden. Each re-check updates the similar-ideas index within seconds, so step 8 needs nothing more. Step 9 does not wait.
 
-8. **Turn on similar ideas**, once step 7's first two counts are both 0. Follow **Moving a server from hash to BGE-M3 vectors (BLD-C211)** below first, with its own checks. Then, on the product lead's word, an admin switches `matching.show` on from the Admin page, with a reason.
+8. **Turn on similar ideas**, once step 7's first two counts are both 0. A first count that stopped and passed in step 7 is enough too. Follow **Moving a server from hash to BGE-M3 vectors (BLD-C211)** below first, with its own checks. Then, on the product lead's word, an admin switches `matching.show` on from the Admin page, with a reason.
 
    Paste back: that section's checks, then `docker exec kfin-ideas-uat-worker-1 python -m core.killswitch list`. Pass: as that section says, then `matching.show on`.
 
