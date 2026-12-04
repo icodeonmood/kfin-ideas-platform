@@ -358,6 +358,10 @@ test.describe("S-04B, WCAG 1.4.3: the conversation never shows through the lines
     await expect(page.getByText("Nothing is shared until you send it.")).toBeAttached();
     await reads(page, { width: 360, height: 640 });
     await reads(page, { width: 360, height: 800 });
+    const under = await page
+      .locator(".cdock .vnotice")
+      .evaluate((el) => el.closest(".prompt")!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom);
+    expect(under, "room under the voice note's line, inside the box (BLD-D050)").toBeGreaterThanOrEqual(12);
 
     await resizeTo(page, { width: 360, height: 800 });
     const next = page.locator(".nexts button").first();
