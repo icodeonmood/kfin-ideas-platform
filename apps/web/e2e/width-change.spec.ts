@@ -104,6 +104,11 @@ async function tell(page: Page): Promise<string> {
   await box.press("Enter");
   await page.waitForURL(/\/share\/[0-9a-f-]{36}$/);
   const id = new URL(page.url()).pathname.split("/").pop()!;
+  await built(page, id);
+  return id;
+}
+
+async function built(page: Page, id: string) {
   await expect
     .poll(
       async () =>
@@ -112,7 +117,6 @@ async function tell(page: Page): Promise<string> {
       { timeout: 40_000 },
     )
     .not.toBe("running");
-  return id;
 }
 
 async function withCode(userId: string): Promise<string> {
@@ -227,6 +231,212 @@ test.describe("WCAG 1.4.10: the page fits between the phone's layout and a full 
       await expect(switches, where).toHaveCSS("display", at.asBefore ? "table" : "block");
       await expectNoSeriousAxeIssues(page);
     }
+  });
+});
+
+/** Where the page stands when words of the conversation are behind the lines under Tell it's box: up to five places. */
+const behindTheLines = (page: Page) =>
+  page.evaluate(async () => {
+    const rects = (root: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(root);
+      return Array.from(range.getClientRects()).filter((r) => r.width > 2 && r.height > 2);
+    };
+    const all: number[] = [];
+    const last = document.documentElement.scrollHeight - window.innerHeight;
+    for (let y = 0; y <= last; y += 15) {
+      window.scrollTo(0, y);
+      await new Promise((r) => requestAnimationFrame(r));
+      const lines = Array.from(document.querySelectorAll(".cdock > p")).flatMap(rects);
+      const words = Array.from(document.querySelectorAll(".tin p")).flatMap(rects);
+      const over = (a: DOMRect, b: DOMRect) =>
+        a.left < b.right - 8 && b.left < a.right - 8 && a.top < b.bottom - 6 && b.top < a.bottom - 6;
+      if (lines.some((l) => words.some((w) => over(l, w)))) all.push(y);
+    }
+    if (!all.length) return all;
+    return [...new Set([0, 0.25, 0.5, 0.75, 1].map((at) => all[Math.floor((all.length - 1) * at)]!))];
+  });
+
+/** The lines under the box in two pictures, with the conversation behind them and without it. `apart`: the furthest any
+ * colour value is from the other picture's, of 255. `contrast`: WCAG 1.4.3's ratio where the ground of a line is darkest,
+ * read from the picture, because axe sees neither the box's glow nor the page's colours. */
+async function underTheBox(page: Page) {
+  const { clip, lines } = await page.locator(".cdock > p").evaluateAll((all) => {
+    const shown = all.filter((p) => p.getBoundingClientRect().height > 0);
+    const boxes = shown.map((p) => p.getBoundingClientRect());
+    const x = Math.floor(Math.min(...boxes.map((r) => r.left)));
+    const y = Math.floor(Math.min(...boxes.map((r) => r.top)));
+    const right = Math.ceil(Math.max(...boxes.map((r) => r.right)));
+    const bottom = Math.ceil(Math.max(...boxes.map((r) => r.bottom)));
+    return {
+      clip: { x, y, width: right - x, height: bottom - y },
+      lines: shown.map((p) => {
+        const words = document.createRange();
+        words.selectNodeContents(p);
+        return {
+          colour: getComputedStyle(p).color.match(/\d+/g)!.map(Number),
+          rows: Array.from(words.getClientRects(), (r) => [r.left - x, r.top - y, r.right - x, r.bottom - y]),
+        };
+      }),
+    };
+  });
+  const shown = await page.screenshot({ clip });
+  const words = page.locator(".tin");
+  await words.evaluate((el) => (el.style.visibility = "hidden"));
+  const hidden = await page.screenshot({ clip });
+  await words.evaluate((el) => (el.style.visibility = ""));
+  return page.evaluate(
+    async ({ pngs, lines }) => {
+      const pixels = async (png: string) => {
+        const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
+        const picture = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+        const canvas = new OffscreenCanvas(picture.width, picture.height).getContext("2d")!;
+        canvas.drawImage(picture, 0, 0);
+        return canvas.getImageData(0, 0, picture.width, picture.height);
+      };
+      const light = (rgb: ArrayLike<number>) => {
+        const [r, g, b] = [rgb[0]!, rgb[1]!, rgb[2]!].map((v) => {
+          const c = v / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      const [a, b] = [await pixels(pngs[0]!), await pixels(pngs[1]!)];
+      let apart = 0;
+      a.data.forEach((v, i) => (apart = Math.max(apart, Math.abs(v - b.data[i]!))));
+      let contrast = 21;
+      for (const { colour, rows } of lines)
+        for (const [left, top, right, bottom] of rows)
+          for (let x = Math.ceil(left!); x + 12 <= right!; x += 12) {
+            // 12 px of a row: most of it is ground
+            const seen: number[] = [];
+            for (let y = Math.ceil(top!); y < Math.floor(bottom!); y++)
+              for (let i = (y * a.width + x) * 4; i < (y * a.width + x + 12) * 4; i += 4)
+                seen.push(light(a.data.subarray(i, i + 3)));
+            const ground = seen.sort((m, n) => m - n)[Math.floor(seen.length / 2)]!;
+            contrast = Math.min(contrast, (ground + 0.05) / (light(colour) + 0.05));
+          }
+      return { apart, contrast };
+    },
+    { pngs: [shown.toString("base64"), hidden.toString("base64")], lines },
+  );
+}
+
+test.describe("S-04B, WCAG 1.4.3: the conversation never shows through the lines under the box (BLD-D049)", () => {
+  const DETAILS = [
+    "Synthetic: it happens about thirty times a day at the branch, most of all on the day after a big redemption run.",
+    "Synthetic: each call takes four minutes, because the person has to open the folio and then read the code out.",
+    "Synthetic: we tried a printed list of the codes at the desk, and it was out of date within a month.",
+    "Synthetic: the same code means one thing for a redemption and another for a switch, so people guess.",
+  ];
+  test.beforeEach(async ({ page }) => {
+    test.setTimeout(240_000);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+  });
+
+  /** At every place where words are behind the lines: nothing of them shows, and each line can be read. The cursor is in
+   * the box, where its glow is strongest. */
+  async function reads(page: Page, size: Size) {
+    await resizeTo(page, size);
+    await page.locator(".cdock").getByRole("textbox").focus();
+    const places = await behindTheLines(page);
+    const where = `${size.width}x${size.height}`;
+    expect(places.length, `${where}: words go behind the lines somewhere`).toBeGreaterThan(0);
+    for (const y of places) {
+      await page.evaluate((to) => window.scrollTo(0, to), y);
+      const { apart, contrast } = await underTheBox(page);
+      expect(apart, `${where}, scrolled to ${y}: what shows through`).toBeLessThanOrEqual(2);
+      expect(contrast, `${where}, scrolled to ${y}: the lines' contrast`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+
+  test("one message on a phone: the promise under the box can be read, and no press goes through it", async ({
+    page,
+  }) => {
+    await newPerson(page);
+    await tell(page);
+    await expect(page.getByText("Nothing is shared until you send it.")).toBeAttached();
+    await reads(page, { width: 360, height: 640 });
+    await reads(page, { width: 360, height: 800 });
+
+    await resizeTo(page, { width: 360, height: 800 });
+    const next = page.locator(".nexts button").first();
+    await next.evaluate((el) => el.addEventListener("click", () => (el.dataset.pressed = "yes")));
+    /** Scrolls until the button is behind the lines, or clear of everything, and says where its middle is then. */
+    const scrollTo = (state: "behind" | "clear") =>
+      next.evaluate(async (button, want) => {
+        const last = document.documentElement.scrollHeight - window.innerHeight;
+        for (let y = 0; y <= last; y += 4) {
+          window.scrollTo(0, y);
+          await new Promise((r) => requestAnimationFrame(r));
+          const b = button.getBoundingClientRect();
+          const at = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+          if (want === "behind") {
+            const lines = Array.from(document.querySelectorAll(".cdock > p"), (p) =>
+              p.getBoundingClientRect(),
+            );
+            if (lines.some((l) => l.top < at.y && at.y < l.bottom && l.left < at.x && at.x < l.right))
+              return at;
+          } else {
+            const edges = [
+              [at.x, b.top + 4],
+              [at.x, b.bottom - 4],
+              [b.left + 8, at.y],
+              [b.right - 8, at.y],
+            ];
+            if (edges.every(([x, h]) => button.contains(document.elementFromPoint(x!, h!)))) return at;
+          }
+        }
+        return null;
+      }, state);
+    const hidden = await scrollTo("behind");
+    expect(hidden, "the button goes behind the lines somewhere").not.toBeNull();
+    await page.mouse.click(hidden!.x, hidden!.y);
+    await expect(next, "a press on the lines").not.toHaveAttribute("data-pressed", "yes");
+    const clear = await scrollTo("clear");
+    expect(clear, "the button can be scrolled clear of the box and the bar").not.toBeNull();
+    await page.mouse.click(clear!.x, clear!.y);
+    await expect(next, "a press on the button").toHaveAttribute("data-pressed", "yes");
+    await resizeTo(page, { width: 360, height: 800 });
+    await expectNoSeriousAxeIssues(page);
+  });
+
+  test("a long conversation, from a phone to 1,100 px; wider than that only the line's grey changes", async ({
+    page,
+  }) => {
+    await newPerson(page);
+    const id = await tell(page);
+    const box = page.getByRole("textbox", {
+      name: "Add a detail, like how often it happens or what you tried",
+    });
+    for (const words of DETAILS) {
+      await box.fill(words);
+      await box.press("Enter");
+      await expect(page.locator(".thread").getByText(words)).toBeVisible();
+      await built(page, id);
+    }
+    for (const size of [
+      { width: 360, height: 800 },
+      { width: 412, height: 915 },
+      { width: 640, height: 800 },
+      { width: 641, height: 740 },
+      { width: 768, height: 1024 },
+      { width: 1024, height: 768 },
+      { width: 1100, height: 740 },
+    ])
+      await reads(page, size);
+    for (const width of [1101, 1280]) {
+      await resizeTo(page, { width, height: 740 });
+      await expect(page.locator(".cdock")).toHaveCSS("background-image", "none");
+      await expect(page.locator(".cdock")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await box.focus();
+      expect((await underTheBox(page)).contrast, `${width} px: the line's contrast`).toBeGreaterThanOrEqual(4.5);
+    }
+    // With the assistant off (Capture first, DEC-125) the conversation is as wide as the page allows. `ai.all` is one
+    // switch for every test that runs now, so the page takes only the layout here.
+    await page.locator(".cz").evaluate((el) => el.classList.add("capture"));
+    await reads(page, { width: 768, height: 1024 });
+    await reads(page, { width: 1100, height: 740 });
   });
 });
 
