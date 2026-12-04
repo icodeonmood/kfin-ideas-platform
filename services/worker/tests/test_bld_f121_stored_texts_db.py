@@ -169,6 +169,26 @@ def test_bld_f121_a_link_with_nothing_to_hide_keeps_its_name(hdb: Any) -> None:
     assert seen(db, att)[1] == "The R07 list"
 
 
+def test_bld_f121_a_name_the_person_shows_in_a_link_is_not_hidden_there_because_of_another_text(
+    hdb: Any,
+) -> None:
+    """The address writes its space as "%20". What they show in it is looked for as it reads, so their choice stays."""
+    db = hdb
+    uid, code = person(db)
+    iid = idea(db, code)
+    beside = f"Folio {digits(7)}/89 belongs to Sunita Joshi."
+    message(db, iid, uid, beside)
+    typed = f"{SITE}/list?n=Sunita%20Joshi"
+    att = add_link(db, uid, iid, typed)
+    (row,) = db.execute("SELECT id FROM hidden_details WHERE source_id = %s", (f"{att}:name",)).fetchall()
+    show(db, iid, str(row["id"]), reason="made_up_example", by=uid)
+    assert seen(db, att)[0] == typed
+
+    for _ in range(2):
+        assert backfill.run(db, {"ideas": [iid]}) == pass_counts(texts=1, links=1)
+        assert seen(db, att)[0] == typed
+
+
 # ---- texts that will not open, and texts that fail -----------------------------------------------------------------
 
 
@@ -265,22 +285,30 @@ def test_bld_f121_a_text_that_fails_does_not_hold_up_the_others_or_count_as_done
     caplog.set_level(logging.DEBUG)
     iid, mids, numbers, _ = three(db, r8)
     real = recheck.settle
+    read: list[str] = []
 
     def breaks(
         conn: Any, idea_uuid: str, source: str, source_id: str, words: str, *rest: Any, **kw: Any
     ) -> Any:
+        read.append(source_id)
         if source_id == mids[1]:
             raise ValueError(words)  # an error that holds the text
         return real(conn, idea_uuid, source, source_id, words, *rest, **kw)
 
     r8.setattr(recheck, "settle", breaks)
-    with pytest.raises(LookupError, match=r"^names_backfill_incomplete$"):
-        backfill.run(db, {"ideas": [iid]})
+    for _ in range(2):  # at every start, as long as it fails
+        read.clear()
+        with pytest.raises(LookupError, match=r"^names_backfill_incomplete$"):
+            backfill.run(db, {"ideas": [iid]})
+        assert read == mids
     assert numbers[0] not in masked_message(db, mids[0]) and numbers[2] not in masked_message(db, mids[2])
     assert numbers[1] in masked_message(db, mids[1])
     assert count(db, DONE, audited) == 0
-    (line,) = [r for r in caplog.records if r.getMessage() == "hide.stored_failed"]
-    assert line.fields["idea_id"] == iid and line.fields["error_type"] == "ValueError"
+    row = db.execute("SELECT id FROM idea_words_sealed WHERE source_id = %s", (mids[1],)).fetchone()
+    lines = [r for r in caplog.records if r.getMessage() == "hide.stored_failed"]
+    assert [r.fields for r in lines] == [
+        {"idea_id": iid, "source_code": "message", "stored_id": row["id"], "error_type": "ValueError"}
+    ] * 2
     assert not any(n in str(r.__dict__) for r in caplog.records for n in numbers)
 
     r8.setattr(recheck, "settle", real)  # the next try

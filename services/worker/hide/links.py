@@ -62,7 +62,8 @@ def find(
     conn: Conn | None, address: str, *, known: Mapping[str, tuple[str, str]] | None = None, **options: Any
 ) -> list[Found]:
     """`detect.find` for an address: what either reading finds, at its place in `address`, with the value as it reads
-    decoded. Where the two overlap they are one detail, the decoded one, over the whole of both."""
+    decoded. Where the two overlap they are one detail, the decoded one, over the whole of both; it is only `carried`
+    (BLD-C265) when both are."""
     text, at = decoded(address)
     typed = detect.find(conn, address, known=known, **options)
     if text == address:
@@ -80,5 +81,16 @@ def find(
             pieces = [(place, ch) for place, ch in pieces if ch.isalnum() or place[1] - place[0] == 1]
         finds = [d for d in finds if d not in over]
         both = [(d.start, d.end) for d in over] + [place for place, _ in pieces]
-        finds.append(replace(over[0] if over else f, start=min(both)[0], end=max(e for _, e in both)))
+        best = min(over, key=lambda d: d.carried, default=f)
+        finds.append(
+            replace(best, start=min(both)[0], end=max(e for _, e in both), carried=best.carried and f.carried)
+        )
     return sorted(finds, key=lambda f: f.start)
+
+
+def value_places(address: str, value: str) -> list[Place]:
+    """`detect.value_places` for an address: every place of `value` in either reading."""
+    text, at = decoded(address)
+    places = [(at[s][0], at[e - 1][1]) for s, e in detect.value_places(text, value)]
+    typed = detect.value_places(address, value)
+    return sorted(places + [(s, e) for s, e in typed if all(e <= a or s >= b for a, b in places)])

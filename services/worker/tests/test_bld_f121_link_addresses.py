@@ -97,6 +97,19 @@ def test_bld_f121_a_name_beside_a_folio_hides_when_the_address_is_encoded() -> N
     assert ("name", "Sunita Joshi") in [(f.kind, f.value) for f in finds]
 
 
+@pytest.mark.parametrize("space", ["%20", "+", " "])
+def test_bld_f121_a_value_carried_from_another_text_is_found_however_the_address_writes_it(
+    space: str,
+) -> None:
+    """BLD-C265's values, and the place of one the person shows."""
+    address = f"{SITE}/q?n=Sunita{space}Joshi&x=1"
+    at = (address.index("Sunita"), address.index("&"))
+    (f,) = links.find(None, address, gatekeeper=False, carried={"Sunita Joshi": ("name", "patterns")})
+    assert (f.start, f.end, f.value, f.carried) == (*at, "Sunita Joshi", True)
+    assert links.value_places(address, "Sunita Joshi") == [at]
+    assert links.value_places(address, "Sunita Rao") == []
+
+
 def test_bld_f121_nothing_is_left_of_a_detail_and_no_escape_is_cut() -> None:
     """2,000 made-up addresses: each find covers whole characters of the address, and what everyone else gets has no
     detail left in it, as it stands or decoded."""

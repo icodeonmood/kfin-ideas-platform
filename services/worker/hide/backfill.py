@@ -6,7 +6,8 @@ their sentence. It applies every rule each time, and runs once for each set of t
 - r7: a known given name and surname typed in lower case (BLD-C251), and a name written in Devanagari (BLD-C247).
 - r8: a name after a title or initials, "Dr. Ramesh Verma" (BLD-C256, BLD-C259), and one written with ऩ, ऱ or ऴ.
 - r9: a number in the digits of an Indian script, or beside a word like "फोलियो" or "khata" (BLD-F119), and the name
-  beside such a number. The addresses of stored links too, as typed and as they read decoded (BLD-F121).
+  beside such a number. In stored links too, read as typed and decoded, in files' names and in the review desk's own texts
+  (BLD-F121).
 - r9: what each person hid in their other texts on the idea (BLD-C265), and a message's stored English copy.
 
 How it runs:
@@ -33,10 +34,10 @@ How it runs:
   (`names_backfill_incomplete`), so the runner tries again and the next start queues it (BLD-F121).
 - A sealed row's key is turned back into its caller's source id (`caller_id`) before anything reads by it, as the
   re-check sweep does: a team-up decline reason or a draft's ask is kept under the idea's uuid.
-- Logs and audits counts only: texts and links read, new details, other copies changed, unreadable, failed. Safe to run
-  again: a detail hidden before is found again with its own vault tag and is not new, so a second run changes nothing.
-- The stored links come after the sealed words (`hide/stored.py`). The review desk's own texts and file names are kept only
-  as their masked copy, and it does not read them; what it finds elsewhere on the idea is still swept into the desk's texts.
+- Logs and audits counts only: texts, links, file names and desk texts read, new details, other copies changed, unreadable,
+  failed. Safe to run again: a detail hidden before is found again with its own vault tag and is not new, and a mask is not
+  a find, so a second run changes nothing.
+- The stored links come after the sealed words, then the files' names and the review desk's texts (`hide/stored.py`).
 """
 
 from __future__ import annotations
@@ -64,6 +65,10 @@ RULES = "r9"
 ENTITY = f"job:{JOB}:{RULES}"  # a full run's audit row; a run limited to some ideas audits on SOME
 SOME = f"{ENTITY}:ideas"
 
+COUNTS = (
+    "texts", "links", "file_names", "desk_texts", "details", "other_copies", "unreadable", "failed",
+)  # fmt: skip
+
 Work = Callable[
     [], tuple[int, int] | None
 ]  # reads one stored text: (new details, other copies changed), None when gone
@@ -82,9 +87,12 @@ def queue_once(conn: Conn) -> int | None:
 
 
 def run(conn: Conn, payload: dict[str, Any]) -> dict[str, int]:
-    """Every sealed text, then every stored link, oldest first; `payload["ideas"]`, when given, limits it to those ideas
-    (the worker queues `{}`: all of them). Returns the counts it audits. Raises a LookupError when the stored texts do not
-    open with this server's keys, before anything is read, and when a text failed, after all the others are done."""
+    """Every sealed text, then every stored link, file's name and desk text, oldest first; `payload["ideas"]`, when given,
+    limits it to those ideas (the worker queues `{}`: all of them). Returns the counts it audits. Raises a LookupError when
+    the stored texts do not open with this server's keys, before anything is read, and when a text failed, after all the
+    others are done."""
+    from desk import text_recheck
+
     only = [str(i) for i in payload.get("ideas") or [] if is_uuid(str(i))]
     keys.check(conn, only)
     rows = conn.execute(
@@ -93,7 +101,7 @@ def run(conn: Conn, payload: dict[str, Any]) -> dict[str, int]:
         "ORDER BY created_at, idea_uuid, source, source_id",
         (list(SEALED_SOURCES), only, only),
     ).fetchall()
-    counts = dict.fromkeys(("texts", "links", "details", "other_copies", "unreadable", "failed"), 0)
+    counts = dict.fromkeys(COUNTS, 0)
 
     def read(kind: str, work: Work, idea_uuid: str, source: str, stored_id: int | str) -> None:
         done = _tried(conn, work, counts, idea_uuid, source, stored_id)
@@ -107,10 +115,15 @@ def run(conn: Conn, payload: dict[str, Any]) -> dict[str, int]:
         source_id = caller_id(idea_uuid, source, str(r["source_id"])) if is_uuid(idea_uuid) else ""
         work = partial(_one, conn, idea_uuid, source, source_id, str(r["owner_user_id"]))
         read("texts", work, idea_uuid, source, r["id"])
-    for att_id, idea_uuid in stored.links_on(conn, only):
+    for att_id, idea_uuid in stored.attachments_on(conn, only, are_links=True):
         read("links", partial(stored.link, conn, att_id, idea_uuid), idea_uuid, "link", att_id)
+    for att_id, idea_uuid in stored.attachments_on(conn, only, are_links=False):
+        read("file_names", partial(stored.file_name, conn, att_id, idea_uuid), idea_uuid, "file", att_id)
+    for t in text_recheck.stored(conn, only):
+        read("desk_texts", partial(stored.desk_text, conn, t), t.idea_uuid, "desk", t.detail_id)
     log.info(
         "hide.names_backfilled", checked_count=counts["texts"], link_count=counts["links"],
+        file_count=counts["file_names"], desk_count=counts["desk_texts"],
         hidden_count=counts["details"], other_copies=counts["other_copies"],
         unreadable_count=counts["unreadable"], failed_count=counts["failed"],
     )  # fmt: skip

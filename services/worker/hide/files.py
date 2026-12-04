@@ -202,7 +202,7 @@ def hide_name(conn: Conn, idea_uuid: str, name: str, *, by: str, att_id: str, li
         source_id=f"{att_id}{NAME_SUFFIX}",
         gatekeeper=False,
         seal=False,
-        find=links.find if link else detect.find,
+        read=links if link else detect,
     )
     return done.masked
 

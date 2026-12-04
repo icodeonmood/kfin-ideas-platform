@@ -1128,14 +1128,16 @@ def hidden_now(conn: Conn, idea_uuid: str) -> HiddenNow:
     return HiddenNow(tuple(sorted(hidden, key=lambda v: -len(v.value))), still_shown)
 
 
-def lock_copies(conn: Conn, idea_uuid: str) -> None:
-    """Hide's lock on the idea and on every idea an ask it sent is read on, in uuid order and before any row: the desk
+def lock_copies(conn: Conn, *idea_uuids: str) -> None:
+    """Hide's lock on each idea and on every idea an ask it sent is read on, in uuid order and before any row: the desk
     sweeps an ask under the other idea's lock (BLD-C239)."""
     asked = conn.execute(
-        "SELECT DISTINCT other_idea_uuid FROM merge_requests WHERE draft_uuid = %s AND other_idea_uuid IS NOT NULL",
-        (idea_uuid,),
+        "SELECT DISTINCT other_idea_uuid FROM merge_requests WHERE draft_uuid = ANY(%s::uuid[]) "
+        "AND other_idea_uuid IS NOT NULL",
+        (list(idea_uuids),),
     ).fetchall()
-    for key in sorted({str(uuid.UUID(idea_uuid)), *(str(r["other_idea_uuid"]) for r in asked)}):
+    own = {str(uuid.UUID(i)) for i in idea_uuids}
+    for key in sorted(own | {str(r["other_idea_uuid"]) for r in asked}):
         lock(conn, key)
 
 
