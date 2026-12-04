@@ -30,8 +30,8 @@ import re
 from dataclasses import dataclass, field
 
 from core.db import Conn
-from hide import detect
-from hide.core import hide_into, scope_for
+from hide import detect, links
+from hide.core import _hide, hide_into, scope_for
 
 CHUNK_CHARS = 8_000  # about 2,000 tokens: what the gatekeeper reads at once
 CHUNK_OVERLAP = 200  # a name or a number cut by a piece's end is whole at the start of the next
@@ -188,11 +188,12 @@ def hide_file(
     return FileFinds(found)
 
 
-def hide_name(conn: Conn, idea_uuid: str, name: str, *, by: str, att_id: str) -> str:
+def hide_name(conn: Conn, idea_uuid: str, name: str, *, by: str, att_id: str, link: bool = False) -> str:
     """A file name or a link is shown on every row that lists the file: its details are hidden like any text
-    (patterns, names and the idea's hidden values; no model call, so adding a file never waits on one). Returns the
-    masked copy, which is what is stored and shown."""
-    done = hide_into(
+    (patterns, names and the idea's hidden values; no model call, so adding a file never waits on one). `link`: it is an
+    address, read as typed and as it reads decoded (`hide.links`, BLD-F121). Returns the masked copy, which is what is
+    stored and shown."""
+    done, _ = _hide(
         conn,
         idea_uuid,
         name,
@@ -201,6 +202,7 @@ def hide_name(conn: Conn, idea_uuid: str, name: str, *, by: str, att_id: str) ->
         source_id=f"{att_id}{NAME_SUFFIX}",
         gatekeeper=False,
         seal=False,
+        read=links if link else detect,
     )
     return done.masked
 
