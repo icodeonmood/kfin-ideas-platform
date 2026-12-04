@@ -7,7 +7,7 @@ import random
 import time
 
 from hide import detect
-from pii.detect import settle
+from pii.detect import meeting, settle
 
 ROWS = 20_000
 
@@ -26,6 +26,31 @@ def test_bld_c275_a_long_sheet_with_a_number_on_each_row_is_settled_in_a_few_sec
     assert len(both) == 2 * ROWS
 
 
+def test_bld_c275_a_message_on_an_idea_with_a_long_list_is_read_at_once() -> None:
+    """Each text was searched for every name hidden on the idea, with a pattern built for each: 5,000 names took 6 seconds."""
+    rnd = random.Random(275)
+    names = {f"Asha{rnd.randrange(10**9)} Rao": ("name", "gatekeeper") for _ in range(5000)}
+    text = "We told SUNITA  Joshi on 98765 43210 to wait. "
+    said = {"Sunita Joshi": ("name", "gatekeeper"), "९८७६५४३२१०": ("phone", "gatekeeper")}
+    started = time.monotonic()
+    known = detect.known_finds(text, {**names, **said})
+    carried = detect.carried_finds(text, {**names, **said})
+    assert time.monotonic() - started < 2
+    assert [f.value for f in known] == [f.value for f in carried] == ["SUNITA  Joshi", "98765 43210"]
+
+
+def test_bld_c275_a_list_that_a_person_hid_before_is_found_again_in_a_few_seconds() -> None:
+    row = "Sunita Joshi\t9876543210\n"
+    text = row * ROWS
+    numbers = detect.pattern_finds(text)
+    started = time.monotonic()
+    out = detect._with_carried(
+        text, numbers, detect.carried_finds(text, {"Sunita Joshi": ("name", "patterns")}), list
+    )
+    assert time.monotonic() - started < 10
+    assert [f.value for f in out[:2]] == ["Sunita Joshi", "9876543210"] and len(out) == 2 * ROWS
+
+
 def test_bld_c275_the_finds_are_those_of_reading_every_pair() -> None:
     """Made-up finds that run into each other, against the plain way: each one beside every other."""
     rnd = random.Random(275)
@@ -35,7 +60,9 @@ def test_bld_c275_the_finds_are_those_of_reading_every_pair() -> None:
         for _ in range(rnd.randint(0, most)):
             s = rnd.randrange(len(text))
             e = min(len(text), s + rnd.randint(1, 14))
-            out.append(detect.Found(s, e, "name", text[s:e], rnd.choice(["reviewer", "patterns", "gatekeeper"])))
+            out.append(
+                detect.Found(s, e, "name", text[s:e], rnd.choice(["reviewer", "patterns", "gatekeeper"]))
+            )
         return out
 
     def meet(a: detect.Found, b: detect.Found) -> bool:
@@ -46,6 +73,11 @@ def test_bld_c275_the_finds_are_those_of_reading_every_pair() -> None:
         return detect._parts(f, over)
 
     for _ in range(400):
+        any_ = finds("x" * 60, 12)
+        run_into = meeting(any_)
+        for s, e in ((s, s + rnd.randint(1, 14)) for s in range(60)):
+            assert run_into(s, e) == [f for f in any_ if f.start < e and s < f.end]
+
         text = "".join(rnd.choice("ab  c.\n") for _ in range(rnd.randint(1, 60)))
         found = finds(text, 12)
         kept = settle(found, lambda f: detect.PRIORITY[f.found_by], cut)

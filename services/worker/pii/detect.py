@@ -21,7 +21,7 @@ import re
 import threading
 import time
 import unicodedata
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
@@ -601,6 +601,25 @@ class Placed(Protocol):
     def end(self) -> int: ...
 
 
+def meeting[F: Placed](finds: Iterable[F]) -> Callable[[int, int], list[F]]:
+    """For a place in the text: those of `finds` that run into it, in the order they were given. Ready once and then looked up:
+    a sheet has thousands of both, and going through all the finds for each place took minutes (BLD-C275)."""
+    order = sorted(enumerate(finds), key=lambda nf: nf[1].start)
+    starts = [f.start for _, f in order]
+    furthest = list(accumulate((f.end for _, f in order), max))  # the end of any up to this one
+
+    def at(start: int, end: int) -> list[F]:
+        i = bisect_left(starts, end)
+        out = []
+        while i > 0 and furthest[i - 1] > start:
+            i -= 1
+            if order[i][1].end > start:
+                out.append(order[i])
+        return [f for _, f in sorted(out, key=lambda nf: nf[0])]
+
+    return at
+
+
 def settle[F: Placed](
     found: Iterable[F], rank: Callable[[F], int], parts: Callable[[F, list[F]], list[F]]
 ) -> list[F]:
@@ -609,15 +628,17 @@ def settle[F: Placed](
     order = count()
     queue = [(rank(f), f.start - f.end, f.start, next(order), f) for f in found if f.end > f.start]
     heapify(queue)
-    chosen: list[F] = []
+    chosen: list[F] = []  # in text order, and none meets another: so the ends are in order too (BLD-C275)
     while queue:
         f = heappop(queue)[-1]
-        over = [c for c in chosen if f.start < c.end and c.start < f.end]
-        if not over:
-            chosen.append(f)
-        for part in parts(f, over) if over else ():
+        first = bisect_right(chosen, f.start, key=lambda c: c.end)
+        last = bisect_left(chosen, f.end, lo=first, key=lambda c: c.start)
+        if first == last:
+            chosen.insert(first, f)
+            continue
+        for part in parts(f, chosen[first:last]):
             heappush(queue, (rank(part), part.start - part.end, part.start, next(order), part))
-    return sorted(chosen, key=lambda f: f.start)
+    return chosen
 
 
 _WEB = re.compile(
