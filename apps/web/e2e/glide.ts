@@ -16,9 +16,10 @@ const WAITING = 0.001;
  * Slows every animation on the page tenfold, as DevTools' animation speed does, so a step taken while a glide runs
  * finds it still running. Both projects are Chrome. Call it before the sort: a press gives the glides `glidingRow`
  * left waiting their own rate back, and this listener must hear that press before the page's own, which is added when
- * a glide starts. So from the press on, the page and the checks meet the glide as it was before BLD-D043.
+ * a glide starts. So from the press on, the page and the checks meet the glide as it was before BLD-D043. What it
+ * returns sets the page's speed again: 1 is a person's (BLD-D044).
  */
-export async function slowGlides(page: Page): Promise<void> {
+export async function slowGlides(page: Page): Promise<(rate: number) => Promise<void>> {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Animation.enable");
   await cdp.send("Animation.setPlaybackRate", { playbackRate: 0.1 });
@@ -28,24 +29,32 @@ export async function slowGlides(page: Page): Promise<void> {
     };
     window.addEventListener("pointerdown", onPress, { capture: true });
   }, WAITING);
+  return async (playbackRate) => {
+    await cdp.send("Animation.setPlaybackRate", { playbackRate });
+  };
 }
 
 /**
  * Waits until a row of `list` glides at least 20 px from its place and says which one moves furthest. With `hit`, only
  * a row whose link is the element under its own centre counts, and from the frame it is read in the list's glides wait
  * for the press: the press comes a few round trips later, and on a busy machine the row had left the pointer by then,
- * even slowed tenfold (BLD-D043). So a press there lands on the link, however late it comes.
+ * even slowed tenfold (BLD-D043). So a press there lands on the link, however late it comes. With `from`, only a glide
+ * that many of its own milliseconds in counts.
  */
-export async function glidingRow(page: Page, list: string, { hit = true } = {}): Promise<Gliding> {
+export async function glidingRow(page: Page, list: string, { hit = true, from = 0 } = {}): Promise<Gliding> {
   const found = await page.waitForFunction(
-    ({ list, hit, waiting }) => {
+    ({ list, hit, from, waiting }) => {
       const rows = Array.from(document.querySelectorAll<HTMLElement>(`${list} [data-flip]`));
       let best: { id: string; x: number; y: number; d: number } | null = null;
       for (const row of rows) {
         const gliding = row
           .getAnimations()
           .some(
-            (a) => !(a instanceof CSSTransition) && !(a instanceof CSSAnimation) && a.playState === "running",
+            (a) =>
+              !(a instanceof CSSTransition) &&
+              !(a instanceof CSSAnimation) &&
+              a.playState === "running" &&
+              Number(a.currentTime) >= from,
           );
         const link = row.querySelector("a");
         const box = link?.getClientRects()[0];
@@ -65,7 +74,7 @@ export async function glidingRow(page: Page, list: string, { hit = true } = {}):
       }
       return best;
     },
-    { list, hit, waiting: WAITING },
+    { list, hit, from, waiting: WAITING },
     { timeout: 15_000 },
   );
   const row = await found.jsonValue();

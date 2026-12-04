@@ -7,6 +7,9 @@
  *
  * BLD-D039: finish() throws on an animation that never ends, so every place that ends a glide goes through
  * `finishGlide`, which leaves a loop (a skeleton's shimmer, a spinner) running.
+ *
+ * BLD-D044: a real pause() takes hold on the next frame, so a press also sets the time the glide is at; `clocked` is
+ * a stand-in with such a clock.
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
@@ -47,6 +50,35 @@ function glide(): Glide {
   };
   made.push(g);
   return g;
+}
+
+/** The stand-in with a clock. Like the real one, pause() is pending until the next frame and the glide runs on until
+ * then, and setting the current time completes a pending pause at once. */
+function clocked(at: number) {
+  const g = glide();
+  let time = at;
+  let pending = false;
+  g.pause.mockImplementation(() => {
+    g.playState = "paused";
+    pending = true;
+  });
+  return Object.defineProperty(
+    Object.assign(g, {
+      currentTime: at,
+      frame: (ms: number) => {
+        if (pending || g.playState === "running") time += ms;
+        pending = false;
+      },
+    }),
+    "currentTime",
+    {
+      get: () => time,
+      set: (t: number) => {
+        time = t;
+        pending = false;
+      },
+    },
+  );
 }
 
 function hold(...glides: Glide[]): Promise<void> {
@@ -99,6 +131,20 @@ describe("BLD-D038 yieldToInput (lib/motion/flip)", () => {
     expect(a.playState).toBe("paused");
     expect(a.finish).not.toHaveBeenCalled();
     expect(b.finish).not.toHaveBeenCalled();
+  });
+
+  it("BLD-D044, F-MOTION.rules/5: a press holds the glide at the time it is at, not where the next frame leaves it", () => {
+    const glides = [clocked(0), clocked(120)];
+    hold(...glides);
+    glides.forEach((g) => g.frame(16));
+    fire("pointerdown");
+    glides.forEach((g) => {
+      g.frame(16);
+      g.frame(16);
+    });
+    expect(glides.map((g) => g.currentTime)).toEqual([16, 136]);
+    expect(glides.map((g) => g.playState)).toEqual(["paused", "paused"]);
+    glides.forEach((g) => expect(g.finish).not.toHaveBeenCalled());
   });
 
   it("BLD-D038, F-MOTION.rules/5: click after pointerdown finishes after a 0 ms timer, not synchronously", async () => {
