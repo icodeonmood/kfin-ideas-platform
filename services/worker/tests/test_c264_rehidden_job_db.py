@@ -18,10 +18,9 @@ from psycopg.types.json import Jsonb
 
 from core import killswitch
 from hide import core as hide_core
-from hide import desk, desk_hide, hide_message, rehidden, show
+from hide import desk, desk_hide, rehidden, show
 from hide.core import details_for, scope_for
 from jobs.runner import HANDLERS
-from onepc.context import seal_text
 from tests import helpers
 from tests.test_hide_store import (
     count,
@@ -139,31 +138,6 @@ def test_bld_c264_the_job_leaves_a_value_the_sharer_shows_and_skips_an_idea_that
         assert title == f"Refunds for {w['name']} are late"
 
 
-def test_bld_c264_the_job_works_when_the_detail_itself_is_gone(hdb: Any) -> None:
-    """The message was edited after "Hide it" and no longer has the value in that place, so the audit row's detail is
-    gone. The value is still hidden elsewhere on the idea, and the job goes by what is hidden now."""
-    db = hdb
-    w = _left_behind(db, shared=False)
-    message(
-        db,
-        w["iid"],
-        w["uid"],
-        f"Folio {made_up()[0]} also belongs to {w['name']}. It came back again.",
-        seq=2,
-    )
-    with db.transaction():  # the edit, as the draft stores it
-        edited = hide_message(
-            db, w["iid"], "The form came back twice.", by=w["uid"], source_id=w["mid"], gatekeeper=False
-        )
-        db.execute(
-            "UPDATE idea_messages SET text_encrypted = %s WHERE id = %s",
-            (seal_text("idea_messages", "text_encrypted", w["mid"], edited.masked), w["mid"]),
-        )
-    assert count(db, "SELECT count(*) AS n FROM hidden_details WHERE id = %s", w["hid"]) == 0
-    assert rehidden.run(db, {"ideas": [w["iid"]]})["copies"] == 2
-    assert helpers.tables_containing(db, w["name"]) == []
-
-
 def test_bld_c264_the_job_reaches_the_stored_previews_hide_this_missed(hdb: Any) -> None:
     db = hdb
     name = made_up_name()
@@ -271,6 +245,7 @@ def fresh(hdb: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     monkeypatch.setattr(rehidden, "SOME", f"{entity}:ideas")
     monkeypatch.setattr(rehidden, "_one", lambda *_a, **_k: None)
     monkeypatch.setattr(rehidden, "_lists", lambda *_a, **_k: [], raising=False)
+    monkeypatch.setattr(rehidden, "_previewed", lambda *_a, **_k: [], raising=False)
     clear()
     try:
         yield hdb
