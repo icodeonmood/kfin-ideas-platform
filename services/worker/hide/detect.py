@@ -542,11 +542,12 @@ def _with_carried(
     from pii.detect import meeting
 
     grown: set[Found] = set()  # they can reach into the next sentence, and to the name in it
+    searched = {f.value for f in places}
     while places:
         rest: list[Found] = []
+        met: list[Found] = []
         whole: list[Found] = []
         pieces: set[Found] = set()
-        inner: list[Found] = []
         run_into = meeting(chosen)  # no place meets another, so what one takes is not there for the next
         for f in non_overlapping(places):
             over = run_into(f.start, f.end)
@@ -557,16 +558,14 @@ def _with_carried(
                 grown |= {replace(f, carried=False)} if over else set()
             elif f.kind == "name":
                 rest += _left_words(f, over)
-                # Inside a longer name the rules found, it hides the names beside it as it does alone (BLD-C274).
-                around = (
-                    c for c in over if c.kind == "name" and c.found_by == "patterns" and c.value != f.value
-                )
-                if any(c.start <= f.start and f.end <= c.end for c in around):
-                    inner.append(f)
+                # Where the rules found it, or a name it runs into, it hides the names beside it all the same. The more names
+                # our tables know, the more of them the rules find by themselves (BLD-C274, lane F).
+                if any(c.kind == "name" and c.found_by == "patterns" for c in over):
+                    met.append(f)
             else:
                 rest += _parts(f, over)
         chosen = non_overlapping([c for c in chosen if c not in pieces] + whole + rest)
-        added = [f for f in chosen if f.carried or f in grown] + inner
+        added = [f for f in chosen if f.carried or f in grown] + met
         # A folio or a phone is a detail whoever found it, and hides the names in its sentence. A carried name hides only
         # another name in our tables: the rules would also take "Groww" beside it, which is readable today.
         near = _outside(text, names_near(text, people(), [f for f in added if f.kind != "name"]), chosen)
@@ -574,10 +573,14 @@ def _with_carried(
         near = list(dict.fromkeys([*near, *_outside(text, known, chosen)]))
         chosen = non_overlapping(chosen + [replace(f, carried=True) for f in near])
         # The next save finds these names in every sentence, because this text then has a detail for each: so does this one.
-        # The names inside a longer one too, as for the next text (`names_in`).
+        # The names inside a longer one too, as for the next text (`names_in`). And those beside a carried name that the rules
+        # found by themselves, each once.
         values = {f.value: (f.kind, f.found_by) for f in near + rest}
+        beside = [f for f in known if f.value not in searched]
+        searched |= {f.value for f in known}
+        values |= {f.value: (f.kind, f.found_by) for f in beside}
         places = carried_finds(
-            text, {n: (f.kind, f.found_by) for f in near for n in names_in(f.value)} | values
+            text, {n: (f.kind, f.found_by) for f in near + beside for n in names_in(f.value)} | values
         )
     return sorted(chosen, key=lambda f: f.start)
 
