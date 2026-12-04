@@ -257,11 +257,12 @@ export const DraftPanel = forwardRef<PanelHandle, PanelProps>(function DraftPane
     openedForQuestions.current = true;
     setOpen(true);
   }, [phone, asking]);
-  // The window became a phone's with a box open: the sheet opens with it, in the same update, so the cursor can go in it.
+  // The window became a phone's with a box open, or a question waiting: the sheet opens with it, in the same update, so the
+  // cursor can go in it.
   const [drawnFor, setDrawnFor] = useState(phone);
   if (drawnFor !== phone) {
     setDrawnFor(phone);
-    if (phone && edit) setOpen(true);
+    if (phone && (edit || asking)) setOpen(true);
   }
   // "All 6 parts are in" only when every part shows a value or asks to be added; never because the run ended.
   const all = allIn(live);

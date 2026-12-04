@@ -502,6 +502,42 @@ describe("S1 Interview when the window crosses the phone's width (BLD-D047, L-DR
     });
   }
 
+  it("the cursor stays in the answer box, at the same place, with the phone's sheet open (WCAG 2.4.3)", async () => {
+    interviewRoute(() => ({ started: true, done: { often: "answered" }, ended: null }));
+    await mount({ draftId: DRAFT, flags: INTERVIEW, interviewPlace: STARTED });
+    const there = async (to: "phone" | "desk") => {
+      await turn(to);
+      expect(document.activeElement).toBe(answer());
+      expect(answer().closest("[hidden]")).toBeNull();
+    };
+    act(() => answer().focus());
+    await there("phone"); // nothing typed yet
+    typeInto(answer(), "About 40 times");
+    answer().setSelectionRange(6, 8);
+    await there("desk");
+    expect([answer().selectionStart, answer().selectionEnd]).toEqual([6, 8]);
+    // A sheet the person closed is open again when they come back to the phone from typing on the desk.
+    await there("phone");
+    act(() => button("Done")!.click());
+    expect(answer().closest("[hidden]")).not.toBeNull();
+    await turn("desk");
+    act(() => answer().focus());
+    await there("phone");
+  });
+
+  it("the cursor stays in another box, even after an answer moved it to the next question's", async () => {
+    interviewRoute(() => ({ started: true, done: { often: "answered" }, ended: null }));
+    await mount({ draftId: DRAFT, flags: INTERVIEW, interviewPlace: STARTED });
+    typeInto(answer(), "About 40 times");
+    await act(async () => button("Next question")!.click());
+    await settle();
+    expect(document.activeElement).toBe(answer());
+    const main = host.querySelector("textarea")!;
+    act(() => main.focus());
+    await turn("phone");
+    expect(document.activeElement).toBe(main);
+  });
+
   it("the question keeps its wording under an answer when the kind lands in between", async () => {
     let now = draft({ run: { id: "r-0", state: "running" } });
     route = (s) =>
