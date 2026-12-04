@@ -22,6 +22,8 @@ Logs carry IDs and counts only (non-negotiable 3).
 from __future__ import annotations
 
 import re
+import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -379,7 +381,7 @@ def label(
         if reason is None:
             reason = checked_sentence(
                 conn, code_reason(strength, shared, h.area, h.area == (idea.get("area") or ""))
-            ) or ("Close match: the same problem" if strength == "close" else "Related: a similar problem")
+            ) or plain_reason(strength)
         found.append(Found(h.uuid, strength, reason, h.score))
     found.sort(key=lambda f: (f.strength != "close", -f.score))
     return found[:MAX_MATCHES], ("judge" if labels is not None else "code")
@@ -398,9 +400,36 @@ def owner_codes(conn: Conn, code: str) -> set[str]:
     return {code, *(str(r["contributor_code"]) for r in rows)}
 
 
+def plain_reason(strength: Strength) -> str:
+    """The line with no words of either idea."""
+    return "Close match: the same problem" if strength == "close" else "Related: a similar problem"
+
+
+def _hide_now(conn: Conn, idea_uuid: str) -> Callable[[str], str] | None:
+    """Masks what is hidden on the idea at this moment, with hide's lock on it held until this transaction ends; None
+    when someone else holds that lock. Only tried, never waited for: by the time a match saves it holds rows of the
+    search index, and the check after Send takes hide's lock first and those rows second (BLD-C264)."""
+    from hide import core, desk  # hide is not loaded for the preview's users
+
+    key = str(uuid.UUID(str(idea_uuid)))
+    return desk.hidden_now(conn, key).mask if core.try_lock(conn, key) else None
+
+
+def _reasons_now(conn: Conn, idea_uuid: str, found: list[Found]) -> None:
+    """The judge read both ideas some seconds ago. A value hidden on either since then is masked in the reason; where
+    that cannot be checked without waiting, the plain line is kept."""
+    if not found:
+        return
+    own = _hide_now(conn, idea_uuid)
+    for f in found:
+        other = _hide_now(conn, f.uuid)
+        f.reason = other(own(f.reason)) if own and other else plain_reason(f.strength)
+
+
 def save(conn: Conn, idea_uuid: str, found: list[Found], found_while: FoundWhile) -> None:
     """Upsert the links (the first `found_while` is kept), drop the ones no longer found unless the person acted
     on them ("Keep mine separate", a merge request)."""
+    _reasons_now(conn, idea_uuid, found)
     for rank, f in enumerate(found, start=1):
         conn.execute(
             "INSERT INTO similar_links (idea_uuid, other_idea_uuid, strength, reason, rank, found_while) "
