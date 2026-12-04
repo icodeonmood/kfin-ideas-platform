@@ -388,8 +388,6 @@ def _with_carried(
     """`chosen` (what is found without carrying) and the carried places. A place found anyway stays as it was found. One
     the rules found a piece of ("Kiran" of "Kiran raxqzv") is hidden whole, and counts as found here. Where the assistant or
     the desk found a piece, theirs stays and the rest is hidden beside it, a name word by word."""
-    from pii.detect import left_over
-
     while places:
         rest: list[Found] = []
         for f in non_overlapping(places):
@@ -402,13 +400,7 @@ def _with_carried(
                 free = [(s, e) for s, e in words if all(e <= c.start or s >= c.end for c in over)]
                 rest += [Found(s, e, "name", text[s:e], f.found_by, carried=True) for s, e in free]
             else:
-                left = left_over(f.start, f.value, [(c.start, c.end) for c in over])
-                rest += [
-                    replace(f, start=s, end=e, value=value)
-                    for s, e, value in left
-                    # one or two digits would be hidden wherever they stand in the text
-                    if any(ch.isalpha() for ch in value) or sum(ch.isdigit() for ch in value) > 2
-                ]
+                rest += _parts(f, over)
         chosen = non_overlapping(chosen + rest)
         added = [f for f in chosen if f.carried]
         free = [(s, e) for s, e in people() if all(e <= c.start or s >= c.end for c in chosen)]
@@ -446,14 +438,26 @@ def to_utf16(text: str, offset: int) -> int:
 
 def non_overlapping(found: Iterable[Found]) -> list[Found]:
     """Highest priority first, then the longer span; in text order. What is left of a find beside a better one is hidden
-    too, each part as a find of its own: the address the assistant quoted with a phone in it (BLD-F119)."""
-    from pii.detect import left_over, settle
+    too (`_parts`)."""
+    from pii.detect import settle
 
-    def parts(f: Found, over: list[Found]) -> list[Found]:
-        left = left_over(f.start, f.value, [(c.start, c.end) for c in over])
-        return [replace(f, start=start, end=end, value=value) for start, end, value in left]
+    return settle(found, lambda f: PRIORITY.get(f.found_by, 9), _parts)
 
-    return settle(found, lambda f: PRIORITY.get(f.found_by, 9), parts)
+
+def _parts(f: Found, over: list[Found]) -> list[Found]:
+    """What is left of a find beside the better ones in `over`, each part as a find of its own: the address the assistant
+    quoted with a phone in it (BLD-F119)."""
+    from pii.detect import left_over
+
+    left = left_over(f.start, f.value, [(c.start, c.end) for c in over])
+    named = any(ch.isalpha() for _, _, value in left for ch in value)
+    return [
+        replace(f, start=start, end=end, value=value)
+        for start, end, value in left
+        # The "2" of "2 folios 4125557/89" is a count, and as a value it would be hidden all over the idea. The "12" of
+        # an address is a part of it.
+        if named or sum(ch.isdigit() for ch in value) > 2
+    ]
 
 
 def sentences(text: str) -> list[tuple[int, int]]:
