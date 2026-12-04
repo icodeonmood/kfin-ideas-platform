@@ -605,9 +605,10 @@ def name_left_over(at: int, value: str, over: Iterable[Span]) -> list[tuple[int,
     """`left_over` for what was read as a person's name. The English name model reads some web addresses with a number in
     them whole as one ("https://example.org/lookup?pan=…", for one PAN in seven), and what is left of it would hide the
     address from everyone else (BLD-F119). So an address is no piece. The names our tables know in one are ("Sunita%20Joshi",
-    "Sunita"), and a single word only with its capital."""
+    "Sunita"), and a single word only with its capital. An email beside a name makes it no address: ".com" is the email's."""
     better = list(over)
-    webs = [(at + s, at + e) for s, e in web_addresses(value)]
+    plain = "".join("x" if any(s <= i < e for s, e in better) else ch for i, ch in enumerate(value, at))
+    webs = [(at + s, at + e) for s, e in web_addresses(plain)]
     out = left_over(at, value, [*better, *webs])
     for a, b in webs:
         # Between the numbers in it: a name that ran over one would be cut again for good.

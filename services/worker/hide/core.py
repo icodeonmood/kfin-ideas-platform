@@ -177,7 +177,8 @@ def known_values(
     conn: Conn, idea_uuid: str, extra_tags: set[str] | None = None
 ) -> dict[str, tuple[str, str]]:
     """Values hidden on this idea by a reviewer or the gatekeeper (and `extra_tags`), to hide again wherever they
-    appear: value -> (kind, found_by). Read from the vault; never leaves the worker."""
+    appear: value -> (kind, found_by). With a name the rules found, the full names in it (`detect.names_in`). Read from
+    the vault; never leaves the worker."""
     rows = conn.execute(
         "SELECT DISTINCT vault_tag, kind, found_by FROM hidden_details WHERE idea_uuid = %s AND vault_tag IS NOT NULL "
         "AND state = 'hidden' AND (found_by IN ('reviewer', 'gatekeeper') OR vault_tag = ANY(%s::text[]))",
@@ -193,6 +194,9 @@ def known_values(
             found_by = "reviewer" if r["found_by"] == "reviewer" else str(r["found_by"])
             if value and (value not in out or found_by == "reviewer"):
                 out[value] = (str(r["kind"]), found_by)
+    for value, hidden in list(out.items()):
+        for name in detect.names_in(value) if hidden == ("name", "patterns") else ():
+            out.setdefault(name, hidden)
     return out
 
 
@@ -276,7 +280,7 @@ def _hidden_by_a_text(conn: Conn, idea_uuid: str, tags: set[str]) -> set[str]:
 def carried_values(conn: Conn, idea_uuid: str, by: str, here: list[dict[str, Any]] | None = None) -> Carried:
     """What `by` hid in their texts on this idea, to hide in the text they save now (BLD-C265): what they chose to hide,
     whatever it is, and the names only the rules found that are a given name and a surname in our tables
-    (`detect.in_name_tables`). Not what they show now. `here`: the details this text already has for values carried into
+    (`detect.in_name_tables`, `detect.names_in`). Not what they show now. `here`: the details this text already has for values carried into
     it, which stay whatever happened to the text they came from. What the desk or the gatekeeper hid is `known_values`."""
     here = here or []
     entity, rows = f"idea:{idea_uuid}", []
@@ -294,18 +298,20 @@ def carried_values(conn: Conn, idea_uuid: str, by: str, here: list[dict[str, Any
     chosen: list[str] = []
     typed: dict[str, list[str]] = defaultdict(list)  # a name of one word, as it stands in each place
     for r in [*here, *(r for r in rows if r["state"] == "hidden" and str(r["id"]) not in stay)]:
-        rid, value = str(r["id"]), real.get(str(r["vault_tag"]))
-        if not value:
+        rid, whole = str(r["id"]), real.get(str(r["vault_tag"]))
+        if not whole:
             continue
-        if rid not in stay and (
-            showing.is_shown(value) or not (rid in choices or detect.in_name_tables(value))
-        ):
-            continue
-        if rid in choices:
-            chosen.append(value)
-        if r["kind"] == "name" and len(value.split()) == 1:
-            typed[value].append(_words_at(conn, idea_uuid, r))
-        values.setdefault(value, (str(r["kind"]), str(r["found_by"])))
+        hidden = (str(r["kind"]), str(r["found_by"]))
+        keep = rid in stay or (
+            not showing.is_shown(whole) and (rid in choices or detect.in_name_tables(whole))
+        )
+        names = detect.names_in(whole, showing.shown.values()) if hidden == ("name", "patterns") else []
+        for value in [whole, *names] if keep else names:
+            if rid in choices:
+                chosen.append(value)
+            if hidden[0] == "name" and len(value.split()) == 1:
+                typed[value].append(_words_at(conn, idea_uuid, r))
+            values.setdefault(value, hidden)
     values = {_form(v, typed.get(v)): hidden for v, hidden in values.items()}
     return Carried(values, tuple(chosen), showing.shown)
 
