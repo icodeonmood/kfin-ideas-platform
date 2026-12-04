@@ -898,6 +898,71 @@
   box-shadow: none;
 }
 
+/* Tell it's and Check it's bar, with the steps in it (WCAG 1.4.10, BLD-D048). It goes by its own width, because the side bar
+   beside it can be open at any window width. The step names give way first, on two lines each, then the save status. One
+   line needs 853px with the usual status, and 785 with the parts closer together, which fits an 880px window beside a
+   scrollbar. Narrower still it is two lines: the steps beside the title, then the status and "Save and close" at the right.
+   It is 88px tall then, which is where Check it's parts stick. Edit's bar has no steps; its own line wraps inside it. */
+@media (min-width: 640.02px) {
+  .tbar {
+    container: tbar / inline-size;
+  }
+
+  .tbar-in:has(.tsteps) {
+    display: grid;
+    grid-template-columns: max-content minmax(min-content, 1fr) auto max-content;
+  }
+
+  .tbar-in:has(.tsteps) .saved {
+    white-space: normal;
+  }
+
+  @container tbar (max-width: 852.98px) {
+    .tbar-in:has(.tsteps) {
+      gap: 0 12px;
+    }
+
+    .tsteps-nodes {
+      gap: 8px;
+    }
+
+    .tsteps-nodes li + li::before {
+      width: 8px;
+    }
+  }
+
+  @container tbar (max-width: 755.98px) {
+    .tbar-in:has(.tsteps) {
+      grid-template-columns: max-content minmax(min-content, 1fr) max-content;
+      grid-template-rows: 28px minmax(44px, auto);
+      padding-block: 8px;
+    }
+
+    .tbar-in .tsteps {
+      grid-column: 2 / -1;
+    }
+
+    .tsteps-nodes li + li::before {
+      width: 14px;
+    }
+
+    .tbar-in:has(.tsteps) .saved {
+      grid-column: 1 / 3;
+    }
+  }
+
+  /* The side bar open by hand beside a narrow page: the title goes, as on a phone */
+  @container tbar (max-width: 455.98px) {
+    .tbar-in:has(.tsteps) .tbar-t {
+      display: none;
+    }
+
+    .tbar-in .tsteps {
+      grid-column: 1 / -1;
+    }
+  }
+}
+
 .saved {
   display: inline-flex;
   align-items: center;

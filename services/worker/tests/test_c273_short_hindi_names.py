@@ -34,10 +34,10 @@ def test_bld_c273_a_name_of_two_characters_is_hidden_with_the_part_that_was_foun
 
 
 def test_bld_c273_the_small_words_round_a_name_are_never_a_value() -> None:
-    """Every word of the table that ends a name in Hindi, beside a name in our tables and with the assistant quoting any of
-    it. What it finds is hidden in everyone's texts on the idea, and "ने" would be hidden there."""
+    """Every word of the table that ends a name in Hindi, but "कुमारी", beside a name in our tables and with the assistant
+    quoting any of it. What it finds is hidden in everyone's texts on the idea, and "ने" would be hidden there."""
     given, surnames = _deva_lexicon()
-    words = sorted(_deva_stop() - given - surnames)
+    words = sorted(_deva_stop() - given - surnames - {"कुमारी"})
     assert {"ने", "को", "से", "का", "की", "के"} <= set(words)
     for w in words:
         for text in (f"सुनीता जोशी {w} 9876543210", f"{w} सुनीता झा 9876543210", f"जय {w} जोशी 9876543210"):
@@ -67,3 +67,19 @@ def test_bld_c273_a_short_word_that_is_no_part_of_the_name_stays_readable(text: 
     reads = text.replace("जोशी", "[जोशी]").replace("9876543210", "[9876543210]")
     assert hidden(text, quote="जोशी") == reads
     assert hidden(text, known="जोशी") == reads
+
+
+@pytest.mark.parametrize("name", ["सुनीता कुमारी", "मीना कुमारी"])
+def test_bld_c273_kumari_is_a_last_name_too(name: str) -> None:
+    """It ends a name as "Miss" (कुमारी वसुधा), and stands last in many. Quoted with the number, it is hidden (lane B)."""
+    first, last = name.split()
+    text = f"{name}, 9876543210 से फोन किया।"
+    assert hidden(text, quote=f"{name}, 9876543210") == f"[{first}] [{last}], [9876543210] से फोन किया।"
+
+
+@pytest.mark.parametrize("day", ["आज", "कल"])
+def test_bld_c273_today_and_yesterday_before_a_last_name_are_no_first_name(day: str) -> None:
+    """ "आज जोशी जी ने 98…10 से फोन किया" is how a call note starts (lane B)."""
+    text = f"{day} जोशी ने 9876543210 से फोन किया।"
+    reads = f"{day} [जोशी] ने [9876543210] से फोन किया।"
+    assert hidden(text) == hidden(text, quote="जोशी") == hidden(text, known="जोशी") == reads

@@ -14,11 +14,12 @@ included, is scanned.
 
 The same policy is applied once more where the line is written (`line_handler`, BLD-A261), so a record with `fields`
 that a library or other code made without `Log` is checked too. A record without `fields` keeps that it was logged,
-never its words.
+never its words. A line that can't be written leaves one fixed line on stderr in UAT and prod (BLD-A265).
 """
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import logging
@@ -59,11 +60,14 @@ def _clean(fields: dict[Any, Any]) -> tuple[dict[str, Any], list[Any]]:
                 dropped.append(key)
             else:
                 out[key] = value
-        elif isinstance(value, list | tuple) and all(isinstance(v, str | int) for v in value):
-            if any(isinstance(v, str) and value_patterns(v) for v in value):
-                dropped.append(key)
+        elif isinstance(value, list | tuple):
+            items = list(value)
+            if all(
+                isinstance(v, str | int) and not (isinstance(v, str) and value_patterns(v)) for v in items
+            ):
+                out[key] = items
             else:
-                out[key] = list(value)
+                dropped.append(key)
         else:
             dropped.append(key)  # nested structures could hide text; log their IDs instead
     return out, dropped
@@ -74,34 +78,33 @@ def _said(dropped: list[Any]) -> list[str]:
 
 
 class _Policy(logging.Filter):
-    """The log policy for every record with `fields`, whoever made it (BLD-A261). One that `Log` made passes as it is.
+    """The log policy for every record with `fields`, whoever made it (BLD-A261). The line of one that `Log` made stays
+    the same.
 
     In dev and test a refused record raises where it was logged. In UAT and prod what is refused is left out and
-    counted, never named: other code's field names can be anything. It never raises there, and it changes a copy, so
-    another handler still gets the record as it was."""
+    counted, never named: other code's field names can be anything. It never raises there. The record is read once, and
+    what was checked is what is written (BLD-A265): a copy, so another handler still gets the record as it was."""
 
     def filter(self, record: logging.LogRecord) -> bool | logging.LogRecord:
         if not hasattr(record, "fields"):
             return True
-        event = "log.event_dropped"
+        event, why = "log.event_dropped", "log event must be a dotted snake_case name"
         clean: dict[str, Any] = {}
         dropped: list[Any] = []
-        why = "log event must be a dotted snake_case name"
         try:
-            if event_name_ok(record.getMessage()):
+            said = record.getMessage()
+            if event_name_ok(said):
                 fields = record.fields
                 clean, dropped = _clean(fields) if isinstance(fields, dict) else ({}, ["fields"])
-                if not dropped:
-                    return True
-                event, why = record.getMessage(), f"log fields refused: {_said(dropped)}"
+                event, why = said, f"log fields refused: {_said(dropped)}" if dropped else ""
         except Exception:  # its arguments don't fit its message, or its fields can't be read
             event, clean, dropped, why = "log.event_dropped", {}, [], "log record can't be read"
-        if _strict():
+        if why and _strict():
             raise LogPolicyError(why)
-        safe = copy.copy(record)
-        safe.msg, safe.args = event, ()
-        safe.fields = {**clean, "refused_count": len(dropped)} if dropped else {}
-        return safe
+        checked = copy.copy(record)
+        checked.msg, checked.args = event, ()
+        checked.fields = {**clean, "refused_count": len(dropped)} if dropped else clean
+        return checked
 
 
 class _JsonFormatter(logging.Formatter):
@@ -156,9 +159,24 @@ class Log:
 _configured = False
 
 
+NOT_WRITTEN = '{"level":"error","logger":"core.logging","event":"log.line_not_written"}\n'
+
+
+class _LineHandler(logging.StreamHandler[Any]):
+    def handleError(self, record: logging.LogRecord) -> None:
+        """A line could not be written: the output failed, or a value in it can't be encoded. Python's own report
+        prints the record's message and arguments, and the error being handled at that moment, which can quote a row
+        (non-negotiable 3, BLD-A265). In UAT and prod stderr gets this one line, with nothing from the record."""
+        if _strict():
+            super().handleError(record)
+            return
+        with contextlib.suppress(Exception):  # no stderr, or it can't be written either: the caller goes on
+            sys.stderr.write(NOT_WRITTEN)
+
+
 def line_handler(stream: Any) -> logging.Handler:
     """The handler that writes our lines, with the policy on it: the only place that makes one."""
-    handler = logging.StreamHandler(stream)
+    handler = _LineHandler(stream)
     handler.addFilter(_Policy())
     handler.setFormatter(_JsonFormatter())
     return handler

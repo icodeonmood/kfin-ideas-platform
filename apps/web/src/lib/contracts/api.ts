@@ -1144,12 +1144,13 @@ export interface ReviewerSimilar {
 /** L-MERGE.effects/3: an idea merged into this one (through the whole `merged_into` chain), under its sharer's
  * first name: its parts with the answers its sharer sent, its words and its files, gated as the lead's are. */
 export interface ReviewerContribution {
-  idea_id: string;
+  id: string; // the merged idea's own id: "Hide this" goes to it (BLD-B295)
+  idea_id: string | null; // null: a draft merged in, which never got a reference (L-MERGE.request/5)
   title: string;
   into: string; // the idea it joined: this one, or one merged into it
   merged_at: IsoDate | null;
   sharer: DeskPerson;
-  label: string; // "Ravi’s idea, IDEA-2026-001412"
+  label: string; // "Ravi’s idea, IDEA-2026-001412", or "Ravi’s idea" when it has no reference
   parts: ReviewerPart[];
   files: ReviewerArtefact[]; // kind "file" only
   own_words: ReviewerOwnWords[];

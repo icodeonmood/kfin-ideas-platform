@@ -320,6 +320,8 @@ export function useRequest(
   item: InboxEntry | null,
   onAnswered: (item: InboxEntry) => void | Promise<void>,
   onNext: () => void,
+  /** An answer button was pressed: the reader counts the item as chosen. */
+  onUse?: () => void,
 ): RequestView | null {
   const requestId = item?.kind === "teamup_request" ? item.body.request_id : undefined;
   const [req, setReq] = useState<Request | null>(null);
@@ -489,6 +491,7 @@ export function useRequest(
             className={btnClass(b.style)}
             disabled={busy}
             onClick={(e) => {
+              onUse?.();
               if (b.answer === "decline") {
                 focusTo.current = "reason";
                 setDeclining(true);

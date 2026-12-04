@@ -7,7 +7,9 @@
  * Fixtures: synthetic people from `make seed` (never the pack's demo cast, non-negotiable 11). A test makes its
  * person a One straight in the dev database the way the worker reads it (`ones`, `one_number_history`, and for the
  * moment a carried-out `tier_up` with its `one_glow_ups` row), and removes it after itself; settings rows are put
- * back as they were. Each Playwright worker takes its own person, so parallel tests never share one.
+ * back as they were. Each Playwright worker takes its own people, so parallel tests never share one, and ones.spec.ts
+ * has its own part of the synthetic HR file (BLD-G016): `signInFresh` goes down from SYN-00200, six people a worker, and
+ * stays above SYN-00129 for up to 11 workers; `someoneElse` has SYN-00060 to SYN-00099, ones.spec.ts SYN-00100 to 00129.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -51,7 +53,7 @@ function syntheticPeople(): Synthetic[] {
     .map((line) => line.split(","))
     .map(([emp, name, email]) => ({ emp: emp!, name: name!, email: email! }))
     .filter((p) => Number(p.emp.slice(4)) >= 60)
-    .sort((a, b) => b.emp.localeCompare(a.emp)); // from the top, away from the old Ones suite's picks
+    .sort((a, b) => b.emp.localeCompare(a.emp)); // from the top, away from the people ones.spec.ts picks
 }
 
 type Me = { id: string; name: string; emp: string };
@@ -169,13 +171,18 @@ async function keepSettings(userId: string): Promise<() => Promise<void>> {
   };
 }
 
-/** Another person, not a One, to hold a number the test then asks for. */
-async function someoneElse(not: string): Promise<string> {
-  const [row] = await sql<{ id: string }>(
-    "SELECT id FROM users WHERE active AND id <> $1 AND id NOT IN (SELECT user_id FROM ones) ORDER BY random() LIMIT 1",
-    [not],
+/** Another person, not a One, to hold a number the test then asks for: one of three this worker keeps for it, whom no
+ * test signs in as. Anyone at random could be the person another test had just signed in as (BLD-G016). */
+async function someoneElse(info: TestInfo): Promise<string> {
+  const held = syntheticPeople()
+    .filter((p) => Number(p.emp.slice(4)) < 100)
+    .slice(info.parallelIndex * 3, info.parallelIndex * 3 + 3);
+  const { id } = await row<{ id: string }>(
+    "SELECT id FROM users WHERE active AND lower(email) = ANY($1) AND id NOT IN (SELECT user_id FROM ones) " +
+      "ORDER BY email LIMIT 1",
+    [held.map((p) => p.email.toLowerCase())],
   );
-  return row!.id;
+  return id;
 }
 
 /** The accessible names of what has focus, one Tab after another (V-ACC.visual/11, F-A11Y). */
@@ -315,7 +322,7 @@ test.describe("S-ONE, a One's dashboard", () => {
   }, info) => {
     const me = await signInFresh(page, info);
     one = await makeOne(me.id, { tier: 1 });
-    other = await makeOne(await someoneElse(me.id), { tier: 1 });
+    other = await makeOne(await someoneElse(info), { tier: 1 });
     await page.goto("/one");
     const field = page.getByRole("textbox", { name: "Number you'd like" });
     const save = page.getByRole("button", { name: "Save my number" });

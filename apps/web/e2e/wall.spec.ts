@@ -569,13 +569,26 @@ test.describe("S-WALL on the 1% Club seed", () => {
       items: { id: string; title: string; summary: string }[];
     };
     const onWall = [...kindling.flatMap((s) => s.items), ...justIn.items];
-    const html = await page.content();
     const payload = JSON.stringify({ kindling, justIn });
+    // The page as it opens, then with every row of Just in drawn. It opens with three rows on a phone and five on a desk,
+    // and the other tests' ideas can fill those.
+    const opened = await page.content();
+    const rows = page.locator(".wl-jin [data-row]:visible");
+    const more = page.getByRole("button", { name: /^Show \d+ more$/ });
+    while (await more.isVisible()) {
+      const shown = await rows.count();
+      await expect(async () => {
+        if ((await rows.count()) === shown) await more.click({ timeout: 2_000 });
+        await expect.poll(() => rows.count(), { timeout: 2_000 }).toBeGreaterThan(shown);
+      }).toPass({ timeout: 15_000 });
+    }
+    const all = await page.content();
     let checked = 0;
     let drawn = 0;
     for (const key of Object.keys(OWN_WORDS) as IdeaKey[]) {
       const words = OWN_WORDS[key]!;
-      expect(html, `${key}'s own words in the page`).not.toContain(words);
+      expect(opened, `${key}'s own words in the page`).not.toContain(words);
+      expect(all, `${key}'s own words in the page with every row`).not.toContain(words);
       expect(payload, `${key}'s own words from the Wall's API`).not.toContain(words);
       const idea = await seededIdea(key);
       const item = onWall.find((i) => i.id === idea.ref);
@@ -583,8 +596,8 @@ test.describe("S-WALL on the 1% Club seed", () => {
       // What the Wall carries is the short summary everyone sees, and the title
       expect(item.summary).toBe(idea.summary);
       checked++;
-      // The API read above asks for 50; the page draws fewer at first (a phone shows fewer rows before "Show 5
-      // more"), so only a row the page has drawn is checked for its link
+      // Kindling draws three ideas a stage, so a seeded one there can be out of sight: a row the page has drawn is checked
+      // for its link
       const link = page.getByRole("link", { name: new RegExp(`^${esc(idea.title)}`) });
       if ((await link.count()) > 0) {
         await expect(link.first()).toBeVisible();
