@@ -7,7 +7,16 @@
  * with the declaration and Submit (L-SUBMIT.pre, L-SUBMIT.send). Parts 3 to 5 are in similar.tsx, proof.tsx, fix.tsx.
  */
 import Link from "next/link";
-import { forwardRef, useId, useState, type ReactNode } from "react";
+import {
+  forwardRef,
+  useId,
+  useRef,
+  useState,
+  type Dispatch,
+  type KeyboardEvent,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
 
 import { IconTick } from "@/components/shell/icons";
 import { Button, buttonClass } from "@/components/ui/button";
@@ -15,6 +24,7 @@ import { ChoiceChips, MultiChips } from "@/components/ui/chips";
 import { FieldMsg } from "@/components/ui/field";
 import { labelOnce } from "@/lib/compose/hidden";
 import type { Brings, ConfigResponse, FileItem, SendViewResponse, SortingResponse } from "@/lib/contracts";
+import { useKeepCursor } from "@/lib/keep-cursor";
 
 import { CHECK_COPY, type PartNo } from "./copy";
 
@@ -63,6 +73,13 @@ export const PartFrame = forwardRef<
 
 type WordKey = "title" | "summary" | "often";
 
+/** A line being changed: what stands in its box, the line as it was when the person opened it ("Hide it" can mask it
+ * meanwhile, BLD-C264), and why it was not saved. One thing, so all of it goes together. Check it keeps these above its
+ * phone and desk layouts, so a width change loses nothing typed (BLD-D047). */
+export type LineEdit = { text: string; opened: string; error: string | null };
+export type LineEdits = Partial<Record<WordKey, LineEdit>>;
+type SetLineEdits = Dispatch<SetStateAction<LineEdits>>;
+
 export function WordsBody({
   values,
   attached,
@@ -72,6 +89,7 @@ export function WordsBody({
   hidden,
   phone = false,
   readOnly = false,
+  edits: kept,
 }: {
   values: Record<WordKey, string>;
   attached: FileItem[];
@@ -85,7 +103,11 @@ export function WordsBody({
   phone?: boolean;
   /** A draft merged into another idea (BLD-C155): the words as they are, with nothing to change. */
   readOnly?: boolean;
+  /** The lines being changed, kept by the screen; without it they are kept here. */
+  edits?: [LineEdits, SetLineEdits];
 }) {
+  const own = useState<LineEdits>({});
+  const [edits, setEdits] = kept ?? own;
   return (
     <div className="ck-words">
       <EditLine
@@ -93,6 +115,8 @@ export function WordsBody({
         label={C.words.title}
         value={values.title}
         onSave={onSave}
+        edit={edits.title}
+        setEdits={setEdits}
         serverError={errors.title}
         title
         phone={phone}
@@ -103,6 +127,8 @@ export function WordsBody({
         label={C.words.summary}
         value={values.summary}
         onSave={onSave}
+        edit={edits.summary}
+        setEdits={setEdits}
         serverError={errors.summary}
         phone={phone}
         readOnly={readOnly}
@@ -112,6 +138,8 @@ export function WordsBody({
         label={C.words.often}
         value={values.often}
         onSave={onSave}
+        edit={edits.often}
+        setEdits={setEdits}
         phone={phone}
         readOnly={readOnly}
       />
@@ -150,6 +178,8 @@ function EditLine({
   label,
   value,
   onSave,
+  edit,
+  setEdits,
   serverError,
   title,
   phone = false,
@@ -159,36 +189,40 @@ function EditLine({
   label: string;
   value: string;
   onSave(key: WordKey, value: string): Promise<boolean>;
+  edit: LineEdit | undefined;
+  setEdits: SetLineEdits;
   serverError?: string;
   title?: boolean;
   phone?: boolean;
   readOnly?: boolean;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(value);
-  /** The line as it was when the person opened it: "Hide it" can mask it meanwhile (BLD-C264). */
-  const [opened, setOpened] = useState(value);
-  const [localError, setError] = useState<string | null>(null);
-  const error = localError ?? serverError ?? null;
+  const error = edit?.error ?? serverError ?? null;
   const [busy, setBusy] = useState(false);
+  /** "Change" was pressed here: only then does the box take the cursor as it opens. */
+  const [pressed, setPressed] = useState(false);
   const id = useId();
 
+  const open = () => {
+    setPressed(true);
+    setEdits((all) => ({ ...all, [k]: { text: value, opened: value, error: null } }));
+  };
+  const change = (next: Partial<LineEdit>) =>
+    setEdits((all) => {
+      const line = all[k];
+      return line ? { ...all, [k]: { ...line, ...next } } : all;
+    });
+  const close = () => setEdits((all) => ({ ...all, [k]: undefined }));
   const save = async () => {
-    const v = text.trim();
-    if (k === "title" && (v.length < 1 || v.length > 70)) return setError(C.words.titleNeeded);
-    if (k === "summary" && !v) return setError(C.words.summaryNeeded);
-    if (v === value.trim() || v === opened.trim()) {
-      setEditing(false);
-      setError(null);
-      return;
-    }
+    if (!edit) return;
+    const v = edit.text.trim();
+    if (k === "title" && (v.length < 1 || v.length > 70)) return change({ error: C.words.titleNeeded });
+    if (k === "summary" && !v) return change({ error: C.words.summaryNeeded });
+    if (v === value.trim() || v === edit.opened.trim()) return close();
     setBusy(true);
     const ok = await onSave(k, v);
     setBusy(false);
-    if (ok) {
-      setEditing(false);
-      setError(null);
-    } else setError(C.failed);
+    if (ok) close();
+    else change({ error: C.failed });
   };
 
   return (
@@ -198,50 +232,18 @@ function EditLine({
           {label}
         </p>
       )}
-      {editing ? (
+      {edit ? (
         <div className="ck-w-edit">
-          {k === "summary" ? (
-            <textarea
-              className="fld textarea"
-              aria-label={label}
-              rows={4}
-              autoFocus
-              value={text}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? `${id}-m` : undefined}
-              onChange={(e) => setText(e.target.value)}
-              onBlur={() => void save()}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  setText(value);
-                  setEditing(false);
-                  setError(null);
-                }
-              }}
-            />
-          ) : (
-            <input
-              className="fld"
-              aria-label={label}
-              autoFocus
-              value={text}
-              maxLength={k === "title" ? 70 : 200}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? `${id}-m` : undefined}
-              onChange={(e) => setText(e.target.value)}
-              onBlur={() => void save()}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  void save();
-                } else if (e.key === "Escape") {
-                  setText(value);
-                  setEditing(false);
-                  setError(null);
-                }
-              }}
-            />
-          )}
+          <LineBox
+            k={k}
+            label={label}
+            text={edit.text}
+            errorId={error ? `${id}-m` : undefined}
+            onOpen={pressed}
+            onText={(text) => change({ text })}
+            onSave={() => void save()}
+            onCancel={close}
+          />
           {busy ? <span className="spin" aria-hidden="true" /> : null}
         </div>
       ) : (
@@ -259,11 +261,7 @@ function EditLine({
               type="button"
               className="tb blue ck-chg"
               aria-describedby={error ? `${id}-m` : undefined}
-              onClick={() => {
-                setText(value);
-                setOpened(value);
-                setEditing(true);
-              }}
+              onClick={open}
             >
               {C.words.changePhone}
               <span className="vh"> {C.words.changeWhat[k]}</span>
@@ -274,11 +272,7 @@ function EditLine({
               className="ck-pen"
               aria-label={C.words.change[k]}
               aria-describedby={error ? `${id}-m` : undefined}
-              onClick={() => {
-                setText(value);
-                setOpened(value);
-                setEditing(true);
-              }}
+              onClick={open}
             >
               <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <path
@@ -295,6 +289,51 @@ function EditLine({
       )}
       {error ? <FieldMsg id={`${id}-m`}>{error}</FieldMsg> : null}
     </div>
+  );
+}
+
+/** The box of a line being changed: Enter or leaving it saves the line (in "what happens" Enter is a new line), Escape
+ * drops what was typed. */
+function LineBox({
+  k,
+  label,
+  text,
+  errorId,
+  onOpen,
+  onText,
+  onSave,
+  onCancel,
+}: {
+  k: WordKey;
+  label: string;
+  text: string;
+  errorId: string | undefined;
+  onOpen: boolean;
+  onText(text: string): void;
+  onSave(): void;
+  onCancel(): void;
+}) {
+  const box = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  useKeepCursor(box, `line:${k}`, onOpen);
+  const shared = {
+    "aria-label": label,
+    value: text,
+    "aria-invalid": errorId ? true : undefined,
+    "aria-describedby": errorId,
+    onChange: (e: { target: { value: string } }) => onText(e.target.value),
+    onBlur: onSave,
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.key === "Escape") onCancel();
+      else if (e.key === "Enter" && k !== "summary") {
+        e.preventDefault();
+        onSave();
+      }
+    },
+  };
+  return k === "summary" ? (
+    <textarea {...shared} ref={box} className="fld textarea" rows={4} />
+  ) : (
+    <input {...shared} ref={box} className="fld" maxLength={k === "title" ? 70 : 200} />
   );
 }
 
@@ -527,6 +566,8 @@ export function HelpersBody({
   error: string | null;
 }) {
   const id = useId();
+  const box = useRef<HTMLInputElement>(null);
+  useKeepCursor(box, "helpers");
   return (
     <div className="ck-helpers">
       <MultiChips
@@ -543,6 +584,7 @@ export function HelpersBody({
           {C.helpers.ownPlaceholder}
         </span>
         <input
+          ref={box}
           className="fld"
           type="text"
           maxLength={HELPERS_MAX}
