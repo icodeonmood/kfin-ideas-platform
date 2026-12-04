@@ -396,7 +396,7 @@ async function sortAndSend(w: Walk, page: Page, form: Form): Promise<string> {
     await w.step(page, "the rest of the list follows", async () => {
       await page.getByRole("button", { name: "Someone from tech", exact: true }).click();
       await listFollows(w, page, form, "a helper is picked", { row: "Who would help", says: /^Who would help: .*tech/i });
-      await page.getByRole("textbox", { name: /^Paste a link, or attach files/ }).fill("https://status.kfintech.example/refunds");
+      await page.getByRole("textbox", { name: /Paste a link, or attach files/ }).fill("https://status.kfintech.example/refunds");
       await page.getByRole("button", { name: "Add a link" }).click();
       await listFollows(w, page, form, "a link is added", { row: "Proof", says: /^Proof: 1 link \[ok\]$/ });
       const chooser = page.waitForEvent("filechooser");
