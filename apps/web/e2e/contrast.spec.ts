@@ -36,7 +36,7 @@ async function ground(page: Page, css: string): Promise<string> {
 const NO_WORDS = `#main, #main *, #main *::before, #main *::after {
   color: transparent !important; -webkit-text-fill-color: transparent !important;
   text-decoration-color: transparent !important; text-shadow: none !important; transition: none !important; }`;
-const ONLY_LIGHT = ".shell > :not(.amb) { visibility: hidden !important; }";
+const ONLY_LIGHT = ".shell > :not(.amb) { opacity: 0 !important; transition: none !important; }";
 
 /** In the page: the picture's pixels, and WCAG's contrast between two colours. */
 const TOOLS = `(() => {
@@ -84,7 +84,15 @@ type Tools = {
   pixels(png: string): Promise<ImageData>;
   middle(picture: ImageData, left: number, top: number, right: number, bottom: number): Rgb;
 };
-type Line = { key: string; ink: Rgb; alpha: number; least: number; words: Range; was: DOMRect; parts: number[][] };
+type Line = {
+  key: string;
+  ink: Rgb;
+  alpha: number;
+  least: number;
+  words: Range;
+  was: DOMRect;
+  parts: number[][];
+};
 type Global = typeof globalThis & { contrastTools: Tools; linesRead: Line[] };
 
 /** The lines of text in the window under 4.5:1 (3:1 for large ones), each with its worst figure. A line counts where
