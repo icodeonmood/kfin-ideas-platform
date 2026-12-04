@@ -360,7 +360,9 @@ test.describe("S-04B, WCAG 1.4.3: the conversation never shows through the lines
     await reads(page, { width: 360, height: 800 });
     const under = await page
       .locator(".cdock .vnotice")
-      .evaluate((el) => el.closest(".prompt")!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom);
+      .evaluate(
+        (el) => el.closest(".prompt")!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom,
+      );
     expect(under, "room under the voice note's line, inside the box (BLD-D050)").toBeGreaterThanOrEqual(12);
 
     await resizeTo(page, { width: 360, height: 800 });
