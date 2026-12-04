@@ -1,0 +1,40 @@
+import json
+import sys
+
+old, new = ([json.loads(x) for x in open(p, encoding="utf-8")] for p in sys.argv[1:3])
+VALUES = ["Sunita Joshi", "Farhan Qureshi", "Kiran Raxqzv", "Asha", "1234567/89", "7654321/12"]
+count = lambda text, v: text.lower().count(v.lower())  # noqa: E731
+assert len(old) == len(new)
+less, more, steps, parted, examples = 0, 0, 0, 0, []
+for a, b in zip(old, new, strict=True):
+    for i, (x, y) in enumerate(zip(a["steps"], b["steps"], strict=True)):
+        assert (x["op"], x["slot"], x["text"]) == (y["op"], y["slot"], y["text"])
+        steps += 1
+        if x["op"] in ("desk", "hide") and x["did"] and not y["did"]:
+            parted += 1  # pressed before, nothing to press on after: the two are no longer the same story
+            examples.append(("parted", a["case"], i))
+            break
+        bad = [
+            (k, v)
+            for k, t in [*x["seen"].items(), ("title", x["title"])]
+            for v in VALUES
+            if count(y["seen"].get(k, y["title"]) if k != "title" else y["title"], v) > count(t, v)
+        ]
+        if bad:
+            less += 1
+            examples.append((bad, a["case"], i))
+            break
+        more += x["seen"] != y["seen"]
+print(f"{len(old)} stories, {steps} presses compared | a press where something is LESS hidden after: {less} stories")
+print(f"presses where more is hidden: {more} | stories that parted (a press had nothing left to act on): {parted}")
+for label, rows in (("before", old), ("after", new)):
+    texts = sum(len(r["same_again"]) for r in rows)
+    print(f"{label}: saved again word for word, a different copy: {sum(not v for r in rows for v in r['same_again'].values())} of {texts}")
+for bad, case, i in [e for e in examples if e[0] != "parted"][:12] + [e for e in examples if e[0] == "parted"][:3]:
+    print("\n====", bad, "case", case)
+    for x, y in zip(old[case]["steps"][: i + 1], new[case]["steps"][: i + 1], strict=True):
+        print(f"  {x['op']:8}{x['slot']:7}{x['value']:14} did {x['did']!s:5}/{y['did']!s:5} {x['text'] if x['op'] in ('save', 'title') else ''} {y['err']}")
+    x, y = old[case]["steps"][i], new[case]["steps"][i]
+    for k in x["seen"]:
+        print(f"    {k:7} before: {x['seen'][k]}\n            after:  {y['seen'][k]}")
+    print(f"    title   before: {x['title']}\n            after:  {y['title']}")
