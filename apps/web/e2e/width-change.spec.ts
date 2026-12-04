@@ -427,10 +427,11 @@ test.describe("S-04B, WCAG 1.4.3: the conversation never shows through the lines
       await reads(page, size);
     for (const width of [1101, 1280]) {
       await resizeTo(page, { width, height: 740 });
-      await expect(page.locator(".cdock")).toHaveCSS("background-image", "none");
-      await expect(page.locator(".cdock")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      const behind = await page.locator(".cdock").evaluate((el) => getComputedStyle(el, "::before").content);
+      expect(behind, `${width} px: nothing is put behind the box`).toBe("none");
       await box.focus();
-      expect((await underTheBox(page)).contrast, `${width} px: the line's contrast`).toBeGreaterThanOrEqual(4.5);
+      const { contrast } = await underTheBox(page);
+      expect(contrast, `${width} px: the line's contrast`).toBeGreaterThanOrEqual(4.5);
     }
     // With the assistant off (Capture first, DEC-125) the conversation is as wide as the page allows. `ai.all` is one
     // switch for every test that runs now, so the page takes only the layout here.

@@ -1540,7 +1540,8 @@
 }
 
 .cz.capture.has .tin,
-.cz.capture.has .cdock > * {
+.cz.capture.has .cdock > *,
+.cz.capture.has .cdock::before {
   max-width: none;
 }
 
@@ -1560,17 +1561,18 @@
   }
 
   /* The page scrolls here, so the conversation goes on behind the box and under the lines below it. They stand on the
-     page's own colour, from behind the box's round corners down. It is as wide as the conversation and fades out over
-     20px on each side, in the page's gutter (WCAG 1.4.3, BLD-D049) */
-  .cz .cdock {
-    margin-inline: -20px;
-    padding-inline: 20px;
-    background: linear-gradient(90deg, transparent, var(--paper) 20px calc(100% - 20px), transparent) 50% 100% /
-      min(100%, 760px) calc(100% - 8px - var(--r-lg)) no-repeat;
-  }
-
-  .cz.capture .cdock {
-    background-size: 100% calc(100% - 8px - var(--r-lg));
+     page's own colour, from behind the box's round corners down. It is as wide as the box, and its top and sides fade
+     out over 20px, in the page's gutter (WCAG 1.4.3, BLD-D049) */
+  .cz .cdock::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: calc(8px + var(--r-lg)) 0 0;
+    max-width: 720px;
+    margin-inline: auto;
+    background: var(--paper);
+    box-shadow: 0 0 10px 10px var(--paper);
+    clip-path: inset(-20px -20px 0);
   }
 
   .cz .canvas {
