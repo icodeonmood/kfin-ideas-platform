@@ -3217,7 +3217,9 @@ describe("S-05 what is being typed when the window crosses 720 px (BLD-D047)", (
         ...base(),
       ]);
       await to("Similar ideas");
-      await click(button("Team up on Rejection SMS codes confuse investors"));
+      const teamUp = button("Team up on Rejection SMS codes confuse investors")!;
+      teamUp.focus();
+      await click(teamUp);
       const note = () => document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!;
       const sheet = document.querySelector('[role="dialog"]');
       await type(note(), NOTE);
@@ -3265,7 +3267,7 @@ describe("S-05 what is being typed when the window crosses 720 px (BLD-D047)", (
     expect(document.body.textContent).toContain(CHECK_COPY.failed);
   });
 
-  it("L-HIDE.rules/6 (BLD-C264): a title opened before Hide it and left as it was is not saved back after a turn", async () => {
+  it("L-HIDE.rules/6 (BLD-C264): a title opened before the page has the masked copy, and left as it was, is not saved back after a turn", async () => {
     const NAMED = "Refunds for Kiran Rao are late";
     const MASKED = "Refunds for Name ••••ao are late";
     const titled = (value: string, state: string) =>
@@ -3273,20 +3275,29 @@ describe("S-05 what is being typed when the window crosses 720 px (BLD-D047)", (
         parts: { ...draft().parts, title: { state: "filled", value } },
         hidden: [{ id: "h1", kind: "name", masked: "Name ••••ao", state, reason: "made_up_example" }],
       });
-    const state = { draft: titled(NAMED, "shown") as unknown };
+    let land = () => undefined as void;
+    const out = new Promise<void>((go) => (land = go));
+    let pressed = false;
     await open("desk", [
-      (m, u) => {
-        if (m !== "POST" || !u.endsWith("/hidden/h1/hide")) return undefined;
-        state.draft = titled(MASKED, "hidden");
-        return { body: { id: "h1", kind: "name", masked: "Name ••••ao", state: "hidden" } };
-      },
-      (m, u) => (m === "GET" && u === `/api/drafts/${DRAFT_ID}` ? { body: state.draft } : undefined),
+      (m, u) =>
+        m === "POST" && u.endsWith("/hidden/h1/hide")
+          ? { body: { id: "h1", kind: "name", masked: "Name ••••ao", state: "hidden" } }
+          : undefined,
+      (m, u) =>
+        m === "GET" && u === `/api/drafts/${DRAFT_ID}`
+          ? pressed
+            ? { body: titled(MASKED, "hidden"), hold: out }
+            : { body: titled(NAMED, "shown") }
+          : undefined,
       ...base(),
     ]);
-    await click(button("Change the title"));
-    expect(box("Title").value).toBe(NAMED);
+    pressed = true;
     await click(button("Hide it"));
+    await click(button("Change the title")); // before the page has the masked copy
+    expect(box("Title").value).toBe(NAMED);
     await turn("phone");
+    await act(async () => land());
+    await settle();
     expect(box("Title").value).toBe(NAMED); // as the person opened it
     await act(async () =>
       box("Title").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
