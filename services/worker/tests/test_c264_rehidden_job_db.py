@@ -18,9 +18,10 @@ from psycopg.types.json import Jsonb
 
 from core import killswitch
 from hide import core as hide_core
-from hide import desk, desk_hide, rehidden, show
+from hide import desk, desk_hide, hide_message, rehidden, show
 from hide.core import details_for, scope_for
 from jobs.runner import HANDLERS
+from onepc.context import seal_text
 from tests import helpers
 from tests.test_hide_store import (
     count,
@@ -150,7 +151,15 @@ def test_bld_c264_the_job_works_when_the_detail_itself_is_gone(hdb: Any) -> None
         f"Folio {made_up()[0]} also belongs to {w['name']}. It came back again.",
         seq=2,
     )
-    db.execute("DELETE FROM hidden_details WHERE id = %s", (w["hid"],))
+    with db.transaction():  # the edit, as the draft stores it
+        edited = hide_message(
+            db, w["iid"], "The form came back twice.", by=w["uid"], source_id=w["mid"], gatekeeper=False
+        )
+        db.execute(
+            "UPDATE idea_messages SET text_encrypted = %s WHERE id = %s",
+            (seal_text("idea_messages", "text_encrypted", w["mid"], edited.masked), w["mid"]),
+        )
+    assert count(db, "SELECT count(*) AS n FROM hidden_details WHERE id = %s", w["hid"]) == 0
     assert rehidden.run(db, {"ideas": [w["iid"]]})["copies"] == 2
     assert helpers.tables_containing(db, w["name"]) == []
 

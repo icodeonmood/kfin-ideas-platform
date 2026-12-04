@@ -273,7 +273,8 @@ def test_bld_c264_the_persons_other_shown_places_of_the_value_hide_with_it(hdb: 
     """Lane E for the lead, 4 Dec: both hide, each with its own audit row; another person's shown detail is theirs."""
     db = hdb
     value, forms = _value(kind)
-    again = f"{value[:5]} {value[5:]}" if kind == "phone" else value.upper()
+    # The same value typed another way, which the rules find too (they need a name's capitals).
+    again = f"{value[:5]} {value[5:]}" if kind == "phone" else value.replace(" ", "  ")
     uid, code = person(db)
     crew, _ = person(db)
     iid = idea(db, code, shared=True)
@@ -807,6 +808,7 @@ def test_bld_c264_a_match_never_waits_for_hides_lock(
     assert _reason(db, p) == "Related: a similar problem"
 
 
+@pytest.mark.usefixtures("second")  # the build opens its own connections: to this database
 def test_bld_c264_a_draft_keeps_no_note_and_no_comparison_in_its_similar_list(
     hdb: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -841,6 +843,7 @@ def test_bld_c264_a_draft_keeps_no_note_and_no_comparison_in_its_similar_list(
     assert asked["my_request"]["note"] == note and value in str(asked["idea"]["compare"])
 
 
+@pytest.mark.usefixtures("second")
 def test_bld_c264_a_part_that_breaks_is_in_the_log_without_its_words(
     hdb: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
