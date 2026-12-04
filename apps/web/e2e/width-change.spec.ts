@@ -108,6 +108,8 @@ async function tell(page: Page): Promise<string> {
   return id;
 }
 
+/** The build is over: on the server, and then on the page, which hears of it a moment later. Until it has, the line under
+ * the box and the conversation still change (BLD-D051). */
 async function built(page: Page, id: string) {
   await expect
     .poll(
@@ -117,6 +119,10 @@ async function built(page: Page, id: string) {
       { timeout: 40_000 },
     )
     .not.toBe("running");
+  await expect(page.locator(".cdock > .phint")).toHaveText(
+    "Add a detail any time. It goes straight into the draft.",
+    { timeout: 40_000 },
+  );
 }
 
 async function withCode(userId: string): Promise<string> {
