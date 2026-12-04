@@ -48,6 +48,7 @@ from hide.core import (
     carried_marks,
     detail_view,
     details_for,
+    has_words,
     idea_row,
     is_uuid,
     layout,
@@ -87,8 +88,8 @@ class Sealed:
 
     @property
     def in_place(self) -> bool:
-        """No owner's words and no owner to seal them for (an author no longer mapped): the masked copy is the only
-        copy, so it is masked in place and its details carry no span. Spans would point into a copy that changes
+        """No owner's words, and no owner to seal them for (an author no longer mapped, or words that will not open): the
+        masked copy is the only one to read, so it is masked in place and its details carry no span. Spans would point into a copy that changes
         with each hide, and a second hide would garble it (BLD-C066)."""
         return not self.has_words and not self.owner_user
 
@@ -131,12 +132,16 @@ def load_sealed(conn: Conn, idea_uuid: str, source: str, source_id: str | None =
         if masked is None:
             continue
         words = own_words(conn, source, sid, idea_uuid=idea_uuid)
+        owner = str(r["owner"]) if r["owner"] else None
+        if words is None and has_words(conn, source, sid, idea_uuid=idea_uuid):
+            # Their words are kept and will not open: masked in place, never sealed over (BLD-F121).
+            owner = None
         out.append(
             Sealed(
                 source,
                 sid,
                 table,
-                str(r["owner"]) if r["owner"] else None,
+                owner,
                 masked,
                 words or masked,
                 words is not None,
@@ -536,7 +541,14 @@ def _sweep_teamup(conn: Conn, idea_uuid: str, value: str, kind: str, found_by: s
 
 
 def _sweep(
-    conn: Conn, idea_uuid: str, value: str, kind: str, *, found_by: str = "reviewer", again: bool = False
+    conn: Conn,
+    idea_uuid: str,
+    value: str,
+    kind: str,
+    *,
+    found_by: str = "reviewer",
+    again: bool = False,
+    names: bool = True,
 ) -> Swept:
     """Mask `value`, as whole words in any case, in every copy of this idea (L-HIDE.rules/7), the team-up texts others
     read about it included (BLD-C235). Texts with the owner's words get a detail per place (their masked copy is
@@ -545,7 +557,10 @@ def _sweep(
 
     `again`: the value was hidden, shown and hidden again (BLD-C264). The copies masked in place get no row, so the
     person's list reads as it did before "Show it", and no shown detail is touched: `hide_again` has hidden the
-    person's own, and another person's is theirs."""
+    person's own, and another person's is theirs.
+
+    `names`: the full names inside a longer one the rules found ("Sunita Joshi" of "Jaipur Sunita Joshi") are masked after
+    it, in the same way, but not what the sharer shows (BLD-C272)."""
     out = Swept()
     masked = detect.mask(kind, value)
 
@@ -693,6 +708,11 @@ def _sweep(
     # 10. The review desk's own texts: sent questions, decision reasons, reversal and merge notes, the worth note
     # (lane B's writer, BLD-B278; non-negotiable 4).
     out.copies += _sweep_desk_texts(conn, idea_uuid, value, kind, found_by)
+    if names and (kind, found_by) == ("name", "patterns") and detect.names_in(value):
+        shown = _sharer_shows(conn, idea_row(conn, idea_uuid), _hidden_rows(conn, idea_uuid))
+        for name in detect.names_in(value, shown):
+            also = _sweep(conn, idea_uuid, name, kind, found_by=found_by, again=again, names=False)
+            out.copies, out.lists = out.copies + also.copies, [*out.lists, *also.lists]
     return out
 
 
@@ -1103,13 +1123,20 @@ def _sharer_shows(conn: Conn, idea: dict[str, Any], hidden: list[tuple[str, Hidd
 def hidden_now(conn: Conn, idea_uuid: str) -> HiddenNow:
     """Every value with a hidden detail on the idea and none its sharer still shows: a title, a part or a reason made
     from the sharer's words must not hold it. The same value found as two kinds has two vault tags, so values are
-    compared, not tags; a chosen value is `found_by` whoever chose it, the desk first. Empty when the idea is gone.
-    Never leaves the worker."""
+    compared, not tags; a chosen value is `found_by` whoever chose it, the desk first. With a name the rules found, the
+    full names in it (`detect.names_in`). Empty when the idea is gone. Never leaves the worker."""
     rows = _hidden_rows(conn, idea_uuid)
     if not rows:
         return HiddenNow((), 0)
-    chosen = sorted((v for _, v in rows if v.chosen), key=lambda v: v.found_by != "reviewer")
     shown = _sharer_shows(conn, idea_row(conn, idea_uuid), rows)
+    rows += [
+        (f"{tag} {name}", v._replace(value=name))
+        for tag, v in rows
+        if (v.kind, v.found_by) == ("name", "patterns")
+        for name in detect.names_in(v.value, shown)
+        if not any(detect.same_value(name, other.value) for _, other in rows)
+    ]
+    chosen = sorted((v for _, v in rows if v.chosen), key=lambda v: v.found_by != "reviewer")
     by_tag: dict[str, HiddenValue] = {}
     for tag, v in rows:
         by_tag.setdefault(tag, v)
@@ -1124,14 +1151,16 @@ def hidden_now(conn: Conn, idea_uuid: str) -> HiddenNow:
     return HiddenNow(tuple(sorted(hidden, key=lambda v: -len(v.value))), still_shown)
 
 
-def lock_copies(conn: Conn, idea_uuid: str) -> None:
-    """Hide's lock on the idea and on every idea an ask it sent is read on, in uuid order and before any row: the desk
+def lock_copies(conn: Conn, *idea_uuids: str) -> None:
+    """Hide's lock on each idea and on every idea an ask it sent is read on, in uuid order and before any row: the desk
     sweeps an ask under the other idea's lock (BLD-C239)."""
     asked = conn.execute(
-        "SELECT DISTINCT other_idea_uuid FROM merge_requests WHERE draft_uuid = %s AND other_idea_uuid IS NOT NULL",
-        (idea_uuid,),
+        "SELECT DISTINCT other_idea_uuid FROM merge_requests WHERE draft_uuid = ANY(%s::uuid[]) "
+        "AND other_idea_uuid IS NOT NULL",
+        (list(idea_uuids),),
     ).fetchall()
-    for key in sorted({str(uuid.UUID(idea_uuid)), *(str(r["other_idea_uuid"]) for r in asked)}):
+    own = {str(uuid.UUID(i)) for i in idea_uuids}
+    for key in sorted(own | {str(r["other_idea_uuid"]) for r in asked}):
         lock(conn, key)
 
 

@@ -20,11 +20,11 @@ import re
 import threading
 import time
 import unicodedata
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
 from heapq import heapify, heappop, heappush
-from itertools import count, pairwise
+from itertools import count, groupby
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -528,15 +528,26 @@ def _ordinary() -> tuple[re.Pattern[str], frozenset[str]]:
     return word, ROLE_WORDS | {w.casefold() for w in said}
 
 
+def _gaps(start: int, end: int, over: Iterable[Span]) -> Iterator[Span]:
+    """What no place in `over` covers from `start` to `end`. One place may lie in another: a PAN in its web address."""
+    for s, e in sorted(over):
+        if start < min(s, end):
+            yield start, min(s, end)
+        start = max(start, e)
+    if start < end:
+        yield start, end
+
+
 def left_over(at: int, value: str, over: Iterable[Span]) -> list[tuple[int, int, str]]:
     """What a find at `at` still holds outside `over`, the better finds it runs into: (start, end, the piece), whole words.
     Words only said beside a number are left out at its ends, and a piece with nothing else, or a lone letter ("a/c"), is no
     piece: a hidden value is hidden again all over the idea, and the "folio" of "folio 4125557/89" with it (BLD-F119)."""
     word, ordinary = _ordinary()
     out: list[tuple[int, int, str]] = []
-    for (_, start), (end, _) in pairwise([(at, at), *sorted(over), (at + len(value), 0)]):
-        words = word.finditer(value, max(0, start - at), max(0, end - at))
-        said = [w for w in words if w.group(0).casefold() not in ordinary]
+    for start, end in _gaps(at, at + len(value), over):
+        said = [
+            w for w in word.finditer(value, start - at, end - at) if w.group(0).casefold() not in ordinary
+        ]
         if any(len(w.group(0)) > 1 or w.group(0).isdigit() for w in said):
             a, b = said[0].start(), said[-1].end()
             out.append((at + a, at + b, value[a:b]))
@@ -569,6 +580,44 @@ def settle[F: Placed](
     return sorted(chosen, key=lambda f: f.start)
 
 
+_WEB = re.compile(
+    r"://|^www\.|\.(?:com|org|net|in|io|co|gov|edu|info|biz|app|dev|ai|me|us|uk|gl|gle|ly)(?![\w-])",
+    re.IGNORECASE,
+)
+
+
+def web_addresses(text: str) -> list[tuple[int, int]]:
+    """The places of the web addresses in `text`, each up to the spaces round it: "https://…", "www.…", "example.org/…"."""
+    return [m.span() for m in re.finditer(r"\S+", text) if _WEB.search(m.group(0))]
+
+
+def known_names(text: str) -> list[Span]:
+    """The places of the names our tables know in `text`, a run of them as one; a single word only with its capital."""
+    out = []
+    for known, run in groupby(_latin_words(text), key=lambda w: any(w[2] in names for names in _lexicon())):
+        words = list(run)
+        if known and (len(words) > 1 or text[words[0][0]].isupper()):
+            out.append((words[0][0], words[-1][1]))
+    return out
+
+
+def name_left_over(at: int, value: str, over: Iterable[Span]) -> list[tuple[int, int, str]]:
+    """`left_over` for what was read as a person's name. The English name model reads some web addresses with a number in
+    them whole as one ("https://example.org/lookup?pan=…", for one PAN in seven), and what is left of it would hide the
+    address from everyone else (BLD-F119). So an address is no piece. The names our tables know in one are ("Sunita%20Joshi",
+    "Sunita"), and a single word only with its capital. An email beside a name makes it no address: ".com" is the email's."""
+    better = list(over)
+    plain = "".join("x" if any(s <= i < e for s, e in better) else ch for i, ch in enumerate(value, at))
+    webs = [(at + s, at + e) for s, e in web_addresses(plain)]
+    out = left_over(at, value, [*better, *webs])
+    for a, b in webs:
+        # Between the numbers in it: a name that ran over one would be cut again for good.
+        for start, end in _gaps(a, b, better):
+            piece = value[start - at : end - at]
+            out += [(start + s, start + e, piece[s:e]) for s, e in known_names(piece)]
+    return out
+
+
 def _parts(f: Found, over: list[Found], d: Directory) -> list[Found]:
     """What is left to tag of a name that runs into a number or an address ("Asha ९७६२६७१६११", read as one name). With no space
     before the number a colleague or a client has no find of their own, and gets their own tag here. What is never a person
@@ -577,7 +626,7 @@ def _parts(f: Found, over: list[Found], d: Directory) -> list[Found]:
     if f.priority not in (3, 4, 5) or any(c.priority in (2, 3, 4) for c in over):
         return []
     out: list[Found] = []
-    for start, end, value in left_over(f.start, f.value, [(c.start, c.end) for c in over]):
+    for start, end, value in name_left_over(f.start, f.value, [(c.start, c.end) for c in over]):
         name = normalise_name(value)
         client = next((typ for alias, typ in d.clients.items() if normalise_name(alias) == name), None)
         if name in d.employee_names:

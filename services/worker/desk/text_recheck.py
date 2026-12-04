@@ -39,6 +39,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from core.crypto import CryptoError
 from core.db import Conn
 from core.logging import get_logger
 from desk.store import seal, unseal
@@ -54,12 +55,19 @@ GIVE_UP_AFTER = 5  # failed asks about one text before the re-check gives up on 
 
 @dataclass(frozen=True)
 class Text:
-    """One desk text waiting for the gatekeeper: where it is kept, the idea it was hidden under, and who wrote it."""
+    """One desk text: where it is kept, the idea it was hidden under, who wrote it, and the other idea a merge's note (or a
+    reversal note on a merge) is read on."""
 
     table: str
     row_id: str
     idea_uuid: str
     by: str
+    other_idea: str | None = None
+
+    @property
+    def detail_id(self) -> str:
+        """Its id in `hidden_details` (source "desk"), as a sweep writes it: step 5's questions, and `sweep_value`."""
+        return self.row_id if self.table == "questions" else f"{self.table}:{self.row_id}"
 
 
 # Where each desk text is kept: (table, its sealed column). The order is the one `_unchecked` reads them in.
@@ -78,19 +86,25 @@ COLUMNS: dict[str, str] = {
 # the desk's words.
 _UNCHECKED = (
     "SELECT 'questions' AS t, q.id::text AS id, s.idea_uuid::text AS idea, s.by_user_id::text AS writer, "
-    "q.created_at AS at FROM questions q JOIN question_sets s ON s.id = q.set_id "
+    "q.created_at AS at, NULL::text AS other FROM questions q JOIN question_sets s ON s.id = q.set_id "
     "WHERE q.gatekeeper_done_at IS NULL AND s.state <> 'queued' "
-    "UNION ALL SELECT 'idea_decisions', id::text, idea_uuid::text, by_user_id::text, at FROM idea_decisions "
+    "UNION ALL SELECT 'idea_decisions', id::text, idea_uuid::text, by_user_id::text, at, NULL FROM idea_decisions "
     "WHERE gatekeeper_done_at IS NULL "
     "UNION ALL SELECT 'decision_reversals', r.id::text, coalesce(d.idea_uuid, m.merged_idea_uuid)::text, "
-    "r.by_user_id::text, r.at FROM decision_reversals r JOIN decision_windows w ON w.id = r.window_id "
+    "r.by_user_id::text, r.at, CASE WHEN d.id IS NULL THEN m.lead_idea_uuid::text END "
+    "FROM decision_reversals r JOIN decision_windows w ON w.id = r.window_id "
     "LEFT JOIN idea_decisions d ON d.id = w.decision_id LEFT JOIN merges m ON m.id = w.merge_id "
     "WHERE r.gatekeeper_done_at IS NULL "
-    "UNION ALL SELECT 'merges', id::text, lead_idea_uuid::text, by_user_id::text, at FROM merges "
+    "UNION ALL SELECT 'merges', id::text, lead_idea_uuid::text, by_user_id::text, at, merged_idea_uuid::text FROM merges "
     "WHERE gatekeeper_done_at IS NULL AND via = 'review_desk' AND note_encrypted IS NOT NULL "
-    "UNION ALL SELECT 'idea_worth', id::text, idea_uuid::text, by_user_id::text, at FROM idea_worth "
+    "UNION ALL SELECT 'idea_worth', id::text, idea_uuid::text, by_user_id::text, at, NULL FROM idea_worth "
     "WHERE gatekeeper_done_at IS NULL AND by_side = 'reviewer' AND note_encrypted IS NOT NULL "
     "ORDER BY at, id LIMIT %s"
+)
+# Every text, waiting or not (BLD-F121).
+_STORED = (
+    f"SELECT * FROM ({_UNCHECKED.replace('gatekeeper_done_at IS NULL', 'id IS NOT NULL')}) kept "  # noqa: S608 (fixed text)
+    "WHERE cardinality(%s::uuid[]) = 0 OR idea::uuid = ANY(%s::uuid[]) ORDER BY at, t, id"
 )
 HEAD = 10 * BATCH
 
@@ -98,12 +112,46 @@ HEAD = 10 * BATCH
 def unchecked(conn: Conn, limit: int = BATCH, head: int = HEAD) -> list[Text]:
     """Up to `limit` desk texts still waiting for the gatekeeper's check, taken at random from the `head` oldest."""
     pick = f"SELECT * FROM ({_UNCHECKED}) oldest ORDER BY random() LIMIT %s"  # noqa: S608 (fixed text)
-    rows = conn.execute(pick, (head, limit)).fetchall()
+    return _as_texts(conn.execute(pick, (head, limit)).fetchall())
+
+
+def stored(conn: Conn, only: list[str]) -> list[Text]:
+    """Every desk text others read, oldest first; `only`: on these ideas, when not empty. For the stored-words pass
+    (`hide.stored.desk_text`, BLD-F121)."""
+    return _as_texts(conn.execute(_STORED, (None, only, only)).fetchall())
+
+
+def _as_texts(rows: list[dict[str, Any]]) -> list[Text]:
     return [
-        Text(str(r["t"]), str(r["id"]), str(r["idea"]), str(r["writer"] or "system"))
+        Text(str(r["t"]), str(r["id"]), str(r["idea"]), str(r["writer"] or "system"), r["other"])
         for r in rows
         if r["idea"] is not None
     ]
+
+
+def masked_now(conn: Conn, t: Text) -> str | None:
+    """The text as it is kept, its row locked for the caller's transaction. None when it is gone or has no words; raises
+    CryptoError when it will not open."""
+    column = COLUMNS[t.table]
+    row = conn.execute(
+        f"SELECT {column} AS blob FROM {t.table} WHERE id::text = %s FOR UPDATE",  # noqa: S608 (fixed names)
+        (t.row_id,),
+    ).fetchone()
+    if row is None or row["blob"] is None:
+        return None
+    text = unseal(row["blob"], t.table, column, t.row_id)
+    if text is None:
+        raise CryptoError("open_failed")
+    return text
+
+
+def write(conn: Conn, t: Text, text: str) -> None:
+    """The text with more masked in it, under hide's locks."""
+    column = COLUMNS[t.table]
+    conn.execute(
+        f"UPDATE {t.table} SET {column} = %s WHERE id::text = %s",  # noqa: S608 (fixed names)
+        (seal(text, t.table, column, t.row_id), t.row_id),
+    )
 
 
 def _read(conn: Conn, t: Text) -> str | None:
