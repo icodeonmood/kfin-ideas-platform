@@ -434,7 +434,7 @@ def _sweep_files(
     A link's address is kept as it was typed, so it gets a detail per place, as a message does. A file's name is kept only as
     its masked copy and is masked in place, and so is the name of a link whose address will not open."""
     for f in conn.execute(
-        "SELECT id, kind, name, url_encrypted FROM attachments WHERE idea_uuid = %s ORDER BY id FOR UPDATE",
+        "SELECT id, name, url_encrypted FROM attachments WHERE idea_uuid = %s ORDER BY id FOR UPDATE",
         (idea_uuid,),
     ).fetchall():
         att_id, name = str(f["id"]), str(f["name"])
@@ -448,7 +448,7 @@ def _sweep_files(
                 name_link(conn, att_id, address, details)
                 out.copies += 1
             continue
-        places = (links if f["kind"] == "link" else detect).value_places(name, value)
+        places = links.value_places(name, value)
         for s, e in reversed(places):
             name = name[:s] + detect.mask(kind, value) + name[e:]
         if places:
