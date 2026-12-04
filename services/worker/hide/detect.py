@@ -205,13 +205,32 @@ def word_char() -> str:
     return rf"[\w{marks}\u200c\u200d]"
 
 
+_LONG_NUMBER = re.compile(r"(\+?)([0-9]+)(/[0-9]{1,2})?")
+LONG_FROM = 8  # digits
+
+
+def _long_number(value: str) -> re.Pattern[str] | None:
+    """The pattern for a number of eight digits or more (a phone, an account, a folio with its "/89"), or None. It is
+    the same number with any spaces or hyphens between its digits, and against a letter ("no9876543210"), as the
+    pattern rules and the vault read it; never inside a longer number (BLD-C264)."""
+    m = _LONG_NUMBER.fullmatch(re.sub(r"[\s-]", "", value))
+    if m is None or len(re.sub(r"[^0-9]", "", m.group())) < LONG_FROM:
+        return None
+    plus, digits, part = m.group(1), m.group(2), m.group(3) or ""
+    return re.compile(rf"(?<![0-9]){re.escape(plus)}{r'[\s-]*'.join(digits)}{part}(?![0-9])")
+
+
 @lru_cache(maxsize=256)
 def value_pattern(value: str) -> re.Pattern[str] | None:
     """`value` as whole words, any case, any run of spaces between its words: "kiran  rao" matches "Kiran Rao",
-    "Rao" does not match inside "Raona", and "किरण" does not match inside "किरणों" (`word_char`, BLD-C066)."""
+    "Rao" does not match inside "Raona", and "किरण" does not match inside "किरणों" (`word_char`, BLD-C066). A long
+    number is matched as a number (`_long_number`)."""
     words = value.split()
     if not words:
         return None
+    number = _long_number(value)
+    if number is not None:
+        return number
     body = r"\s+".join(re.escape(w) for w in words)
     w = word_char()
     return re.compile(rf"(?<!{w}){body}(?!{w})", re.IGNORECASE)
