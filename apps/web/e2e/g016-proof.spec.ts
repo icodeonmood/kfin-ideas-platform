@@ -1,84 +1,74 @@
-import { expect, test, type Page } from "@playwright/test";
-import { Client } from "pg";
+import { expect, test } from "@playwright/test";
 
 import { PERSONAS, signIn } from "./helpers";
 
-// THROWAWAY (BLD-G016), never merged. A slowed CPU widens the gap between the page's load and its hydration; each way of
-// pressing is tried the same number of times and counted.
-const TRIES = 10;
+// THROWAWAY (BLD-G016), never merged. Each try is a new browser context, as in the real test: sign in, open the launch
+// screen, press. The page writes down when Start got the focus, what had it when Enter came down, and each page load.
+type Note = { what: string; at: number; on: string };
+type Noted = Window & { __notes: Note[] };
+const TRIES = 30;
 
-async function slowed(page: Page) {
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 10 });
-}
+test.describe.configure({ mode: "parallel" });
+test.use({ reducedMotion: "reduce" });
 
-async function count(tries: number, one: () => Promise<boolean>): Promise<number> {
-  let good = 0;
-  for (let i = 0; i < tries; i++) if (await one()) good++;
-  return good;
-}
-
-const seen = (page: Page, name: string) =>
-  page
-    .getByRole("heading", { level: 1, name })
-    .waitFor({ timeout: 8_000 })
-    .then(() => true)
-    .catch(() => false);
-
-test.describe("launch", () => {
-  test.use({ reducedMotion: "reduce" });
-  for (const way of ["Enter at once", "Enter once Start is focused", "click at once"] as const)
-    test(`launch: ${way}`, async ({ page }) => {
-      test.setTimeout(400_000);
-      await signIn(page, PERSONAS.admin);
-      await slowed(page);
-      const good = await count(TRIES, async () => {
-        await page.goto("/display/launch");
-        const start = page.getByRole("button", { name: "Start" });
-        if (way === "Enter once Start is focused") await expect(start).toBeFocused({ timeout: 20_000 });
-        if (way === "click at once") await start.click();
-        else await page.keyboard.press("Enter");
-        return seen(page, "1% Club");
+for (const slow of [0, 400] as const)
+  for (const way of ["Enter at once", "Enter once focused", "click at once"] as const)
+    for (const part of [1, 2] as const)
+      test(`${way}, scripts +${slow} ms, part ${part}`, async ({ browser }) => {
+        test.setTimeout(900_000);
+        let good = 0;
+        const lost: string[] = [];
+        const margins: number[] = [];
+        for (let i = 0; i < TRIES; i++) {
+          const context = await browser.newContext({ reducedMotion: "reduce" });
+          const page = await context.newPage();
+          await signIn(page, PERSONAS.admin);
+          let loads = 0;
+          page.on("framenavigated", (f) => {
+            if (f === page.mainFrame()) loads++;
+          });
+          await page.addInitScript(() => {
+            const w = window as unknown as Noted;
+            w.__notes = [];
+            const note = (what: string, el: EventTarget | Element | null) =>
+              w.__notes.push({
+                what,
+                at: Math.round(performance.now()),
+                on: el instanceof Element ? `${el.tagName}:${(el.textContent ?? "").trim().slice(0, 12)}` : "none",
+              });
+            document.addEventListener("focusin", (e) => note("focus", e.target), true);
+            document.addEventListener("keydown", () => note("keydown", document.activeElement), true);
+            document.addEventListener("click", (e) => note("click", e.target), true);
+            window.addEventListener("load", () => note("load", null));
+          });
+          if (slow)
+            await page.route("**/_next/static/**/*.js", async (route) => {
+              await new Promise((r) => setTimeout(r, slow));
+              await route.continue();
+            });
+          await page.goto("/display/launch");
+          const start = page.getByRole("button", { name: "Start" });
+          if (way === "Enter once focused") await expect(start).toBeFocused({ timeout: 20_000 });
+          if (way === "click at once") await start.click();
+          else await page.keyboard.press("Enter");
+          const ok = await page
+            .getByRole("heading", { level: 1, name: "1% Club" })
+            .waitFor({ timeout: 5_000 })
+            .then(() => true)
+            .catch(() => false);
+          const notes = await page.evaluate(() => (window as unknown as Noted).__notes);
+          const focus = notes.find((n) => n.what === "focus" && n.on.startsWith("BUTTON:Start"));
+          const press = notes.find((n) => n.what === (way === "click at once" ? "click" : "keydown"));
+          if (focus && press) margins.push(press.at - focus.at);
+          if (ok) good++;
+          else lost.push(`loads ${loads} ${JSON.stringify(notes)}`);
+          await context.close();
+        }
+        margins.sort((a, b) => a - b);
+        console.log(
+          `G016 ${way}, +${slow} ms, part ${part}: ${good} of ${TRIES} started; press after focus, ms: ` +
+            `min ${margins[0]}, median ${margins[Math.floor(margins.length / 2)]}, max ${margins.at(-1)}`,
+        );
+        for (const l of lost.slice(0, 5)) console.log(`G016 LOST ${way} +${slow}: ${l}`);
+        if (way === "Enter once focused") expect(good).toBe(TRIES);
       });
-      console.log(`G016 launch, ${way}: ${good} of ${TRIES} started`);
-      if (way === "Enter once Start is focused") expect(good).toBe(TRIES);
-    });
-});
-
-test.describe("office", () => {
-  test.use({ reducedMotion: "reduce" });
-  for (const way of ["clock at once", "clock once the skip link is inert"] as const)
-    test(`office: ${way}`, async ({ browser }) => {
-      test.setTimeout(400_000);
-      const good = await count(TRIES, async () => {
-        const context = await browser.newContext({ reducedMotion: "reduce" });
-        const page = await context.newPage();
-        await signIn(page, PERSONAS.admin);
-        let asked = 0;
-        await page.route("**/api/display/office", (route) => {
-          asked++;
-          return route.fulfill({ json: { paused: false, ones: [] } });
-        });
-        await page.clock.install();
-        await slowed(page);
-        await page.goto("/display/office?seconds=20");
-        if (way !== "clock at once")
-          await expect(page.locator(".skip-link")).toHaveAttribute("inert", "", { timeout: 20_000 });
-        await page.evaluate(() => ((window as unknown as { __sameLoad: boolean }).__sameLoad = true));
-        await page.clock.runFor(180_000);
-        await page.waitForTimeout(3_000);
-        await context.close();
-        return asked > 0;
-      });
-      console.log(`G016 office, ${way}: ${good} of ${TRIES} refreshed`);
-      if (way !== "clock at once") expect(good).toBe(TRIES);
-    });
-});
-
-test("the pool someoneElse used to pick from", async () => {
-  const c = new Client({ connectionString: process.env.E2E_DATABASE_URL });
-  await c.connect();
-  const pool = await c.query("SELECT count(*)::int AS n FROM users WHERE active AND id NOT IN (SELECT user_id FROM ones)");
-  await c.end();
-  console.log(`G016 pool: ${pool.rows[0].n} active people who are not Ones`);
-});

@@ -80,10 +80,7 @@ jobs:
           make demo DEMO_SET=1pc
           cd apps/web
           rc=0
-          npx playwright test e2e/g016-proof.spec.ts --project=desktop --retries=0 --workers=1 || rc=1
-          npx playwright test e2e/display.spec.ts --repeat-each=5 --retries=0 --workers=2 || rc=1
-          npx playwright test e2e/one-profile.spec.ts --repeat-each=5 --retries=0 --workers=4 || rc=1
-          npx playwright test e2e/ones.spec.ts e2e/launch.spec.ts --retries=0 --workers=2 || rc=1
+          npx playwright test e2e/g016-proof.spec.ts --project=desktop --retries=0 --workers=4 || rc=1
           exit $rc
 
       - name: Golden sets
