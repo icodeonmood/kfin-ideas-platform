@@ -12,11 +12,16 @@ colleague's draft keeps with its similar ideas. This job puts both right, once.
 - On each, under hide's locks and in a transaction of its own, every value hidden there now is swept as "Hide it" does
   today (`desk._sweep`, `again`). A value its sharer still shows somewhere on the idea is left as they chose, and
   counted.
+- A draft's stored list of similar ideas also held the person's own team-up note, unmasked, and the review desk's
+  comparison. The job takes both out of every stored list, as a draft keeps it today (`similar.views.as_kept`).
+- An idea or a list that fails is logged with its idea's id, counted, and does not hold up the others. The audit row is
+  written only when nothing failed; otherwise the job fails, the runner tries again, and the next start queues it.
 - No model call, whatever `ai.all` says. It logs and audits counts only, and a second run changes nothing.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -49,7 +54,8 @@ def queue_once(conn: Conn) -> int | None:
 
 def run(conn: Conn, payload: dict[str, Any]) -> dict[str, int]:
     """Every idea where something was hidden again or by the desk; `payload["ideas"]`, when given, limits it to those
-    (the worker queues `{}`: all of them). Returns the counts it audits."""
+    (the worker queues `{}`: all of them), and every stored list. Returns the counts it audits. Raises a LookupError
+    when an idea or a list failed, after all the others are done."""
     only = [str(i) for i in payload.get("ideas") or [] if is_uuid(str(i))]
     rows = conn.execute(
         "SELECT DISTINCT i.id FROM audit_log a JOIN ideas i ON a.entity = 'idea:' || i.id::text "
@@ -57,23 +63,71 @@ def run(conn: Conn, payload: dict[str, Any]) -> dict[str, int]:
         "AND (cardinality(%s::uuid[]) = 0 OR i.id = ANY(%s::uuid[])) ORDER BY i.id",
         (only, only),
     ).fetchall()
-    counts = {"ideas": 0, "values": 0, "copies": 0, "still_shown": 0}
+    counts = {"ideas": 0, "values": 0, "copies": 0, "still_shown": 0, "lists": 0, "failed": 0}
     for r in rows:
-        done = _one(conn, str(r["id"]))
+        done = _tried(conn, str(r["id"]), _one, counts)
         if done is None:
             continue
         counts["ideas"] += 1
         for key, n in zip(("values", "copies", "still_shown"), done, strict=True):
             counts[key] += n
+    for idea_uuid in _lists(conn, only):
+        counts["lists"] += _tried(conn, idea_uuid, _clean_list, counts) or 0
+    log.info(
+        "hide.rehidden_swept", idea_count=counts["ideas"], hidden_count=counts["values"],
+        other_copies=counts["copies"], still_shown_count=counts["still_shown"], list_count=counts["lists"],
+        failed_count=counts["failed"],
+    )  # fmt: skip
+    if counts["failed"]:
+        raise LookupError("rehidden_sweep_incomplete")
     conn.execute(
         "INSERT INTO audit_log (actor, action, entity, after) VALUES (%s, %s, %s, %s)",
         (ACTOR, DONE, SOME if only else ENTITY, Jsonb(counts)),
     )
-    log.info(
-        "hide.rehidden_swept", idea_count=counts["ideas"], hidden_count=counts["values"],
-        other_copies=counts["copies"], still_shown_count=counts["still_shown"],
-    )  # fmt: skip
     return counts
+
+
+def _tried[T](conn: Conn, idea_uuid: str, work: Callable[[Conn, str], T], counts: dict[str, int]) -> T | None:
+    """One idea's work, in its own transaction. None when it failed: rolled back, logged and counted."""
+    try:
+        return work(conn, idea_uuid)
+    except Exception as exc:
+        if conn.closed:
+            raise  # nothing after it could run either
+        counts["failed"] += 1
+        log.error("hide.rehidden_sweep_failed", idea_id=idea_uuid, error_type=type(exc).__name__)
+        return None
+
+
+def _lists(conn: Conn, only: list[str]) -> list[str]:
+    """The ideas whose stored list of similar ideas has something a draft must not keep."""
+    rows = conn.execute(
+        "SELECT p.idea_uuid FROM idea_parts p WHERE p.key = 'similar' AND EXISTS (SELECT 1 FROM jsonb_array_elements("
+        "CASE WHEN jsonb_typeof(p.value) = 'array' THEN p.value ELSE '[]'::jsonb END) m WHERE m ? 'my_request' "
+        "OR m->'idea' ?| ARRAY['compare', 'compare_with']) "
+        "AND (cardinality(%s::uuid[]) = 0 OR p.idea_uuid = ANY(%s::uuid[])) ORDER BY p.idea_uuid",
+        (only, only),
+    ).fetchall()
+    return [str(r["idea_uuid"]) for r in rows]
+
+
+def _clean_list(conn: Conn, idea_uuid: str) -> int:
+    """One stored list without those. Only its own row is locked: nothing is masked here."""
+    from similar.views import as_kept
+
+    with conn.transaction():
+        row = conn.execute(
+            "SELECT value FROM idea_parts WHERE idea_uuid = %s AND key = 'similar' FOR UPDATE", (idea_uuid,)
+        ).fetchone()
+        old = row["value"] if row and isinstance(row["value"], list) else []
+        new = [as_kept(m) for m in old]
+        if new == old:
+            return 0
+        conn.execute(
+            "UPDATE idea_parts SET value = %s WHERE idea_uuid = %s AND key = 'similar'",
+            (Jsonb(new), idea_uuid),
+        )
+        return 1
 
 
 def _one(conn: Conn, idea_uuid: str) -> tuple[int, int, int] | None:
