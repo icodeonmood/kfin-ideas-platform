@@ -410,6 +410,24 @@ def test_bld_a248_full_mode_step_7_waits_for_the_words_and_step_8_waits_for_step
     assert step8.startswith("8. **Turn on similar ideas**, once step 7's first two counts are both 0.")
 
 
+def test_bld_a267_somebody_looks_at_a_text_that_will_not_open_before_the_assistant_is_on() -> None:
+    """The assistant can never check such a text, so step 7's first count never reaches 0 with one on the server (the
+    r9 rehearsal, run 47358587521). Step 1 finds it, while the log that names it is still there."""
+    from hide import backfill
+
+    section = _section(UAT_DOC.read_text("utf-8"), "Switching to full mode (mode A)")
+    step1 = section.split("\n1. **", 1)[1].split("\n2. **", 1)[0]
+    [sql] = re.findall(r'psql -U ideas -d ideas -c "([^"]+)"', step1)
+    assert f"WHERE action = '{backfill.DONE}' AND entity = '{backfill.ENTITY}'" in sql
+    assert set(re.findall(r"after->>'(\w+)'", sql)) == {"failed", "unreadable"} <= set(backfill.COUNTS)
+    event = "hide.stored_unreadable"
+    assert f"docker logs kfin-ideas-uat-worker-1 2>&1 | grep -F {event}\n" in step1
+    assert f'log.error("{event}", idea_id=' in Path(backfill.__file__).read_text("utf-8")
+    assert step1.index("`unreadable` above 0, don't go on to step 2 yet") < step1.index(event)
+    step7, _ = _words_reads()
+    assert "no higher than step 1's `unreadable` and the same on two reads 10 minutes apart" in step7
+
+
 def test_bld_a248_desk_count_matches_lane_b_filter_once_b278_is_in() -> None:
     """Once lane B's BLD-B278 is in the build, the runbook's desk count reads the same texts its re-check takes."""
     if importlib.util.find_spec("desk.text_recheck") is None:
