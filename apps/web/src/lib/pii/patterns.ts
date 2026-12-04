@@ -33,7 +33,7 @@ interface RawPattern {
 interface CompiledPattern {
   raw: RawPattern;
   regex: RegExp;
-  context: RegExp[];
+  context: RegExp | null;
 }
 
 const D = [
@@ -83,40 +83,101 @@ export function luhnValid(digits: string): boolean {
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+const isAscii = (s: string) => [...s].every((ch) => ch.charCodeAt(0) < 128);
+
+/**
+ * Words in an Indian script as regex alternatives: with their accents as one character or as two, and with any joiner
+ * a keyboard puts between two letters, which shows as nothing (BLD-F119).
+ */
+function scriptWords(words: string[]): string {
+  const forms = new Set(words.flatMap((w) => [w, w.normalize("NFC"), w.normalize("NFD")]));
+  return [...forms].map((form) => [...form].map(escapeRe).join("[\\u200C\\u200D]*")).join("|");
+}
+
+/**
+ * The context words as one regex: a plain ASCII word whole; a word in an Indian script at the start of a word, which may
+ * go on ("खाता" in "खाताधारक", not in "दिखाता"), unless the rules say that word is another one (BLD-F119). One and not
+ * one each: a text full of numbers asks for every number.
+ */
+function contextRegex(words: string[]): RegExp {
+  const ascii = words.filter(isAscii).map(escapeRe);
+  const script = words.filter((w) => !isAscii(w));
+  const parts: string[] = [];
+  if (ascii.length) parts.push(`(?<![A-Za-z0-9])(?:${ascii.join("|")})(?![A-Za-z0-9])`);
+  if (script.length) {
+    const not = scriptWords(rules.script_words_not);
+    parts.push(`(?<![${rules.script_word_chars}])(?!${not})(?:${scriptWords(script)})`);
+  }
+  return new RegExp(parts.join("|"), "i");
+}
+
 const compiled: CompiledPattern[] = (rules.patterns as RawPattern[]).map((raw) => ({
   raw,
   regex: new RegExp(raw.regex, "g" + (raw.flags?.includes("i") ? "i" : "")),
-  context: (raw.context ?? []).map((k) => new RegExp(`(?<![A-Za-z0-9])${escapeRe(k)}(?![A-Za-z0-9])`, "i")),
+  context: raw.context?.length ? contextRegex(raw.context) : null,
 }));
+
+// Each digit of an Indian script -> its 0-9. Every one is a single UTF-16 unit, so places stay the same.
+const digits = new Map(
+  rules.digit_zeros.flatMap((zero) =>
+    Array.from({ length: 10 }, (_, i) => [String.fromCharCode(zero.charCodeAt(0) + i), String(i)] as const),
+  ),
+);
+const scriptDigit = new RegExp(`[${[...digits.keys()].join("")}]`, "g");
+
+/** `text` with each digit of an Indian script as its 0-9 ("९८७६" as "9876"), place for place (BLD-F119). */
+export const foldDigits = (text: string): string => text.replace(scriptDigit, (ch) => digits.get(ch) ?? ch);
 
 export const patternVersion: string = rules.version;
 export const logRules = rules.log_rules;
 
-function hasContext(text: string, start: number, end: number, keywords: RegExp[]): boolean {
+function hasContext(text: string, start: number, end: number, context: RegExp): boolean {
   const w = rules.context_window_chars;
   const around = text.slice(Math.max(0, start - w), start) + " " + text.slice(end, end + w);
-  return keywords.some((k) => k.test(around));
+  return context.test(around);
 }
 
+/**
+ * Every match, with positions in `text` as typed. With digits of an Indian script in it, its copy in 0-9 is read, then
+ * the text as typed: a number only the second finds is kept, a piece of one the first found is not (BLD-F119).
+ */
 export function scan(text: string, kfinDomains: string[] = []): PatternMatch[] {
   const domains = kfinDomains.map((d) => d.toLowerCase());
   const found: PatternMatch[] = [];
+  const reads = [...new Set([foldDigits(text), text])];
   for (const p of compiled) {
-    p.regex.lastIndex = 0;
-    for (const m of text.matchAll(p.regex)) {
-      const value = m[0];
-      const start = m.index ?? 0;
-      const end = start + value.length;
-      const digits = value.replace(/[^0-9]/g, "");
-      if (p.raw.checksum === "verhoeff" && !verhoeffValid(digits)) continue;
-      if (p.raw.checksum === "luhn" && !(digits.length >= 13 && digits.length <= 19 && luhnValid(digits)))
-        continue;
-      if (p.context.length && !hasContext(text, start, end, p.context)) continue;
-      let action: Action = p.raw.action;
-      if (p.raw.warn_if_domain_in_env && domains.includes((value.split("@").pop() ?? "").toLowerCase())) {
-        action = "warn";
+    let whole: [number, number][] = []; // what the read before found, in order
+    for (const read of reads) {
+      const spans: [number, number][] = [];
+      let at = 0;
+      p.regex.lastIndex = 0;
+      for (const m of read.matchAll(p.regex)) {
+        if (m.length > 1 && m[1] === undefined) continue; // only the part that steps over a run quickly (the email pattern)
+        const value = m[0];
+        const start = m.index ?? 0;
+        const end = start + value.length;
+        const number = value.replace(/[^0-9]/g, "");
+        if (p.raw.checksum === "verhoeff" && !verhoeffValid(number)) continue;
+        if (p.raw.checksum === "luhn" && !(number.length >= 13 && number.length <= 19 && luhnValid(number)))
+          continue;
+        if (p.context && !hasContext(read, start, end, p.context)) continue;
+        while (at < whole.length && whole[at]![1] < end) at += 1;
+        if (at < whole.length && whole[at]![0] <= start) continue;
+        spans.push([start, end]);
+        let action: Action = p.raw.action;
+        if (p.raw.warn_if_domain_in_env && domains.includes((value.split("@").pop() ?? "").toLowerCase())) {
+          action = "warn";
+        }
+        found.push({
+          patternId: p.raw.id,
+          label: p.raw.label,
+          dataType: p.raw.data_type,
+          start,
+          end,
+          action,
+        });
       }
-      found.push({ patternId: p.raw.id, label: p.raw.label, dataType: p.raw.data_type, start, end, action });
+      whole = spans;
     }
   }
   const ids = new Set(found.map((f) => f.patternId));

@@ -36,6 +36,17 @@ describe("an actor UUID is an ID, not personal data (BLD-A183)", () => {
   });
 });
 
+describe("NN3: a phone number in Hindi digits is personal data too (BLD-F119)", () => {
+  it("is refused in a log line like one in English digits", async () => {
+    const { logValuePatterns } = await import("@/lib/pii/patterns");
+    const phone = `9${Array.from({ length: 9 }, () => Math.floor(Math.random() * 10)).join("")}`;
+    const hindi = phone.replace(/[0-9]/g, (d) => String.fromCharCode(0x0966 + Number(d)));
+    expect(logValuePatterns(phone)).not.toEqual([]);
+    expect(logValuePatterns(hindi)).toEqual(logValuePatterns(phone));
+    expect(() => log.info("scan.done", { ref: hindi })).toThrow(LogPolicyError);
+  });
+});
+
 describe("L-AUDIT, NN3: exact ID shapes skip the value scan, personal data does not (BLD-A189)", () => {
   // Synthetic UUIDs from the worker test's seed (random.Random(20261120)) whose digit runs look like a mobile,
   // card or Aadhaar number: as DRAFT-<uuid> or in upper case they were refused in dev, the demo and CI.

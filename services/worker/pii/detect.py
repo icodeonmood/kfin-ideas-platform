@@ -56,7 +56,8 @@ CLIENT_TYPES = {
     "partner": "CLIENT_PARTNER",
 }
 CODE_RE = re.compile(r"\b(?:CTR-[0-9a-f]{6,8}|REV-[0-9]{4})\b")
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# An address only with the group, as the email pattern in patterns.yaml: each run is read once (BLD-F119).
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})?")
 DIRECTORY_TTL_S = 60.0
 ROLE_WORDS = frozenset(
     {
@@ -527,6 +528,8 @@ def detect(
             Found(pm.start, pm.end, PATTERN_TYPES.get(pm.pattern_id, "IDENTIFIER"), value, 1, subject)
         )
     for m in EMAIL_RE.finditer(text):  # any address, even one the pattern rules let through
+        if m.group(1) is None:
+            continue
         found.append(
             Found(m.start(), m.end(), "EMAIL", m.group(0), 1, d.employee_emails.get(m.group(0).lower()))
         )

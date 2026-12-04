@@ -278,3 +278,26 @@ def test_bld_c265_a_masked_number_typed_against_a_word_is_still_a_mask() -> None
 def test_bld_c265_nothing_changes_in_a_text_with_no_mask_in_it() -> None:
     for text in (f"Folio 12345678/89 belongs to {NAME}. Groww replied.", f"{NAME} called about Groww."):
         assert _names(text, masked=True) == _names(text)
+
+
+# ---- with the digits of an Indian script (BLD-F119) ----------------------------------------------------------------
+
+
+def test_bld_c265_a_carried_number_is_found_in_the_digits_of_either_script() -> None:
+    deva = "१२३४५६७/८९"
+    for hidden, typed in (("1234567/89", deva), (deva, "1234567/89")):
+        (f,) = detect.find(
+            None,
+            f"The branch says {typed} again.",
+            gatekeeper=False,
+            directory=PEOPLE,
+            carried={hidden: ("folio", "patterns")},
+        )
+        assert (f.value, f.carried) == (typed, True)
+
+
+def test_bld_c265_a_mask_that_ends_in_indian_digits_is_a_mask_and_dots_before_a_number_are_not() -> None:
+    assert _names("Folio ••••८९ belongs to Kiran Raxqzv.", masked=True) == ["Kiran Raxqzv"]
+    text = "Phone ••••९८७६५४३२१० is mine."
+    found = detect.find(None, text, gatekeeper=False, directory=PEOPLE, masked=True)
+    assert [f.value for f in found] == ["९८७६५४३२१०"]
