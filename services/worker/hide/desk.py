@@ -544,7 +544,10 @@ def _sweep(
 
     `again`: the value was hidden, shown and hidden again (BLD-C264). The copies masked in place get no row, so the
     person's list reads as it did before "Show it", and no shown detail is touched: `hide_again` has hidden the
-    person's own, and another person's is theirs."""
+    person's own, and another person's is theirs.
+
+    The full names inside a longer one the rules found ("Sunita Joshi" of "Jaipur Sunita Joshi") are masked after it, in
+    the same way (BLD-C272)."""
     out = Swept()
     masked = detect.mask(kind, value)
 
@@ -692,6 +695,9 @@ def _sweep(
     # 10. The review desk's own texts: sent questions, decision reasons, reversal and merge notes, the worth note
     # (lane B's writer, BLD-B278; non-negotiable 4).
     out.copies += _sweep_desk_texts(conn, idea_uuid, value, kind, found_by)
+    for name in detect.names_in(value) if (kind, found_by) == ("name", "patterns") else ():
+        also = _sweep(conn, idea_uuid, name, kind, found_by=found_by, again=again)
+        out.copies, out.lists = out.copies + also.copies, [*out.lists, *also.lists]
     return out
 
 
@@ -1102,11 +1108,18 @@ def _sharer_shows(conn: Conn, idea: dict[str, Any], hidden: list[tuple[str, Hidd
 def hidden_now(conn: Conn, idea_uuid: str) -> HiddenNow:
     """Every value with a hidden detail on the idea and none its sharer still shows: a title, a part or a reason made
     from the sharer's words must not hold it. The same value found as two kinds has two vault tags, so values are
-    compared, not tags; a chosen value is `found_by` whoever chose it, the desk first. Empty when the idea is gone.
-    Never leaves the worker."""
+    compared, not tags; a chosen value is `found_by` whoever chose it, the desk first. With a name the rules found, the
+    full names in it (`detect.names_in`). Empty when the idea is gone. Never leaves the worker."""
     rows = _hidden_rows(conn, idea_uuid)
     if not rows:
         return HiddenNow((), 0)
+    rows += [
+        (f"{tag} {name}", v._replace(value=name))
+        for tag, v in rows
+        if (v.kind, v.found_by) == ("name", "patterns")
+        for name in detect.names_in(v.value)
+        if not any(detect.same_value(name, other.value) for _, other in rows)
+    ]
     chosen = sorted((v for _, v in rows if v.chosen), key=lambda v: v.found_by != "reviewer")
     shown = _sharer_shows(conn, idea_row(conn, idea_uuid), rows)
     by_tag: dict[str, HiddenValue] = {}

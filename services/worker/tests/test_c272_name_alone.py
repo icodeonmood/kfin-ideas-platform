@@ -19,7 +19,7 @@ from pii.detect import Directory
         ("Sunita Joshi Sunita", ["Sunita Joshi"]),
         ("jaipur sunita joshi", ["sunita joshi"]),
         ("Jaipur सुनीता जोशी", ["सुनीता जोशी"]),
-        ("रवि शर्मा सुनीता जोशी", ["रवि शर्मा", "सुनीता जोशी"]),
+        ("रवि शर्मा / सुनीता जोशी", ["रवि शर्मा", "सुनीता जोशी"]),
         ("Sunita Joshi आशा", ["Sunita Joshi"]),
         # The name is all of it.
         ("Sunita Joshi", []),
@@ -43,3 +43,21 @@ def test_bld_c272_the_text_itself_is_hidden_as_before() -> None:
         None, "Jaipur Sunita Joshi 6230017121.", gatekeeper=False, directory=Directory().compile()
     )
     assert [f.value for f in found] == ["Jaipur Sunita Joshi", "6230017121"]
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        (
+            "९१०१३९३८२० Kiran Raxqzv Ravi Kumar Sharma, wait.",
+            ["९१०१३९३८२०", "Kiran Raxqzv Ravi Kumar Sharma"],
+        ),
+        ("ABCPK7780L Sunita Joshi wait.", ["ABCPK7780L", "Sunita Joshi"]),
+    ],
+)
+def test_bld_c272_a_full_name_is_not_cut_in_two(text: str, values: list[str]) -> None:
+    """The name model reads the number and "Kiran Raxqzv Ravi Kumar" as one name. "Sharma" was then a detail of its own, and
+    no value held "Ravi Kumar Sharma"."""
+    found = detect.find(None, text, gatekeeper=False, directory=Directory().compile())
+    assert [f.value for f in found] == values
+    assert detect.names_in("Kiran Raxqzv Ravi Kumar Sharma") == ["Ravi Kumar Sharma"]
