@@ -1,19 +1,25 @@
 #!/usr/bin/env bash
-# Throwaway (BLD-D047), never lands: lint and types on the changed files, the red proof for the S1 cursor, every web unit
-# test, and what the formatter would change.
-git fetch -q --depth=40 origin d/width-try-1
+# Throwaway (BLD-D047), never lands: the review's fixes. Each new test on the code before it, then everything with it.
+git fetch -q --depth=60 origin d/width-try-4
 cd apps/web || exit 1
-FILES=$(git diff --name-only --relative 7be2353d HEAD -- . | grep -E 'tsx?$')
-echo "== FILES"; echo "$FILES"
-echo "== ESLINT"; npx eslint $FILES
+FILES="tests/unit/s05-check.test.ts tests/unit/inbox-reader.test.ts src/app/share/[id]/check/parts.tsx"
+P="src/app/share/[id]/check/parts.tsx"
+echo "== ESLINT"; npx eslint "tests/unit/s05-check.test.ts" "tests/unit/inbox-reader.test.ts" "$P"
 echo "== TSC"; npx tsc --noEmit
-echo "== RED: the S1 cursor tests on lane C's commit alone"
-git show 4f6723b1:apps/web/src/components/compose/interview.tsx > src/components/compose/interview.tsx
-git show 4f6723b1:apps/web/src/components/compose/draft-panel.tsx > src/components/compose/draft-panel.tsx
-npx vitest run tests/unit/s04-variants.test.ts -t 'the cursor stays'
-git show HEAD:apps/web/src/components/compose/interview.tsx > src/components/compose/interview.tsx
-git show HEAD:apps/web/src/components/compose/draft-panel.tsx > src/components/compose/draft-panel.tsx
+echo "== FORMAT"; npx prettier --write "tests/unit/s05-check.test.ts" "tests/unit/inbox-reader.test.ts" "$P"; git --no-pager diff -- .
+echo "== RED 1: Check it's tests on 11b340dc"
+git show "11b340dc:apps/web/$P" > "$P"
+npx vitest run tests/unit/s05-check.test.ts -t 'while a line is still being saved|once the draft is merged' 2>&1 | grep -E '✓|×|Tests|AssertionError|expected' 
+echo "== RED 2: the simple rule (close only on the saved words), which puts old words back after Escape"
+git show "HEAD:apps/web/$P" > "$P"
+perl -0pi -e 's/const done = now === v \|\| \(!line\.saving && now === line\.opened\.trim\(\)\);/const done = now === v;/' "$P"
+git --no-pager diff --stat -- "$P"
+npx vitest run tests/unit/s05-check.test.ts -t 'while a line is still being saved|once the draft is merged' 2>&1 | grep -E '✓|×|Tests|AssertionError|expected'
+git show "HEAD:apps/web/$P" > "$P"
+echo "== RED 3: the Inbox test on main e839a4ee"
+for f in inbox-reader teamup-request; do git show "e839a4ee:apps/web/src/app/inbox/$f.tsx" > "src/app/inbox/$f.tsx"; done
+npx vitest run tests/unit/inbox-reader.test.ts 2>&1 | grep -E '✓|×|Tests|AssertionError|expected'
+for f in inbox-reader teamup-request; do git show "HEAD:apps/web/src/app/inbox/$f.tsx" > "src/app/inbox/$f.tsx"; done
 echo "== UNIT"; npx vitest run
-echo "== FORMAT"; npx prettier --write $FILES; git --no-pager diff -- .
 echo "== END"
 exit 0
