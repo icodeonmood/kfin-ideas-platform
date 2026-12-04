@@ -209,47 +209,74 @@ _LONG_NUMBER = re.compile(r"(\+?)([0-9]+)(/[0-9]{1,2})?")
 LONG_FROM = 8  # digits
 
 
-def _long_number(value: str) -> re.Pattern[str] | None:
-    """The pattern for a number of eight digits or more (a phone, an account, a folio with its "/89"), or None. It is
-    the same number with any spaces or hyphens between its digits, and against a letter ("no9876543210"), as the
-    pattern rules and the vault read it; never inside a longer number (BLD-C264)."""
-    m = _LONG_NUMBER.fullmatch(re.sub(r"[\s-]", "", value))
-    if m is None or len(re.sub(r"[^0-9]", "", m.group())) < LONG_FROM:
+def _long_number(value: str) -> str | None:
+    """A number of eight digits or more (a phone, an account, a folio with its "/89") without its spaces and hyphens;
+    None for anything else."""
+    bare = re.sub(r"[\s-]", "", value)
+    if _LONG_NUMBER.fullmatch(bare) is None or sum(ch.isdigit() for ch in bare) < LONG_FROM:
         return None
-    plus, digits, part = m.group(1), m.group(2), m.group(3) or ""
-    return re.compile(rf"(?<![0-9]){re.escape(plus)}{r'[\s-]*'.join(digits)}{part}(?![0-9])")
+    return bare
 
 
 @lru_cache(maxsize=256)
 def value_pattern(value: str) -> re.Pattern[str] | None:
     """`value` as whole words, any case, any run of spaces between its words: "kiran  rao" matches "Kiran Rao",
     "Rao" does not match inside "Raona", and "किरण" does not match inside "किरणों" (`word_char`, BLD-C066). A long
-    number is matched as a number (`_long_number`)."""
+    number is the same number with any spaces or hyphens between any two of its characters, the "+" and the "/"
+    included, and against a letter ("no9876543210"), as the pattern rules and the vault read it; never inside a longer
+    number. A value always matches itself, however it was typed (BLD-C264)."""
     words = value.split()
     if not words:
         return None
     number = _long_number(value)
     if number is not None:
-        return number
+        return re.compile(rf"(?<![0-9]){r'[\s-]*'.join(map(re.escape, number))}(?![0-9])")
     body = r"\s+".join(re.escape(w) for w in words)
     w = word_char()
     return re.compile(rf"(?<!{w}){body}(?!{w})", re.IGNORECASE)
 
 
+_IN_FOURS = re.compile(
+    r"(?<![0-9])[0-9]{4}(?:[\s-]{1,3}[0-9]{4}){2,}(?![0-9])"
+)  # a card or an ID in groups of four
+
+
+def _in_a_longer_one(text: str, start: int, end: int, value: str, masks: list[tuple[int, int]]) -> bool:
+    """A long number found with other gaps than its own is only a part of another number when there are digits on both
+    sides of it, over a gap ("1234 9876 5432 10"), or when it is some of the groups of a number written in fours. Typed
+    as it was hidden, or without a gap, it is the number. The digits a mask ends with are not a number's."""
+    written = text[start:end]
+    if written == _long_number(value) or written.split() == value.strip().strip("-").split():
+        return False
+    before, after = re.search(r"[0-9][\s-]+$", text[:start]), re.match(r"[\s-]+[0-9]", text[end:])
+    if before and after and not any(a <= before.start() < b for a, b in masks):
+        return True
+    return any(
+        m.start() <= start and end <= m.end() and m.span() != (start, end) for m in _IN_FOURS.finditer(text)
+    )
+
+
 def value_places(text: str, value: str, *, skip_masks: bool = True) -> list[tuple[int, int]]:
-    """Where `value` appears in `text` as whole words, in any case, outside the masks already there."""
+    """Where `value` appears in `text` as whole words, in any case, outside the masks already there. A long number is
+    not found in a part of a longer one written with gaps."""
     rx = value_pattern(value)
     if rx is None or not text:
         return []
-    masks = mask_tokens(text) if skip_masks else []
+    tokens = mask_tokens(text)
+    masks = tokens if skip_masks else []
+    long = _long_number(value) is not None
     return [
         (m.start(), m.end())
         for m in rx.finditer(text)
         if all(m.end() <= a or m.start() >= b for a, b in masks)
+        and not (long and _in_a_longer_one(text, m.start(), m.end(), value, tokens))
     ]
 
 
 def same_value(a: str, b: str) -> bool:
+    number = _long_number(a)
+    if number is not None:
+        return number == _long_number(b)
     rx = value_pattern(a)
     return rx is not None and rx.fullmatch(b) is not None
 
