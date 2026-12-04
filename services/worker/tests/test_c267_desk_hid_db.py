@@ -172,14 +172,17 @@ def test_bld_c267_on_the_idea_the_desk_looked_at_its_hide_still_wins(
 # ---- the same value, found as something else -----------------------------------------------------------------------
 
 
-def test_bld_c267_the_desks_hide_holds_for_the_same_number_found_as_a_folio(hdb: Any) -> None:
-    """With no word "folio" near it the desk's hide is a name's, with another vault tag than the folio's (BLD-C264)."""
+@pytest.mark.parametrize("digits", ["0123456789", "०१२३४५६७८९"], ids=["the same digits", "Hindi digits"])
+def test_bld_c267_the_desks_hide_holds_for_the_same_number_found_as_a_folio(hdb: Any, digits: str) -> None:
+    """With no word "folio" near it the desk's hide is a name's, with another vault tag than the folio's (BLD-C264). The
+    sharer typed the folio in either kind of digits (BLD-F119)."""
     db = hdb
     folio = made_up()[0]
+    typed = folio.translate(str.maketrans("0123456789", digits))
     uid, code = person(db)
     reviewer, _ = person(db)
     iid = idea(db, code, shared=True)
-    ruled, _ = message(db, iid, uid, f"Folio {folio} is wrong.")
+    ruled, _ = message(db, iid, uid, f"Folio {typed} is wrong.")
     text = f"The statement for {folio} went out late."
     plain, _ = message(db, iid, uid, text, seq=2)
     assert masked_message(db, plain) == text
@@ -191,7 +194,7 @@ def test_bld_c267_the_desks_hide_holds_for_the_same_number_found_as_a_folio(hdb:
     assert desks["kind"] == "name" and row["found_by"] == "patterns"
 
     assert not _shows(db, iid, str(row["id"]), uid)
-    assert folio not in masked_message(db, ruled)
+    assert typed not in masked_message(db, ruled)
 
 
 def test_bld_c267_another_number_on_that_idea_is_still_the_sharers_to_show(hdb: Any) -> None:

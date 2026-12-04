@@ -36,6 +36,24 @@ function verhoeffCheck(digits: string): string {
   return String(inv[c]);
 }
 
+describe("a long run of years or amounts is read at once (BLD-F119)", () => {
+  // 2000 is a year and a round hundred: checked as both, each more of them doubled the time the browser took.
+  it.each(["2000", "1900", "5000", "2024"])("%s, with spaces, hyphens and nothing between", (group) => {
+    const hindi = (s: string) => s.replace(/[0-9]/g, (d) => String.fromCharCode(0x0966 + Number(d)));
+    for (const word of ["account ", "folio ", "The SIP is ", "no "]) {
+      for (const gap of [" ", "-", ""]) {
+        for (const groups of [28, 2_000]) {
+          const text = word + (group + gap).repeat(groups) + "1";
+          const start = performance.now();
+          scan(text);
+          scan(hindi(text));
+          expect(performance.now() - start).toBeLessThan(1_000);
+        }
+      }
+    }
+  });
+});
+
 describe("pattern engine (TypeScript side)", () => {
   it("blocks a checksum-valid Aadhaar and allows the masked form", () => {
     for (let i = 0; i < 20; i++) {

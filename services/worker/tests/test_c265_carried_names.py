@@ -275,6 +275,55 @@ def test_bld_c265_a_masked_number_typed_against_a_word_is_still_a_mask() -> None
     assert _names(text, masked=True) == ["Kiran Raxqzv"]
 
 
+@pytest.mark.parametrize(
+    ("typed", "label", "tail"),
+    [
+        ("Folio", "Folio", "89"), ("folio", "Folio", "89"), ("Folio number", "Folio", "89"), ("PAN", "PAN", "4F"),
+        ("Pan", "PAN", "4F"), ("Phone", "Phone", "10"), ("Email", "Email", "om"), ("Account", "Account", "12"),
+        ("Aadhaar", "Aadhaar", "23"), ("Aadhar", "Aadhaar", "23"),
+    ],
+)  # fmt: skip
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "{it} belongs to {name}. Groww replied.",
+        "{it} is for {name}.",
+        "{name} called about {it}.",
+        "The branch called. {it} is late for {name}.",
+    ],
+)
+def test_bld_c265_the_word_typed_before_a_number_stays_in_a_copy(
+    sentence: str, typed: str, label: str, tail: str
+) -> None:
+    """ "Folio 12345678/89" is stored as "Folio Folio ••••89", and the names model can read the three as one name. The copy
+    has no words behind it and no "Show it", so nobody could put the word back (lane B)."""
+    text = sentence.format(it=f"{typed} {label} ••••{tail}", name=NAME)
+    assert _names(text, masked=True) == [NAME]
+
+
 def test_bld_c265_nothing_changes_in_a_text_with_no_mask_in_it() -> None:
     for text in (f"Folio 12345678/89 belongs to {NAME}. Groww replied.", f"{NAME} called about Groww."):
         assert _names(text, masked=True) == _names(text)
+
+
+# ---- with the digits of an Indian script (BLD-F119) ----------------------------------------------------------------
+
+
+def test_bld_c265_a_carried_number_is_found_in_the_digits_of_either_script() -> None:
+    deva = "१२३४५६७/८९"
+    for hidden, typed in (("1234567/89", deva), (deva, "1234567/89")):
+        (f,) = detect.find(
+            None,
+            f"The branch says {typed} again.",
+            gatekeeper=False,
+            directory=PEOPLE,
+            carried={hidden: ("folio", "patterns")},
+        )
+        assert (f.value, f.carried) == (typed, True)
+
+
+def test_bld_c265_a_mask_that_ends_in_indian_digits_is_a_mask_and_dots_before_a_number_are_not() -> None:
+    assert _names("Folio ••••८९ belongs to Kiran Raxqzv.", masked=True) == ["Kiran Raxqzv"]
+    text = "Phone ••••९८७६५४३२१० is mine."
+    found = detect.find(None, text, gatekeeper=False, directory=PEOPLE, masked=True)
+    assert [f.value for f in found] == ["९८७६५४३२१०"]

@@ -56,7 +56,8 @@ CLIENT_TYPES = {
     "partner": "CLIENT_PARTNER",
 }
 CODE_RE = re.compile(r"\b(?:CTR-[0-9a-f]{6,8}|REV-[0-9]{4})\b")
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# An address only with the group, as the email pattern in patterns.yaml: each run is read once (BLD-F119).
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})?")
 DIRECTORY_TTL_S = 60.0
 ROLE_WORDS = frozenset(
     {
@@ -485,19 +486,28 @@ def warm_up() -> None:
     _analyzer().analyze(text="Warm up", language="en")
 
 
+def _name_in(text: str, start: int, end: int) -> tuple[int, str]:
+    """Where the name in this span starts, and the name as it stands there. "Customer Aditya Khan": the role word stays in
+    the text. Never looked up in the text again: with two spaces or a line break inside it the name was not found, or the
+    same name further on was (BLD-C265)."""
+    edges = " .,;:'’\""
+    span = text[start:end]
+    name = span.strip(edges)
+    start += len(span) - len(span.lstrip(edges))
+    while len(words := name.split(None, 1)) > 1 and words[0].casefold() in ROLE_WORDS:
+        start += len(name) - len(words[1])
+        name = words[1].rstrip()
+    return start, name
+
+
 def _people(text: str, never: set[str]) -> list[Found]:
     out = []
     for r in _analyzer().analyze(text=text, language="en", entities=["PERSON"], score_threshold=0.5):
-        value = text[r.start : r.end].strip(" .,;:'’\"")
-        words = value.split()
-        while len(words) > 1 and words[0].casefold() in ROLE_WORDS:
-            words = words[1:]  # "Customer Aditya Khan": keep the role word in the text, tag only the name
-        value = " ".join(words) if len(words) < len(value.split()) else value
+        start, value = _name_in(text, r.start, r.end)
         if not value or value.casefold() in never or not any(ch.isalpha() for ch in value):
             continue
         if PLATFORM_ID.fullmatch(value):
             continue
-        start = text.index(value, r.start)
         out.append(Found(start, start + len(value), "PERSON", value, priority=5))
     return out
 
@@ -518,6 +528,8 @@ def detect(
             Found(pm.start, pm.end, PATTERN_TYPES.get(pm.pattern_id, "IDENTIFIER"), value, 1, subject)
         )
     for m in EMAIL_RE.finditer(text):  # any address, even one the pattern rules let through
+        if m.group(1) is None:
+            continue
         found.append(
             Found(m.start(), m.end(), "EMAIL", m.group(0), 1, d.employee_emails.get(m.group(0).lower()))
         )
