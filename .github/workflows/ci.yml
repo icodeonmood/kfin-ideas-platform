@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  TO: "eff107c9d92ea3c5fd65f8eefe29a06c38985da5"
+  TO: "12760b3f61ce4a231a105492a13de6ea5be32dd0"
   OUTCOMES: db/migrations/20261122300900_suggestion_outcomes.sql
 
 jobs:
@@ -86,6 +86,10 @@ jobs:
               "title_again": ("again", "SELECT title AS t FROM ideas WHERE id = %s", "Farhan"),  # BLD-C264
               "file_name": ("hindi", "SELECT name AS t FROM attachments WHERE idea_uuid = %s", "1234567"),  # BLD-F121
           }
+          FILES = {  # on the idea "again", both marked checked, as if the assistant had been on: what BLD-B296 reads again after a hide
+              "Waiting list.md": ("Synthetic. Ten forms wait for a second signature.\n", "checked"),
+              "Refund form.md": ("Synthetic. The refund for Farhan Qureshi is late.\n", "personal_data_found"),
+          }
           R8, R9, SWEEP = "job:hide.names_backfill:r8", "job:hide.names_backfill:r9", "job:hide.rehidden_sweep"
 
 
@@ -125,7 +129,8 @@ jobs:
 
 
           def plant(conn):
-              from attachments import files
+              from attachments import files, store
+              from core.config import get_settings
               from desk.store import code_of
               from draft.store import Device, Owner, create
               from hide import desk
@@ -150,6 +155,16 @@ jobs:
               at = text.index(other)
               desk.desk_hide(conn, ids["spaces"], source_kind="message", source_id=message(conn, ids["spaces"])[0], start=at,
                              end=at + len(other), by=who("SYN-00002"), selected=other)
+              n = conn.execute("SELECT count(*) AS n FROM attachments WHERE kind = 'file' AND file_state IN ('checked', 'hidden_checked')").fetchone()["n"]
+              print(f"texts: checked files on r8 with the assistant never on, before two are planted: {n} (0 wanted)", flush=True)
+              if n:
+                  sys.exit("texts: STOPPED: r8 checked a file with the assistant off")
+              for name, (words, _) in FILES.items():
+                  files.accept(conn, user_id=who("SYN-00016"), name=name, data=words.encode(), draft_id=ids["again"])
+                  f = conn.execute("SELECT id, store_key FROM attachments WHERE idea_uuid = %s AND name = %s", (ids["again"], name)).fetchone()
+                  store.put(get_settings().s3_bucket_clean, f["store_key"], words.encode())
+                  conn.execute("UPDATE attachments SET file_state = 'checked', state = %s, pages = 1, checks = (checks - 'waiting_for') || "
+                               "'{\"result\": \"clean\", \"gatekeeper\": \"ran\", \"ocr\": false, \"found\": []}' WHERE id = %s", (files.old_state("checked"), f["id"]))
               # "Show it", a title written with the name meanwhile, then r8's own "Hide it", which masks the message only.
               uid = who("SYN-00016")
               hid = str(conn.execute("SELECT id FROM hidden_details WHERE idea_uuid = %s AND kind = 'name'", (ids["again"],)).fetchone()["id"])
@@ -179,9 +194,26 @@ jobs:
               want(f"r9's pass read {done[0]['texts']} of {stored} stored texts, {done[0]['unreadable']} unreadable (the broken one only)",
                    done[0]["texts"] == stored - 1 and done[0]["unreadable"] == 1 and stored >= len(TEXTS))
               want("nothing failed in either", done[0]["failed"] == 0 and sweep[0]["failed"] == 0)
-              want(f"the sweep looked at {sweep[0]['ideas']} ideas and changed {sweep[0]['copies']} copies", sweep[0]["ideas"] == 2 and sweep[0]["copies"] >= 1)
+              # The names pass runs first and reads the title too, so the sweep can find it hidden already: what counts is that one of the two did it.
+              copies = done[0]["other_copies"] + sweep[0]["copies"]
+              want(f"the sweep looked at {sweep[0]['ideas']} ideas; copies changed by the two jobs: {copies} (the first time 1 or more)", sweep[0]["ideas"] == 2 and (copies >= 1 or done[0]["details"] == 0))
               left = conn.execute("SELECT count(*) AS n FROM jobs WHERE type IN ('hide.names_backfill', 'hide.rehidden_sweep') AND state <> 'done'").fetchone()["n"]
               want(f"of the two jobs, not done: {left} (0 wanted)", left == 0)
+              # BLD-B296: the two jobs close an idea's checked files, and each is read again after both have ended.
+              reading = "SELECT count(*) AS n FROM jobs WHERE type = 'file.look' AND state IN ('queued', 'running')"
+              until("the files were not all read again", lambda: not conn.execute(reading).fetchone()["n"], 600)
+              look = conn.execute("SELECT count(*) AS n FROM attachments WHERE checks ? 'look'").fetchone()["n"]
+              want(f"files still closed to be looked at: {look} (0 wanted)", look == 0)
+              closed = [r["after"] for r in conn.execute("SELECT after FROM audit_log WHERE action = 'file.closed_to_look' AND entity = %s", (f"idea:{ids['again']}",))]
+              want(f"the idea's files were closed first: {[len(c['file_ids']) for c in closed]} ([2, ...] wanted)", bool(closed) and len(closed[0]["file_ids"]) == 2)
+              other = conn.execute("SELECT count(*) AS n FROM jobs j WHERE type = 'file.look' AND NOT EXISTS (SELECT 1 FROM attachments a "
+                                   "WHERE a.id = j.payload->>'attachment_id' AND a.idea_uuid = %s)", (ids["again"],)).fetchone()["n"]
+              want(f"other files read again, which the assistant never checked: {other} (0 wanted)", other == 0)
+              for name, (_, state) in FILES.items():
+                  r = conn.execute("SELECT file_state, state FROM attachments WHERE idea_uuid = %s AND name = %s", (ids["again"], name)).fetchone()
+                  want(f"{name}: {r['file_state']} ({state} wanted)", r["file_state"] == state)
+              took = conn.execute("SELECT (SELECT max(at) FROM audit_log WHERE action = 'file.looked_at') - (SELECT max(at) FROM audit_log WHERE entity IN (%s, %s)) AS t", (R9, SWEEP)).fetchone()["t"]
+              print(f"texts: from the second job's finishing row to the last file read again: {took}", flush=True)
               now = shows(conn, ids)
               for key, still in now.items():
                   if key != "gate":
@@ -426,11 +458,46 @@ jobs:
           docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -c "SELECT count(*) AS stored_texts FROM idea_words_sealed"
           docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -c "SELECT type, state, attempts, last_error FROM jobs WHERE type IN ('hide.names_backfill', 'hide.rehidden_sweep') ORDER BY id DESC LIMIT 4"
           docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -c "SELECT type, last_error, count(*) FROM jobs WHERE state = 'dead' GROUP BY 1, 2 ORDER BY 1, 2"
+          docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -c "SELECT (SELECT count(*) FROM jobs WHERE type = 'file.look' AND state IN ('queued', 'running')) AS files_still_to_read, (SELECT count(*) FROM attachments WHERE checks ? 'look') AS files_closed_meanwhile"
           SH
           bash "$RUNNER_TEMP/after.sh" | tee "$RUNNER_TEMP/reads-r9.txt"
           bash "$RUNNER_TEMP/reads.sh" | tee -a "$RUNNER_TEMP/reads-r9.txt"
           [[ "$(grep -c 'job:hide.names_backfill:r9 ' "$RUNNER_TEMP/reads-r9.txt")" == 1 && "$(grep -c 'job:hide.rehidden_sweep ' "$RUNNER_TEMP/reads-r9.txt")" == 1 ]] \
             && echo "check ok: one r9 row and one sweep row" || { echo "check FAILED: not one row of each"; exit 1; }
+
+      - name: "Full mode, step 1 (BLD-A267): the texts that can't be opened, with the runbook's own two commands, and listed again"
+        if: ${{ !cancelled() && matrix.keep == 1 }}
+        run: |
+          # Word for word from docs/UAT.md at TO; only the containers' names differ.
+          grep -E "^ +docker (exec kfin-ideas-uat-postgres-1 psql .*job:hide\.names_backfill:r9|logs kfin-ideas-uat-worker-1 .*hide\.stored_unreadable)" docs/UAT.md \
+            | sed -E 's/^ +//; s/kfin-ideas-uat-(postgres|worker)-1/kfin-ideas-uat-rehearsal-\1-1/' > "$RUNNER_TEMP/step1.sh"
+          cat "$RUNNER_TEMP/step1.sh"
+          [[ "$(wc -l < "$RUNNER_TEMP/step1.sh")" -eq 2 ]] || { echo "check FAILED: docs/UAT.md has not the two commands"; exit 1; }
+          cat > "$RUNNER_TEMP/again.sh" <<'SH'
+          docker exec kfin-ideas-uat-rehearsal-worker-1 python -c "from core.db import connect; from jobs.runner import enqueue; c = connect(autocommit=True); print('queued' if enqueue(c, 'hide.names_backfill', {}, dedupe_key='hide.names_backfill') else 'already in the queue')"
+          SH
+          cat > "$RUNNER_TEMP/step1-check.sh" <<'SH'
+          # <what> <log lines wanted>: runs the two commands and reads them as step 1 says.
+          out="$(bash "$RUNNER_TEMP/step1.sh")"; echo "== $1"; printf '%s\n' "$out"; rc=0
+          grep -qE '^ 20[0-9-]+ [^|]+\| 0 +\| 1$' <<< "$out" && echo "check ok: failed 0, unreadable 1" || { echo "check FAILED: not one row with failed 0 and unreadable 1"; rc=1; }
+          lines="$(grep -F hide.stored_unreadable <<< "$out" || true)"; n="$(grep -c . <<< "$lines" || true)"
+          [[ "$n" == "$2" ]] && echo "check ok: $n lines in the log" || { echo "check FAILED: $n lines in the log, $2 wanted"; rc=1; }
+          if [[ "$2" == 1 ]]; then
+            jq -e --arg id "$(jq -r .broken <<< "$IDS")" '.idea_id == $id and .source_code == "message" and ((.stored_id | tostring) | test("^[0-9a-f-]+$")) and (keys - ["event", "idea_id", "level", "logger", "name", "service", "source_code", "stored_id", "time", "timestamp", "ts"] == [])' <<< "$lines" > /dev/null \
+              && echo "check ok: it names the broken text, by IDs only" || { echo "check FAILED: another text, or more than IDs"; rc=1; }
+          fi
+          exit $rc
+          SH
+          rc=0
+          # The restart above made a new container, so its log does not have the pass: the case "fewer lines than unreadable".
+          bash "$RUNNER_TEMP/step1-check.sh" "a container that is newer than the pass" 0 || rc=1
+          before="$(docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -tAqc "SELECT count(*) FROM audit_log WHERE entity = 'job:hide.names_backfill:r9'")"
+          cat "$RUNNER_TEMP/again.sh"; bash "$RUNNER_TEMP/again.sh" || rc=1
+          end=$(( SECONDS + 600 ))
+          while (( SECONDS < end )) && [[ "$(docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -tAqc "SELECT count(*) FROM audit_log WHERE entity = 'job:hide.names_backfill:r9'")" == "$before" ]]; do sleep 3; done
+          bash "$RUNNER_TEMP/step1-check.sh" "after lane A's command that lists them again" 1 || rc=1
+          echo "full mode's step 1 (kept r8 job): $([[ $rc -eq 0 ]] && echo PASS || echo FAILED)" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
 
       - name: "A wrong key: both one-time jobs stop before they change anything, and finish once the right key is back"
         if: ${{ !cancelled() && matrix.keep == 1 }}
@@ -465,6 +532,7 @@ jobs:
           until_is 900 2 "finishing rows with the right key" "$DONE" || rc=1
           bash "$RUNNER_TEMP/after.sh" | sed -n 1,40p
           docker exec -i kfin-ideas-uat-rehearsal-worker-1 python - check "$IDS" < "$RUNNER_TEMP/texts.py" | grep -v 'the sweep looked at' || true
+          bash "$RUNNER_TEMP/step1-check.sh" "full mode's step 1 again: this container ran the pass itself" 1 || rc=1
           echo "a wrong key (kept r8 job): $([[ $rc -eq 0 ]] && echo PASS || echo FAILED)" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
 
@@ -626,7 +694,7 @@ jobs:
           first = 0 if old else 1
           WANTED = {
               ("service.names_backfill_queued", "the names pass queued"): [first, 1, 0, 1] + ([0, 1, 0, 0] if kept else []),
-              ("hide.names_backfilled", "the names pass finished"): [first, 1, 0, 1] + ([0, 0, 1, 0] if kept else []),
+              ("hide.names_backfilled", "the names pass finished"): [first, 1, 0, 1] + ([1, 0, 1, 0] if kept else []),  # 1: listed again
               ("service.rehidden_sweep_queued", "the sweep queued"): [0, 1, 0, 1] + ([0, 1, 0, 0] if kept else []),
               ("hide.rehidden_swept", "the sweep finished"): [0, 1, 0, 1] + ([0, 0, 1, 0] if kept else []),
           }
