@@ -11,6 +11,7 @@ import asyncio
 import importlib
 import io
 import json
+import re
 import threading
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -22,6 +23,7 @@ import uvicorn
 from core import logging as klog
 from core.db import Conn
 from jobs import runner
+from tests.helpers import ROOT
 
 svc = importlib.import_module("service.__main__")  # imports the module without starting it (BLD-C253)
 
@@ -36,8 +38,8 @@ class _Down(BaseException):
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch: pytest.MonkeyPatch) -> None:
     """A worker that isn't stopping, and the next test's too."""
-    monkeypatch.setattr(runner, "_stopping", threading.Event(), raising=False)
-    monkeypatch.setattr(runner, "_running", None, raising=False)
+    monkeypatch.setattr(runner, "_stopping", threading.Event())
+    monkeypatch.setattr(runner, "_running", None)
 
 
 @pytest.fixture
@@ -246,6 +248,22 @@ def test_bld_a266_the_last_try_still_makes_it_dead_after_a_stop(db: Conn, queued
     job = queued(fails, tries=4)
     assert runner.run_one(db, WORKER)
     assert _row(db, job) == ("dead", 5, "ValueError", None)
+
+
+def test_bld_a266_its_read_for_it_counts_the_jobs_given_up(db: Conn, queued: Callable[..., int]) -> None:
+    """The line in docs/UAT.md, word for word."""
+    reads = re.findall(
+        r'psql -U ideas -d ideas -c "(SELECT type, last_error, count[^"]+)"',
+        (ROOT / "docs/UAT.md").read_text(),
+    )
+    assert len(reads) == 1
+    queued(lambda conn, payload: None, tries=5)
+    queued(lambda conn, payload: None, tries=5)
+    queued(lambda conn, payload: None)
+    for _ in range(3):
+        assert runner.run_one(db, WORKER)
+    rows = [tuple(r.values()) for r in db.execute(reads[0]) if r["type"] == TYPE]
+    assert rows == [(TYPE, "worker_stopped", 2)]
 
 
 # ---- who calls it (no database) ----------------------------------------------------------------------------------

@@ -90,6 +90,13 @@ Smoke checks (`python -m bootstrap.smoke --fresh`): the worker and web app answe
 3. Voice is on at launch (`capture.voice` and `speech.hosted`, DEC-108, migration `20261122300530`). Check the smoke line "capture.voice on; speech.hosted on; SPEECH_MODE sarvam; Sarvam key set" (no call is made to Sarvam) and the go/no-go voice rows say "met". If the watch has switched them off with "Sarvam key missing (automatic)", put `SARVAM_API_KEY` in the database env file, restart the worker and switch both on from the Admin page with a reason. Then record one synthetic voice note on a draft and check that the words appear as you speak, the English copy is labelled "Typed up in English", and nothing is written to the quarantine bucket. Before the gates, the product lead runs `make sarvam-live` from a checkout with the local stack up, with `SARVAM_API_KEY` loaded in their own terminal (never in an env file of this repo), and every line reads PASS (BLD-C177).
 4. Full mode (the assistant on, similar ideas, email) is never part of the deploy. When the model route is approved and the product lead says so, follow **Switching to full mode (mode A)** below.
 5. Point KFin's reverse proxy (TLS) at the web app's port (`UAT_WEB_PORT`, default 3100). Only the web app is published.
+6. At any time, the jobs the worker has given up, by type and code (BLD-A266). It only reads, and prints counts and codes:
+
+   ```bash
+   docker exec kfin-ideas-uat-postgres-1 psql -U ideas -d ideas -c "SELECT type, last_error, count(*) FROM jobs WHERE state = 'dead' GROUP BY 1, 2 ORDER BY 1, 2"
+   ```
+
+   Send lane A any row you have not sent before. `worker_stopped` means that the worker went down five times while that job was running, so the job was not run again. The usual cause is one file that uses up the worker's memory. A restart or an upgrade does not count as one of the five.
 
 ## Updating the live server (upgrade and rollback)
 
