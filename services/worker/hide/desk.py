@@ -132,9 +132,8 @@ def load_sealed(conn: Conn, idea_uuid: str, source: str, source_id: str | None =
         words = own_words(conn, source, sid, idea_uuid=idea_uuid)
         owner = str(r["owner"]) if r["owner"] else None
         if words is None and has_words(conn, source, sid, idea_uuid=idea_uuid):
-            owner = (
-                None  # their words are kept and will not open: masked in place, never sealed over (BLD-F121)
-            )
+            # Their words are kept and will not open: masked in place, never sealed over (BLD-F121).
+            owner = None
         out.append(
             Sealed(
                 source,
