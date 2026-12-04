@@ -269,13 +269,17 @@ def _rehide(conn: Conn, detail: dict[str, Any], *, by_desk: bool = False) -> dic
 # ---- texts with no owner's copy: title, summary, often, parts ---------------------------------------------------
 
 
-def _walk(node: Any, fn: Callable[[str], str]) -> Any:
+# (the field a text is in, as "title" or "fix.how", the text) -> the text to keep.
+Change = Callable[[str, str], str]
+
+
+def _walk(node: Any, change: Change, field: str) -> Any:
     if isinstance(node, str):
-        return fn(node)
+        return change(field, node)
     if isinstance(node, list):
-        return [_walk(x, fn) for x in node]
+        return [_walk(x, change, field) for x in node]
     if isinstance(node, dict):
-        return {k: _walk(v, fn) for k, v in node.items()}
+        return {k: _walk(v, change, f"{field}.{k}") for k, v in node.items()}
     return node
 
 
@@ -594,45 +598,8 @@ def _sweep(
                         )
                         out.copies += 1
 
-    # 2. The idea's own lines: title, summary, how often, the helper line.
-    idea = conn.execute(
-        "SELECT title, summary, often, helper_text FROM ideas WHERE id = %s", (idea_uuid,)
-    ).fetchone()
-    for column in TITLE_FIELDS:
-        old = idea[column] if idea else None
-        if isinstance(old, str) and detect.value_places(old, value):
-            conn.execute(f"UPDATE ideas SET {column} = %s WHERE id = %s", (masker(old), idea_uuid))  # noqa: S608
-            plain("title", column)
-
-    # 3. The fix (masked copies; the person's own words for them are sealed as edits).
-    fix = conn.execute(
-        "SELECT how, needs, solved_note, risks FROM idea_fix WHERE idea_uuid = %s", (idea_uuid,)
-    ).fetchone()
-    for column in FIX_FIELDS:
-        old = fix[column] if fix else None
-        if isinstance(old, str) and detect.value_places(old, value):
-            conn.execute(f"UPDATE idea_fix SET {column} = %s WHERE idea_uuid = %s", (masker(old), idea_uuid))  # noqa: S608
-            plain("fix", column)
-
-    # 4. The parts: value, why and the quote.
-    for part in conn.execute(
-        "SELECT key, value, why, source_quote FROM idea_parts WHERE idea_uuid = %s", (idea_uuid,)
-    ).fetchall():
-        new_value = _walk(part["value"], masker) if part["value"] is not None else None
-        new_why = masker(part["why"]) if part["why"] else part["why"]
-        new_quote = masker(part["source_quote"]) if part["source_quote"] else part["source_quote"]
-        if (new_value, new_why, new_quote) != (part["value"], part["why"], part["source_quote"]):
-            conn.execute(
-                "UPDATE idea_parts SET value = %s, why = %s, source_quote = %s WHERE idea_uuid = %s AND key = %s",
-                (
-                    _jsonb(new_value) if new_value is not None else None,
-                    new_why,
-                    new_quote,
-                    idea_uuid,
-                    part["key"],
-                ),
-            )
-            plain("part", str(part["key"]))
+    # 2 to 4, 6 to 8. The words about the idea.
+    _lines_about(conn, idea_uuid, lambda _field, t: masker(t), plain)
 
     # 5. The desk's questions (masked when written, `hide_text`), sealed per row.
     for q in conn.execute(
@@ -649,6 +616,66 @@ def _sweep(
             )
             plain("desk", qid)
 
+    # 9. The team-up texts the other party reads: a note on the idea, its lead's reason, a draft's ask (BLD-C235).
+    out.copies += _sweep_teamup(conn, idea_uuid, value, kind, found_by)
+    # 10. The review desk's own texts: sent questions, decision reasons, reversal and merge notes, the worth note
+    # (lane B's writer, BLD-B278; non-negotiable 4).
+    out.copies += _sweep_desk_texts(conn, idea_uuid, value, kind, found_by)
+    return out
+
+
+def _lines_about(
+    conn: Conn,
+    idea_uuid: str,
+    change: Change,
+    changed: Callable[[str, str], None],
+    unopened: Callable[[str], None] = lambda _n: None,
+) -> None:
+    """Every text about the idea that is kept only as its masked copy, put through `change` and written back when it is
+    another one: `_sweep`'s steps 2 to 4 and 6 to 8. `changed` is called after each write with the copy's source and id in
+    `hidden_details`, `unopened` with the number of a saved version that will not open. The same texts as others keep them,
+    in their previews of the idea, are `_sweep_previews`'s."""
+    # 2. The idea's own lines: title, summary, how often, the helper line.
+    idea = conn.execute(
+        "SELECT title, summary, often, helper_text FROM ideas WHERE id = %s", (idea_uuid,)
+    ).fetchone()
+    for column in TITLE_FIELDS:
+        old = idea[column] if idea else None
+        if isinstance(old, str) and (new := change(column, old)) != old:
+            conn.execute(f"UPDATE ideas SET {column} = %s WHERE id = %s", (new, idea_uuid))  # noqa: S608
+            changed("title", column)
+
+    # 3. The fix (masked copies; the person's own words for them are sealed as edits).
+    fix = conn.execute(
+        "SELECT how, needs, solved_note, risks FROM idea_fix WHERE idea_uuid = %s", (idea_uuid,)
+    ).fetchone()
+    for column in FIX_FIELDS:
+        old = fix[column] if fix else None
+        if isinstance(old, str) and (new := change(f"fix.{column}", old)) != old:
+            conn.execute(f"UPDATE idea_fix SET {column} = %s WHERE idea_uuid = %s", (new, idea_uuid))  # noqa: S608
+            changed("fix", column)
+
+    # 4. The parts: value, why and the quote.
+    for part in conn.execute(
+        "SELECT key, value, why, source_quote FROM idea_parts WHERE idea_uuid = %s", (idea_uuid,)
+    ).fetchall():
+        key = str(part["key"])
+        new_value = _walk(part["value"], change, key) if part["value"] is not None else None
+        new_why = change(f"{key}.why", part["why"]) if part["why"] else part["why"]
+        new_quote = part["source_quote"] and change(f"{key}.source_quote", part["source_quote"])
+        if (new_value, new_why, new_quote) != (part["value"], part["why"], part["source_quote"]):
+            conn.execute(
+                "UPDATE idea_parts SET value = %s, why = %s, source_quote = %s WHERE idea_uuid = %s AND key = %s",
+                (
+                    _jsonb(new_value) if new_value is not None else None,
+                    new_why,
+                    new_quote,
+                    idea_uuid,
+                    key,
+                ),
+            )
+            changed("part", key)
+
     # 6. Saved versions of the idea (the masked idea as saved, sealed as JSON).
     for v in conn.execute(
         "SELECT id, n, snapshot_encrypted FROM idea_versions WHERE idea_uuid = %s AND snapshot_encrypted IS NOT NULL",
@@ -658,46 +685,42 @@ def _sweep(
         try:
             snap = decrypt_json(bytes(v["snapshot_encrypted"]), context)
         except CryptoError:
+            unopened(str(v["n"]))
             continue  # sealed another way: left as it is, never opened by the desk
-        new_snap = _walk(snap, masker)
+        new_snap = _walk(snap, change, "version")
         if new_snap != snap:
             conn.execute(
                 "UPDATE idea_versions SET snapshot_encrypted = %s WHERE id = %s",
                 (encrypt_json(new_snap, context), v["id"]),
             )
-            plain("version", str(v["n"]))
+            changed("version", str(v["n"]))
 
     # 7. Why another idea looks similar, in either direction.
     for link in conn.execute(
         "SELECT idea_uuid, other_idea_uuid, reason FROM similar_links WHERE idea_uuid = %s OR other_idea_uuid = %s",
         (idea_uuid, idea_uuid),
     ).fetchall():
-        if detect.value_places(link["reason"], value):
+        reason = change("reason", link["reason"])
+        if reason != link["reason"]:
             conn.execute(
                 "UPDATE similar_links SET reason = %s WHERE idea_uuid = %s AND other_idea_uuid = %s",
-                (masker(link["reason"]), link["idea_uuid"], link["other_idea_uuid"]),
+                (reason, link["idea_uuid"], link["other_idea_uuid"]),
             )
             other = link["other_idea_uuid"] if str(link["idea_uuid"]) == idea_uuid else link["idea_uuid"]
-            plain("similar", str(other))
+            changed("similar", str(other))
 
     # 8. The draft's receipts and suggestions.
     for run in conn.execute(
         "SELECT id, receipt, suggestions FROM draft_runs WHERE idea_uuid = %s", (idea_uuid,)
     ).fetchall():
-        receipt, suggestions = _walk(run["receipt"], masker), _walk(run["suggestions"], masker)
+        receipt = _walk(run["receipt"], change, "receipt")
+        suggestions = _walk(run["suggestions"], change, "suggestions")
         if (receipt, suggestions) != (run["receipt"], run["suggestions"]):
             conn.execute(
                 "UPDATE draft_runs SET receipt = %s, suggestions = %s WHERE id = %s",
                 (_jsonb(receipt), _jsonb(suggestions), run["id"]),
             )
-            plain("run", str(run["id"]))
-
-    # 9. The team-up texts the other party reads: a note on the idea, its lead's reason, a draft's ask (BLD-C235).
-    out.copies += _sweep_teamup(conn, idea_uuid, value, kind, found_by)
-    # 10. The review desk's own texts: sent questions, decision reasons, reversal and merge notes, the worth note
-    # (lane B's writer, BLD-B278; non-negotiable 4).
-    out.copies += _sweep_desk_texts(conn, idea_uuid, value, kind, found_by)
-    return out
+            changed("run", str(run["id"]))
 
 
 # Lane B's module and function for the desk's own texts (BLD-B278). Nothing until that module is on main.
