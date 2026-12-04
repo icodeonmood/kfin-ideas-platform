@@ -1,6 +1,13 @@
 {
   "version": "0.1",
   "context_window_chars": 30,
+  "digit_zeros": [
+    "0"
+  ],
+  "script_word_chars": "ऀ-ॣ",
+  "script_words_not": [
+    "अ"
+  ],
   "patterns": [
     {
       "id": "pan",
