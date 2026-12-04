@@ -69,7 +69,7 @@ jobs:
         run: make seed
 
       - name: Unit and integration tests (B1 acceptance tests)
-        run: make migrate && cd services/worker && uv run --frozen pytest -q -rA -s tests/test_a_r9_it_counts.py
+        run: make migrate && cd services/worker && uv run --frozen pytest -q -rA -s tests/test_a_r8_names_read.py
 
       - name: End-to-end and accessibility (axe)
         run: echo skipped in the throwaway run
