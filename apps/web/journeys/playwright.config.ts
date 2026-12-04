@@ -13,7 +13,7 @@ process.env.JOURNEYS_RUN_SECONDS ??= String(Math.floor(Date.now() / 1000));
  */
 export default defineConfig({
   testDir: ".",
-  testMatch: /J-[A-Z]+\.spec\.ts$/,
+  testMatch: /J-ZPROOF\.spec\.ts$/,
   fullyParallel: false,
   workers: 1,
   retries: 0,

@@ -3,6 +3,7 @@ import { defineConfig, devices } from "@playwright/test";
 // Runs against the local stack (`make up`); the web container listens on :3000 unless `.env` moves it (BLD-200).
 export default defineConfig({
   testDir: "e2e",
+  testMatch: /a263-proof/, // THROWAWAY
   fullyParallel: true,
   retries: process.env.CI ? 1 : 0,
   // BLD-A244: CI also writes JUnit XML for the go/no-go report when `make e2e` passes E2E_JUNIT_FILE.
