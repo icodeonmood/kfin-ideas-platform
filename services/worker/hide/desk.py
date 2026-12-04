@@ -1010,9 +1010,7 @@ class HiddenValue(NamedTuple):
 @dataclass(frozen=True)
 class HiddenNow:
     values: tuple[HiddenValue, ...]  # the longest first, so a full name is masked before a part of it
-    still_shown: (
-        int  # chosen to be hidden in one place and shown by the sharer in another: left as the sharer chose
-    )
+    still_shown: int  # chosen to be hidden in one place, shown by the sharer in another: left as it is
 
     def masker(self, source: Callable[[], str]) -> Callable[[str], str]:
         """Masks these values in a text made from `source` (read only when needed): always what was chosen, and what

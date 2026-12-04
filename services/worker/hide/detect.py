@@ -236,9 +236,8 @@ def value_pattern(value: str) -> re.Pattern[str] | None:
     return re.compile(rf"(?<!{w}){body}(?!{w})", re.IGNORECASE)
 
 
-_IN_FOURS = re.compile(
-    r"(?<![0-9])[0-9]{4}(?:[\s-]{1,3}[0-9]{4}){2,}(?![0-9])"
-)  # a card or an ID in groups of four
+# A card or an ID in groups of four.
+_IN_FOURS = re.compile(r"(?<![0-9])[0-9]{4}(?:[\s-]{1,3}[0-9]{4}){2,}(?![0-9])")
 
 
 def _in_a_longer_one(text: str, start: int, end: int, value: str, masks: list[tuple[int, int]]) -> bool:
