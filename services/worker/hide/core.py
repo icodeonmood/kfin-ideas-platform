@@ -12,6 +12,10 @@ Where things live (cut-over 20261121500100):
   owner chose "Show it" (with the reason). Never the value.
 
 Every detect, show and hide is written to `audit_log` with IDs, kinds and reason codes only.
+
+A value hidden in one of a person's texts on an idea is hidden in their next texts on it ("carried", BLD-C265:
+`carried_values`). Two audit rows keep track, each written once for a place: `hide.carried` (`chosen`: someone pressed "Hide
+it" on it, not only the rules found it) and `hide.found_here`, when a later save finds the value in that text itself.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ import dataclasses
 import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from types import ModuleType
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -191,6 +196,137 @@ def known_values(
     return out
 
 
+# ---- what a person's other texts on the idea hide here (BLD-C265) --------------------------------------------
+
+
+@dataclass(frozen=True)
+class Carried:
+    """What one person hid in their texts on an idea, for the text they save now. Never leaves the worker.
+
+    `values`: value -> (kind, found_by), for `detect.find`. `chosen`: those of them someone chose to hide. `shown`: vault
+    tag -> value they show on the idea now, which is their latest choice and never carried."""
+
+    values: dict[str, tuple[str, str]] = field(default_factory=dict)
+    chosen: tuple[str, ...] = ()
+    shown: dict[str, str] = field(default_factory=dict)
+
+    def is_chosen(self, value: str) -> bool:
+        return any(detect.same_value(c, value) for c in self.chosen)
+
+    def is_shown(self, value: str) -> bool:
+        return any(detect.same_value(s, value) for s in self.shown.values())
+
+
+# A choice is the person's who made it: the actor of "Hide it" on this detail, or of the save that carried one there. A name
+# the rules found is the person's whose text it stands in. Nobody's: a desk text, and a title or a part masked in place.
+_CARRIED_SQL = """
+WITH chosen AS (
+  SELECT DISTINCT after->>'hidden_id' AS id FROM audit_log WHERE entity = %(entity)s AND actor = %(actor)s
+  AND (action = 'hide.rehidden' OR (action = 'hide.carried' AND after->>'chosen' = 'true'))
+)
+SELECT d.*, c.id IS NOT NULL AS chosen FROM hidden_details d
+JOIN ideas i ON i.id = d.idea_uuid
+LEFT JOIN chosen c ON c.id = d.id::text
+LEFT JOIN idea_words_sealed w ON w.idea_uuid = d.idea_uuid AND w.source = d.source
+  AND w.source_id IN (d.source_id, d.idea_uuid::text || ':' || d.source_id)
+LEFT JOIN contributor_map sharer ON sharer.contributor_code = i.contributor_code
+LEFT JOIN attachments f ON d.source = 'file' AND f.id = split_part(d.source_id, ':', 1)
+LEFT JOIN contributor_map adder ON adder.contributor_code = f.uploaded_by_code
+WHERE d.idea_uuid = %(idea)s AND d.vault_tag IS NOT NULL AND (
+  (d.state = 'shown' AND d.shown_by = %(by)s)
+  OR (d.state = 'hidden' AND (c.id IS NOT NULL OR (
+    d.kind = 'name' AND d.found_by = 'patterns' AND d.span_start IS NOT NULL AND %(by)s = CASE d.source
+      WHEN 'file' THEN coalesce(f.uploaded_by_user, adder.user_id)
+      WHEN 'edit' THEN coalesce(w.owner_user_id, sharer.user_id)
+      ELSE w.owner_user_id END)))
+)
+ORDER BY d.created_at, d.id
+"""
+
+
+def carried_marks(conn: Conn, idea_uuid: str, details: list[dict[str, Any]]) -> dict[str, str]:
+    """Which of these details are there only because of what the person hid in another text: detail id -> "carried",
+    "chosen" (carried, and a choice) or "kept" (shown in this text until the folio beside it went; the row stays so that
+    the value is not carried back in). A detail its own text has by itself, since or again (`hide.found_here`), is not one
+    of them. Before BLD-C265 none of these had a row, so a shown one counts for nothing but the carrying."""
+    if not details:
+        return {}
+    rows = conn.execute(
+        "SELECT DISTINCT ON (after->>'hidden_id') after->>'hidden_id' AS id, CASE action "
+        "WHEN 'hide.found_here' THEN '' WHEN 'hide.show_kept' THEN 'kept' "
+        "ELSE CASE WHEN after->>'chosen' = 'true' THEN 'chosen' ELSE 'carried' END END AS mark "
+        "FROM audit_log WHERE entity = %s AND action IN ('hide.carried', 'hide.show_kept', 'hide.found_here') "
+        "AND after->>'hidden_id' = ANY(%s) ORDER BY after->>'hidden_id', audit_log.id DESC",
+        (f"idea:{idea_uuid}", [str(d["id"]) for d in details]),
+    ).fetchall()
+    return {str(r["id"]): str(r["mark"]) for r in rows if r["mark"]}
+
+
+def _hidden_by_a_text(conn: Conn, idea_uuid: str, tags: set[str]) -> set[str]:
+    """Those of `tags` that some text of the idea hides by itself, not only because the value was carried there."""
+    rows = conn.execute(
+        "SELECT id, vault_tag FROM hidden_details WHERE idea_uuid = %s AND state = 'hidden' "
+        "AND vault_tag = ANY(%s::text[])",
+        (idea_uuid, sorted(tags)),
+    ).fetchall()
+    marks = carried_marks(conn, idea_uuid, [dict(r) for r in rows])
+    return {str(r["vault_tag"]) for r in rows if str(r["id"]) not in marks}
+
+
+def carried_values(conn: Conn, idea_uuid: str, by: str, here: list[dict[str, Any]] | None = None) -> Carried:
+    """What `by` hid in their texts on this idea, to hide in the text they save now (BLD-C265): what they chose to hide,
+    whatever it is, and the names only the rules found that are a given name and a surname in our tables
+    (`detect.in_name_tables`). Not what they show now. `here`: the details this text already has for values carried into
+    it, which stay whatever happened to the text they came from. What the desk or the gatekeeper hid is `known_values`."""
+    here = here or []
+    entity, rows = f"idea:{idea_uuid}", []
+    if is_uuid(by):
+        params = {"idea": idea_uuid, "entity": entity, "by": by, "actor": f"user:{by}"}
+        rows = [dict(r) for r in conn.execute(_CARRIED_SQL, params).fetchall()]
+    if not rows and not here:
+        return Carried()
+    real = {tag: value for tag, (_, value) in vault.mapping(conn, scope_for(idea_uuid)).items()}
+    tags = {str(r["vault_tag"]) for r in rows if r["state"] == "shown"}
+    showing = Carried(shown={tag: real[tag] for tag in tags if tag in real})
+    choices = {str(r["id"]) for r in rows if r["chosen"]}
+    stay = {str(d["id"]) for d in here}
+    values: dict[str, tuple[str, str]] = {}
+    chosen: list[str] = []
+    typed: dict[str, list[str]] = defaultdict(list)  # a name of one word, as it stands in each place
+    for r in [*here, *(r for r in rows if r["state"] == "hidden" and str(r["id"]) not in stay)]:
+        rid, value = str(r["id"]), real.get(str(r["vault_tag"]))
+        if not value:
+            continue
+        if rid not in stay and (
+            showing.is_shown(value) or not (rid in choices or detect.in_name_tables(value))
+        ):
+            continue
+        if rid in choices:
+            chosen.append(value)
+        if r["kind"] == "name" and len(value.split()) == 1:
+            typed[value].append(_words_at(conn, idea_uuid, r))
+        values.setdefault(value, (str(r["kind"]), str(r["found_by"])))
+    values = {_form(v, typed.get(v)): hidden for v, hidden in values.items()}
+    return Carried(values, tuple(chosen), showing.shown)
+
+
+def _words_at(conn: Conn, idea_uuid: str, d: dict[str, Any]) -> str:
+    """What the person typed where this detail stands; "" when there are no words of theirs to read (a file, a title)."""
+    if d["span_start"] is None or d["span_end"] is None:
+        return ""
+    words = own_words(conn, str(d["source"]), str(d["source_id"]), idea_uuid=idea_uuid)
+    return (words or "")[int(d["span_start"]) : int(d["span_end"])]
+
+
+def _form(value: str, typed: list[str] | None) -> str:
+    """A name of one word in the form it was hidden in, which decides where it is found (`detect.carried_finds`). The vault
+    has one entry for "Asha" and "asha", in the form typed first. One place in lower case, or with no words to read, is
+    enough to find it in any case."""
+    if typed is None:
+        return value
+    return typed[0] if all(t[:1].isupper() for t in typed) else value.lower()
+
+
 # ---- layout: the masked copy from the owner's words and the details -----------------------------------------
 
 
@@ -213,6 +349,8 @@ def layout(owner: str, details: list[dict[str, Any]]) -> tuple[str, list[Seg]]:
         key=lambda d: int(d["span_start"]),
     ):
         s, e = int(d["span_start"]), int(d["span_end"])
+        if d["state"] == "hidden" and s < pos < e:
+            s = pos  # it starts inside the one before it: what is left of it is hidden too (BLD-F121)
         if s < pos or e > len(owner) or e <= s:
             continue  # a stale or overlapping span never breaks the copy
         plain = owner[pos:s]
@@ -316,6 +454,16 @@ def own_words(conn: Conn, source: str, source_id: str, *, idea_uuid: str) -> str
     return open_text(
         "idea_words_sealed", "text_encrypted", f"{source}:{key}", row["text_encrypted"], vault=True
     )
+
+
+def has_words(conn: Conn, source: str, source_id: str, *, idea_uuid: str) -> bool:
+    """Whether the person's own words are kept for this text, though they may not open: `own_words` is None for both a
+    text that is gone and one that will not open (BLD-F121)."""
+    row = conn.execute(
+        "SELECT 1 FROM idea_words_sealed WHERE idea_uuid = %s AND source = %s AND source_id = %s",
+        (idea_uuid, source, sealed_key(idea_uuid, source_id)),
+    ).fetchone()
+    return row is not None
 
 
 def forget(conn: Conn, idea_uuid: str, *, source: str, source_id: str) -> int:
@@ -423,6 +571,18 @@ def hide_into(
     )[0]  # fmt: skip
 
 
+def _prior(rows: list[dict[str, Any]], marks: dict[str, str], f: detect.Found) -> dict[str, Any] | None:
+    """The row this find had, taken out of `rows` (its value's, in text order). A find of the text's own never takes a
+    shown one that is only there against the carrying: the name is hidden again, as it was when that row did not exist."""
+    own = [d for d in rows if str(d["id"]) not in marks]
+    other = [d for d in rows if str(d["id"]) in marks]
+    order = other + own if f.carried else own + [d for d in other if d["state"] == "hidden"]
+    if not order:
+        return None
+    rows.remove(order[0])
+    return order[0]
+
+
 def _hide(
     conn: Conn,
     idea_uuid: str,
@@ -436,11 +596,13 @@ def _hide(
     recheck: bool = False,
     gate: detect.Gate | None = None,
     add_only: bool = False,
+    read: ModuleType = detect,
 ) -> tuple[Hidden, list[dict[str, Any]]]:
     """`hide_into`, also returning the stored rows. `recheck`: a queued re-check, which raises
     `GatekeeperUnavailable` instead of going on without the gatekeeper. `add_only`: no detail is removed; one not
     found again stays as it was, shown or hidden, and is returned with the rest (the names backfill, BLD-C252: with
-    the gatekeeper left out, a detail it found and the person chose to show is not found again)."""
+    the gatekeeper left out, a detail it found and the person chose to show is not found again). `read`: the module
+    that reads the text with its `find` and `value_places`, `hide.links` for a link's address (BLD-F121)."""
     if source not in DETAIL_SOURCES:
         raise ValueError("unknown hide source")
     idea_row(conn, idea_uuid)
@@ -458,21 +620,35 @@ def _hide(
     with conn.transaction():
         lock(conn, idea_uuid)
         before = details_for(conn, idea_uuid, source, source_id)
-        known = known_values(conn, idea_uuid, {str(d["vault_tag"]) for d in before if d["vault_tag"]})
-        found = detect.find(conn, text, scope=scope, known=known, gatekeeper=False, gate=gate.finds)
+        marks = carried_marks(conn, idea_uuid, before)
+        found_here = {str(d["vault_tag"]) for d in before if d["vault_tag"] and str(d["id"]) not in marks}
+        hidden_here = {str(d["vault_tag"]) for d in before if d["vault_tag"] and d["state"] == "hidden"}
+        known = known_values(conn, idea_uuid, _hidden_by_a_text(conn, idea_uuid, found_here))
+        carried = carried_values(
+            conn, idea_uuid, by, [d for d in before if str(d["id"]) in marks and d["state"] == "hidden"]
+        )
+        found = read.find(
+            conn, text, scope=scope, known=known, gatekeeper=False, gate=gate.finds, carried=carried.values
+        )
         by_tag: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for d in before:
             by_tag[str(d["vault_tag"])].append(d)
         kept: list[dict[str, Any]] = []
-        for f in found:
+        for f in sorted(found, key=lambda f: f.carried):  # what the text has by itself first, as before
             tag = vault.assign(conn, scope, VAULT_TYPE[f.kind], f.value)
             masked_form = detect.mask(f.kind, f.value)
-            prior = by_tag[tag].pop(0) if by_tag.get(tag) else None
+            prior = _prior(by_tag[tag], marks, f)
+            if prior is None and f.carried and tag not in hidden_here and carried.is_shown(f.value):
+                continue  # a name beside a carried one: the person shows it
+            # Found in the text itself now, a carried detail is a find like any other from here on.
+            mark = marks.get(str(prior["id"])) if prior is not None else None
+            now_found = mark is not None and not f.carried
+            new_find = not f.carried and tag not in found_here
             if prior is not None:
                 row = conn.execute(
-                    "UPDATE hidden_details SET span_start = %s, span_end = %s, kind = %s, masked = %s "
-                    "WHERE id = %s RETURNING *",
-                    (f.start, f.end, f.kind, masked_form, prior["id"]),
+                    "UPDATE hidden_details SET span_start = %s, span_end = %s, kind = %s, masked = %s, "
+                    "found_by = CASE WHEN %s THEN %s ELSE found_by END WHERE id = %s RETURNING *",
+                    (f.start, f.end, f.kind, masked_form, now_found and new_find, f.found_by, prior["id"]),
                 ).fetchone()
             else:
                 row = conn.execute(
@@ -482,11 +658,44 @@ def _hide(
                      "reviewer" if f.found_by == "reviewer" else f.found_by),
                 ).fetchone()  # fmt: skip
             assert row is not None
-            kept.append(dict(row))
-        gone = [str(d["id"]) for rows in by_tag.values() for d in rows]
-        if add_only:
-            kept.extend(dict(d) for rows in by_tag.values() for d in rows)
-            gone = []
+            kept.append({**row, "carried": f.carried, "new_find": new_find})
+            about = {"hidden_id": str(row["id"]), "kind": f.kind}
+            chosen = f.carried and carried.is_chosen(f.value)
+            if now_found:
+                audit(conn, by, "hide.found_here", idea_uuid, about)
+            elif f.carried and (prior is None or (chosen and mark == "carried")):
+                audit(conn, by, "hide.carried", idea_uuid, {**about, "chosen": chosen})
+            elif f.carried and mark is None and row["state"] == "shown" and not add_only:
+                audit(conn, by, "hide.show_kept", idea_uuid, about)
+        for d in [d for rows in by_tag.values() for d in rows if d["state"] == "shown"]:
+            # What they show here keeps its row while it is still in the text, with no folio beside it to find it by: the
+            # next save would otherwise carry it back in from another text. It stops nothing else (`carried_marks`).
+            if add_only and str(d["id"]) not in marks:
+                continue
+            free = [
+                (s, e)
+                for s, e in read.value_places(text, carried.shown.get(str(d["vault_tag"]), ""))
+                if all(e <= k["span_start"] or s >= k["span_end"] for k in kept)
+            ]
+            if free and d["span_start"] is not None:
+                s, e = min(free, key=lambda place: abs(place[0] - int(d["span_start"])))
+                row = conn.execute(
+                    "UPDATE hidden_details SET span_start = %s, span_end = %s WHERE id = %s RETURNING *",
+                    (s, e, d["id"]),
+                ).fetchone()
+                assert row is not None
+                kept.append(dict(row))
+                by_tag[str(d["vault_tag"])].remove(d)
+                if str(d["id"]) not in marks:
+                    about = {"hidden_id": str(d["id"]), "kind": d["kind"]}
+                    audit(conn, by, "hide.show_kept", idea_uuid, about)
+        kept.sort(key=lambda d: int(d["span_start"]))
+        left = [d for rows in by_tag.values() for d in rows]
+        if add_only:  # a shown place with a mark goes when its text hides the value by itself
+            stays = [d for d in left if d["state"] == "hidden" or str(d["id"]) not in marks]
+            kept.extend(dict(d) for d in stays)
+            left = [d for d in left if d not in stays]
+        gone = [str(d["id"]) for d in left]
         if gone:
             conn.execute("DELETE FROM hidden_details WHERE id = ANY(%s::uuid[])", (gone,))
         masked, _ = layout(text, kept)
@@ -541,11 +750,67 @@ def _gatekeeper_skipped(
     )
 
 
-def preview(conn: Conn | None, text: str, *, idea_uuid: str | None = None) -> Hidden:
-    """Spans and the masked copy while the person types, with nothing stored and no model call (patterns, the
-    idea's already-hidden values and names). Send the text through `hide_message` before anyone else sees it."""
-    known = known_values(conn, idea_uuid) if conn is not None and idea_uuid and is_uuid(idea_uuid) else {}
-    found = detect.find(conn, text, known=known, gatekeeper=False)
+@dataclass(frozen=True)
+class CopyReader:
+    """Finds what to hide in the texts with no words of a person's behind them (`copy_reader`). Never leaves the worker."""
+
+    conn: Conn | None
+    known: dict[str, tuple[str, str]]
+    carried: Carried
+    shows: dict[str, bool]  # value the message shows -> only against the carrying
+
+    def __call__(self, text: str) -> list[detect.Found]:
+        """What to hide in `text`, which may be masked already; a mask in it stays as it is."""
+        found = detect.find(
+            self.conn, text, known=self.known, gatekeeper=False, carried=self.carried.values, masked=True
+        )
+        return [f for f in found if not self._open(f)]
+
+    def _open(self, f: detect.Found) -> bool:
+        return (
+            f.kind == "name"
+            and f.found_by == "patterns"
+            and any(
+                detect.same_value(v, f.value) and (f.carried or not only) for v, only in self.shows.items()
+            )
+        )
+
+
+def copy_reader(
+    conn: Conn | None, *, idea_uuid: str | None = None, by: str | None = None, message: str | None = None
+) -> CopyReader:
+    """Reads texts with no words of a person's behind them, with nothing stored and no model call: patterns, the idea's
+    already-hidden values, names, and with `by` (who typed it) what they hid in their other texts on the idea.
+
+    `message`: the text is the English copy of this message, which `_hide` has read already. The copy then hides what the
+    message hides. With no row there is no "Show it" here, so a name only the rules find stays readable while this message
+    shows it; what the person shows on another message does not open it. One the message shows only against the carrying
+    (`carried_marks`) is hidden beside a folio here, as it would be there."""
+    if conn is None or not idea_uuid or not is_uuid(idea_uuid):
+        return CopyReader(conn, {}, Carried(), {})
+    own = details_for(conn, idea_uuid, "message", message) if message else []
+    marks = carried_marks(conn, idea_uuid, own)
+    hides = [d for d in own if d["state"] == "hidden"]
+    carried = carried_values(conn, idea_uuid, by or "", hides)
+    shows: dict[str, bool] = {}
+    for tag, value in carried.shown.items():
+        places = [d for d in own if d["vault_tag"] == tag]
+        if places and all(d["state"] == "shown" for d in places):
+            shows[value] = all(str(d["id"]) in marks for d in places)
+    return CopyReader(conn, known_values(conn, idea_uuid), carried, shows)
+
+
+def preview(
+    conn: Conn | None,
+    text: str,
+    *,
+    idea_uuid: str | None = None,
+    by: str | None = None,
+    message: str | None = None,
+) -> Hidden:
+    """Spans and the masked copy of a text with no row of its own, with nothing stored and no model call: what
+    `copy_reader` finds in it."""
+    found = copy_reader(conn, idea_uuid=idea_uuid, by=by, message=message)(text)
     rows = [
         {"id": f"preview-{i}", "span_start": f.start, "span_end": f.end, "kind": f.kind,
          "masked": detect.mask(f.kind, f.value), "state": "hidden"}
@@ -553,3 +818,20 @@ def preview(conn: Conn | None, text: str, *, idea_uuid: str | None = None) -> Hi
     ]  # fmt: skip
     masked, _ = layout(text, rows)
     return summary(masked, rows)
+
+
+def english_again(conn: Conn, idea_uuid: str, message: str, by: str) -> int:
+    """The stored English copy of a message, after the message itself was read again (BLD-C265). Only its masked copy is
+    kept, so it is read as it stands. Returns 1 when it changed. Inside hide's lock."""
+    row = conn.execute("SELECT text_en_encrypted FROM idea_messages WHERE id = %s", (message,)).fetchone()
+    now = open_text("idea_messages", "text_en_encrypted", message, row["text_en_encrypted"]) if row else None
+    if not now:
+        return 0
+    masked = preview(conn, now, idea_uuid=idea_uuid, by=by, message=message).masked
+    if masked == now:
+        return 0
+    conn.execute(
+        "UPDATE idea_messages SET text_en_encrypted = %s WHERE id = %s",
+        (seal_text("idea_messages", "text_en_encrypted", message, masked), message),
+    )
+    return 1

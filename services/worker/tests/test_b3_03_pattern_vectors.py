@@ -2,7 +2,11 @@
 vectors; masked Aadhaar is allowed; a KFin-domain email only warns. The TypeScript half
 (apps/web/tests/unit/pattern-vectors.test.ts) must reproduce the `python` matches exactly."""
 
-from pii.vectors import build
+import random
+import time
+
+from pii.patterns import scan
+from pii.vectors import _long_email, build, slow_lines
 
 
 def test_vectors_meet_their_expectations() -> None:
@@ -26,3 +30,22 @@ def test_every_pattern_is_exercised() -> None:
 
     seen = {m["pattern"] for v in build(n=20)["vectors"] for m in v["python"]}
     assert {p.id for p in load_rules().patterns} <= seen
+
+
+def test_bld_f119_every_pattern_reads_a_long_line_at_once() -> None:
+    """Lane A's and lane E's review: a rule that takes twice as long for each more "2000" in a row, or with the square
+    of a run's length, holds up the worker, the web server or the browser. On a Mac the slowest line takes 0.3 s."""
+    for line in slow_lines():
+        text = line["start"] + line["piece"] * line["times"] + line["end"]
+        start = time.perf_counter()
+        scan(text)
+        took = time.perf_counter() - start
+        assert took < 2, (line["start"], line["piece"], line["times"], line["end"])
+
+
+def test_bld_f119_a_long_email_address_is_found_whole() -> None:
+    rng = random.Random()
+    for local in (1, 63, 64, 65, 200):
+        address = _long_email(rng, local)
+        text = f"Mail {address} about it"
+        assert [text[m.start : m.end] for m in scan(text) if m.pattern_id == "email"] == [address]

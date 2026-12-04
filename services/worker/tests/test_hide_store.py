@@ -79,6 +79,11 @@ def remove_made(conn: Any, since: Any) -> None:
     conn.execute(
         "DELETE FROM jobs WHERE type = 'hide.recheck' AND payload->>'idea_uuid' = ANY(%s::text[])", (ideas,)
     )
+    conn.execute(  # a hide looks through the idea's checked files (BLD-B296)
+        "DELETE FROM jobs WHERE type = 'file.look' AND payload->>'attachment_id' IN "
+        "(SELECT id FROM attachments WHERE idea_uuid = ANY(%s::uuid[]))",
+        (ideas,),
+    )
     conn.execute("DELETE FROM ideas WHERE id = ANY(%s::uuid[])", (ideas,))
     remove_people(conn, users)
 
@@ -178,6 +183,13 @@ def masked_in(conn: Any, table: str, row_id: str) -> str:
     text = open_text(table, "text_encrypted", row_id, row["text_encrypted"])
     assert text is not None
     return text
+
+
+def pass_counts(**some: int) -> dict[str, int]:
+    """What the stored-words pass (`hide.backfill.run`) returns for one idea when these are its only other counts above 0."""
+    from hide.backfill import COUNTS
+
+    return dict.fromkeys(COUNTS, 0) | {"ideas": 1} | some
 
 
 def test_l_hide_rules_3_4_the_masked_copy_is_all_others_get_and_no_value_is_stored_in_clear(hdb: Any) -> None:

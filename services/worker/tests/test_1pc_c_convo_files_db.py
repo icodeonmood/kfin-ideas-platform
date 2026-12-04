@@ -442,9 +442,9 @@ def test_BLD_C223_the_idea_page_lists_no_hidden_detail_of_a_conversation_file(
     )
     got = ideapage.hidden(db, str(idea["id"]))
     assert {r["masked"] for r in got} == {*shown, "PAN ••••4F"}
-    assert {r["file_name"] for r in got if r["source"] == "file" and r["masked"] != "Folio ••••12"} == {
+    assert {r["file_name"] for r in got if r["source"] == "file"} == {
         "notes.pdf"
-    }
+    }  # its name's too (BLD-F122)
 
 
 def test_BLD_C223_the_idea_page_lists_no_hidden_detail_of_a_file_on_an_answer_to_the_desk(

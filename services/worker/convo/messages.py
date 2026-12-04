@@ -118,7 +118,7 @@ def send(
             first = _idempotent(conn, idea, user_id, idempotency_key, text, file_ids, mention_ids)
             if first is not None:
                 return {"entry": entry_for(conn, idea, user_id, first, t), "hidden": 0}
-        _check_files(conn, idea, r.code, file_ids)
+        _check_files(conn, idea, r.code, file_ids)  # refused before anything is asked or kept
         mentioned = _people(conn, mention_ids)
 
         # The entry's id comes first: lane C's L-HIDE keeps the writer's own words and each hidden value under it
@@ -134,6 +134,8 @@ def send(
         # After hiding, as lane B's desk takes them (L-HIDE's lock, then this one), so the two locks always come in
         # one order; before the last line's time is read, so two writers cannot tie (BLD-F057).
         conn.execute(LOCK, (str(idea["id"]),))
+        # Again with their rows locked: after L-HIDE's lock, as the file check and a later hide take them (BLD-F122).
+        _check_files(conn, idea, r.code, file_ids, lock=True)
         as_code = r.code if (r.sharer or r.crew) else None
         placed = conn.execute(
             _INSERT,
@@ -199,7 +201,9 @@ def _idempotent(
     return str(first)
 
 
-def _check_files(conn: Conn, idea: dict[str, Any], code: str | None, file_ids: list[str]) -> None:
+def _check_files(
+    conn: Conn, idea: dict[str, Any], code: str | None, file_ids: list[str], *, lock: bool = False
+) -> None:
     """Each file: this idea's, added for its conversation (`purpose` "conversation", S-08's "+", BLD-C216), uploaded
     by the sender, not on another message, and checked clean or still being checked (L-CONVO/7; BLD-F095). A file
     still being checked goes without waiting (DEC-144 (2), BLD-F114, which amends L-CONVO/7): it reaches the crew only
@@ -213,8 +217,8 @@ def _check_files(conn: Conn, idea: dict[str, Any], code: str | None, file_ids: l
     rows = {
         str(f["id"]): dict(f)
         for f in conn.execute(
-            "SELECT id, kind, state, file_state, checks, purpose, uploaded_by_code, conversation_entry_id FROM attachments "
-            "WHERE id = ANY(%s) AND idea_uuid = %s FOR UPDATE",
+            "SELECT id, kind, state, file_state, checks, purpose, uploaded_by_code, conversation_entry_id "  # noqa: S608 (fixed)
+            f"FROM attachments WHERE id = ANY(%s) AND idea_uuid = %s ORDER BY id{' FOR UPDATE' if lock else ''}",
             (file_ids, idea["id"]),
         ).fetchall()
     }

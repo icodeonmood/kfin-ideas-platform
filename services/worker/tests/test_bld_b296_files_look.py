@@ -128,3 +128,18 @@ def test_the_job_and_its_last_try_are_registered() -> None:
     from jobs.runner import DEAD_HANDLERS, HANDLERS
 
     assert F.LOOK_JOB == "file.look" and F.LOOK_JOB in HANDLERS and F.LOOK_JOB in DEAD_HANDLERS
+
+
+def test_BLD_B296_a_file_is_read_for_the_names_a_new_file_would_be(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Everything hidden on the idea, without the words only the rules took for a name ("Groww" beside a number)."""
+    from hide.desk import HiddenNow, HiddenValue
+
+    every = (
+        HiddenValue("name", "Groww", "patterns", False),
+        HiddenValue("name", "Groww desk", "patterns", True),  # someone chose to hide it
+        HiddenValue("name", "Groww app", "gatekeeper", False),
+        HiddenValue("name", "Asha Verma", "patterns", False),
+        HiddenValue("folio", "1234567/89", "patterns", False),
+    )
+    monkeypatch.setattr(look.hide_desk, "hidden_now", lambda *_: HiddenNow(every, 0))
+    assert look._sought(None, "idea") == list(every[1:])  # type: ignore[arg-type]

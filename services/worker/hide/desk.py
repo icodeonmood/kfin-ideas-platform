@@ -4,7 +4,7 @@
 units when the browser sends them). It is masked at once in that text and, as whole words in any case, in every
 other copy of the idea (`_sweep`): messages (and their English copy), answers, conversation messages, the title,
 summary, how-often line and helper line, the parts, the fix, the desk's questions, the saved versions, the
-similar-idea reasons, the draft's receipts and the team-up texts others read about the idea (a team-up note on it,
+similar-idea reasons, the draft's receipts, the names of files, the links (BLD-F122) and the team-up texts others read about the idea (a team-up note on it,
 its lead's decline reason and a draft's ask to it, BLD-C235). Each changed copy gets a `hidden_details` row, the
 value is stored sealed, the action is audited and the sharer is told (`detail_hidden_by_desk`). A selection must be
 at least three characters with a letter or digit in it, and at most 300 (`selection_too_long` above that). When the
@@ -32,20 +32,23 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
+from types import ModuleType
 from typing import Any, NamedTuple
 
 from core.crypto import CryptoError, decrypt_json, encrypt_json
 from core.db import Conn
 from core.logging import get_logger
-from hide import detect
+from hide import detect, links
 from hide.core import (
     SHOW_REASONS,
     VAULT_TYPE,
     HideError,
     _seal_words,
     audit,
+    carried_marks,
     detail_view,
     details_for,
+    has_words,
     idea_row,
     is_uuid,
     layout,
@@ -54,6 +57,7 @@ from hide.core import (
     scope_for,
     spans_of,
 )
+from hide.files import NAME_SUFFIX
 from onepc.context import open_text, seal_text, sealed_context
 from pii import vault
 
@@ -85,8 +89,8 @@ class Sealed:
 
     @property
     def in_place(self) -> bool:
-        """No owner's words and no owner to seal them for (an author no longer mapped): the masked copy is the only
-        copy, so it is masked in place and its details carry no span. Spans would point into a copy that changes
+        """No owner's words, and no owner to seal them for (an author no longer mapped, or words that will not open): the
+        masked copy is the only one to read, so it is masked in place and its details carry no span. Spans would point into a copy that changes
         with each hide, and a second hide would garble it (BLD-C066)."""
         return not self.has_words and not self.owner_user
 
@@ -129,12 +133,16 @@ def load_sealed(conn: Conn, idea_uuid: str, source: str, source_id: str | None =
         if masked is None:
             continue
         words = own_words(conn, source, sid, idea_uuid=idea_uuid)
+        owner = str(r["owner"]) if r["owner"] else None
+        if words is None and has_words(conn, source, sid, idea_uuid=idea_uuid):
+            # Their words are kept and will not open: masked in place, never sealed over (BLD-F121).
+            owner = None
         out.append(
             Sealed(
                 source,
                 sid,
                 table,
-                str(r["owner"]) if r["owner"] else None,
+                owner,
                 masked,
                 words or masked,
                 words is not None,
@@ -235,17 +243,18 @@ def _new_detail(
 
 def _copy_detail(
     conn: Conn, idea_uuid: str, source: str, source_id: str, kind: str, value: str, found_by: str
-) -> None:
-    """A copy with no owner's words (a title, a part, a saved version…) that the sweep masked: one row per copy and
-    value, with no span, so it can be traced and listed (BLD-C066)."""
+) -> dict[str, Any] | None:
+    """A copy with no owner's words (a title, a part, a saved version…) that was masked in place: one row per copy and
+    value, with no span, so it can be traced and listed (BLD-C066). Returns the row when it is new."""
     tag = vault.assign(conn, scope_for(idea_uuid), VAULT_TYPE[kind], value)
-    conn.execute(
+    row = conn.execute(
         "INSERT INTO hidden_details (idea_uuid, source, source_id, kind, masked, vault_tag, found_by) "
         "SELECT %s, %s, %s, %s, %s, %s, %s WHERE NOT EXISTS (SELECT 1 FROM hidden_details WHERE idea_uuid = %s "
-        "AND source = %s AND source_id = %s AND vault_tag = %s AND span_start IS NULL)",
+        "AND source = %s AND source_id = %s AND vault_tag = %s AND span_start IS NULL) RETURNING *",
         (idea_uuid, source, source_id, kind, detect.mask(kind, value), tag, found_by,
          idea_uuid, source, source_id, tag),
-    )  # fmt: skip
+    ).fetchone()  # fmt: skip
+    return dict(row) if row else None
 
 
 def _rehide(conn: Conn, detail: dict[str, Any], *, by_desk: bool = False) -> dict[str, Any]:
@@ -263,13 +272,17 @@ def _rehide(conn: Conn, detail: dict[str, Any], *, by_desk: bool = False) -> dic
 # ---- texts with no owner's copy: title, summary, often, parts ---------------------------------------------------
 
 
-def _walk(node: Any, fn: Callable[[str], str]) -> Any:
+# (the field a text is in, as "title" or "fix.how", the text) -> the text to keep.
+Change = Callable[[str, str], str]
+
+
+def _walk(node: Any, change: Change, field: str) -> Any:
     if isinstance(node, str):
-        return fn(node)
+        return change(field, node)
     if isinstance(node, list):
-        return [_walk(x, fn) for x in node]
+        return [_walk(x, change, field) for x in node]
     if isinstance(node, dict):
-        return {k: _walk(v, fn) for k, v in node.items()}
+        return {k: _walk(v, change, f"{field}.{k}") for k, v in node.items()}
     return node
 
 
@@ -362,33 +375,93 @@ class Swept:
     rehidden: int = 0  # the owner's "Show it" undone because the desk hid the same value
 
 
-def _sweep_sealed(
-    conn: Conn, idea_uuid: str, src: Sealed, value: str, kind: str, found_by: str, out: Swept, *, again: bool
-) -> int:
-    """One text with the owner's words: a detail per new place, rebuilt from the words. Returns 1 when it changed."""
-    details = details_for(conn, idea_uuid, src.source, src.id)
+def _sweep_places(
+    conn: Conn,
+    idea_uuid: str,
+    source: str,
+    source_id: str,
+    words: str,
+    value: str,
+    kind: str,
+    found_by: str,
+    out: Swept,
+    *,
+    again: bool,
+    read: ModuleType = detect,
+) -> list[dict[str, Any]] | None:
+    """A detail for each new place of `value` in what a person typed. Returns the text's details to make its masked copy from,
+    None when nothing changed. `read`: `links` for an address."""
+    details = details_for(conn, idea_uuid, source, source_id)
     flipped = False
+
+    def is_value(d: dict[str, Any]) -> bool:
+        s, e = d.get("span_start"), d.get("span_end")
+        return d["state"] == "shown" and s is not None and read.same_value(value, words[s:e])
+
     if found_by == "reviewer" and not again:
         for i, d in enumerate(details):
-            s, e = d.get("span_start"), d.get("span_end")
-            if d["state"] == "shown" and s is not None and detect.same_value(value, src.owner_text[s:e]):
+            if is_value(d):
                 details[i] = _rehide(conn, d, by_desk=True)
                 flipped = True
                 out.rehidden += 1
+    # One shown only against the carrying (BLD-C265) does not hold a sweep off: its place is new to this text, as before.
+    marks = carried_marks(conn, idea_uuid, [d for d in details if is_value(d)])
+    if marks:
+        conn.execute("DELETE FROM hidden_details WHERE id = ANY(%s::uuid[])", (list(marks),))
+        details = [d for d in details if str(d["id"]) not in marks]
     taken = [(int(d["span_start"]), int(d["span_end"])) for d in details if d.get("span_start") is not None]
-    new = [
-        (s, e)
-        for s, e in detect.value_places(src.owner_text, value)
-        if all(e <= a or s >= b for a, b in taken)
-    ]
+    new = [(s, e) for s, e in read.value_places(words, value) if all(e <= a or s >= b for a, b in taken)]
     for s, e in new:
-        details.append(
-            _new_detail(conn, idea_uuid, src.source, src.id, s, e, kind, src.owner_text[s:e], found_by)
-        )
-    if new or flipped:
-        _write_sealed(conn, idea_uuid, src, details)
-        return 1
-    return 0
+        written = words[s:e] if read is detect else value  # an address writes it "Kiran%20Rao"
+        details.append(_new_detail(conn, idea_uuid, source, source_id, s, e, kind, written, found_by))
+    return details if new or flipped else None
+
+
+def _sweep_files(
+    conn: Conn,
+    idea_uuid: str,
+    value: str,
+    kind: str,
+    found_by: str,
+    out: Swept,
+    plain: Callable[[str, str], None],
+    *,
+    again: bool,
+) -> None:
+    """The name of each file and link on the idea, and the address of each link (BLD-F122). What a file says is read last, by
+    `_sweep`'s step 11.
+
+    A link's address is kept as it was typed, so it gets a detail per place, as a message does. A file's name is kept only as
+    its masked copy and is masked in place, and so is the name of a link whose address will not open."""
+    for f in conn.execute(
+        "SELECT id, kind, name, url_encrypted FROM attachments WHERE idea_uuid = %s ORDER BY id FOR UPDATE",
+        (idea_uuid,),
+    ).fetchall():
+        att_id, name = str(f["id"]), str(f["name"])
+        source_id = f"{att_id}{NAME_SUFFIX}"
+        address = open_text("attachments", "url_encrypted", att_id, f["url_encrypted"])
+        if address is not None:
+            details = _sweep_places(
+                conn, idea_uuid, "file", source_id, address, value, kind, found_by, out, again=again, read=links
+            )  # fmt: skip
+            if details is not None:
+                name_link(conn, att_id, address, details)
+                out.copies += 1
+            continue
+        places = (links if f["kind"] == "link" else detect).value_places(name, value)
+        for s, e in reversed(places):
+            name = name[:s] + detect.mask(kind, value) + name[e:]
+        if places:
+            conn.execute("UPDATE attachments SET name = %s WHERE id = %s", (name, att_id))
+            plain("file", source_id)
+
+
+def name_link(conn: Conn, att_id: str, address: str, details: list[dict[str, Any]]) -> None:
+    """A link's row is named after its address as everyone reads it: made again when its details change."""
+    from attachments.files import URL_MAX, link_name, parse_link  # it imports this package
+
+    name = link_name(layout(address, details)[0], parse_link(address)[1])[:URL_MAX]
+    conn.execute("UPDATE attachments SET name = %s WHERE id = %s AND name <> %s", (name, att_id, name))
 
 
 # ---- previews other ideas keep (BLD-C264) ---------------------------------------------------------------------
@@ -550,6 +623,8 @@ def _sweep(
             _copy_detail(conn, idea_uuid, source, source_id, kind, value, found_by)
         out.copies += 1
 
+    _sweep_files(conn, idea_uuid, value, kind, found_by, out, plain, again=again)
+
     # 1. Messages, answers and conversation messages: rebuilt from the owner's words.
     english = _has_column(conn, "idea_messages", "text_en_encrypted")  # lane C's drafts add an English copy
     for source in ("message", "answer", "conversation"):
@@ -560,7 +635,12 @@ def _sweep(
                     _write_in_place(conn, src, in_place)
                     plain(source, src.id)
             else:
-                out.copies += _sweep_sealed(conn, idea_uuid, src, value, kind, found_by, out, again=again)
+                details = _sweep_places(
+                    conn, idea_uuid, source, src.id, src.owner_text, value, kind, found_by, out, again=again
+                )
+                if details is not None:
+                    _write_sealed(conn, idea_uuid, src, details)
+                    out.copies += 1
             if source == "message" and english:
                 row = conn.execute(
                     "SELECT text_en_encrypted FROM idea_messages WHERE id = %s", (src.id,)
@@ -579,45 +659,8 @@ def _sweep(
                         )
                         out.copies += 1
 
-    # 2. The idea's own lines: title, summary, how often, the helper line.
-    idea = conn.execute(
-        "SELECT title, summary, often, helper_text FROM ideas WHERE id = %s", (idea_uuid,)
-    ).fetchone()
-    for column in TITLE_FIELDS:
-        old = idea[column] if idea else None
-        if isinstance(old, str) and detect.value_places(old, value):
-            conn.execute(f"UPDATE ideas SET {column} = %s WHERE id = %s", (masker(old), idea_uuid))  # noqa: S608
-            plain("title", column)
-
-    # 3. The fix (masked copies; the person's own words for them are sealed as edits).
-    fix = conn.execute(
-        "SELECT how, needs, solved_note, risks FROM idea_fix WHERE idea_uuid = %s", (idea_uuid,)
-    ).fetchone()
-    for column in FIX_FIELDS:
-        old = fix[column] if fix else None
-        if isinstance(old, str) and detect.value_places(old, value):
-            conn.execute(f"UPDATE idea_fix SET {column} = %s WHERE idea_uuid = %s", (masker(old), idea_uuid))  # noqa: S608
-            plain("fix", column)
-
-    # 4. The parts: value, why and the quote.
-    for part in conn.execute(
-        "SELECT key, value, why, source_quote FROM idea_parts WHERE idea_uuid = %s", (idea_uuid,)
-    ).fetchall():
-        new_value = _walk(part["value"], masker) if part["value"] is not None else None
-        new_why = masker(part["why"]) if part["why"] else part["why"]
-        new_quote = masker(part["source_quote"]) if part["source_quote"] else part["source_quote"]
-        if (new_value, new_why, new_quote) != (part["value"], part["why"], part["source_quote"]):
-            conn.execute(
-                "UPDATE idea_parts SET value = %s, why = %s, source_quote = %s WHERE idea_uuid = %s AND key = %s",
-                (
-                    _jsonb(new_value) if new_value is not None else None,
-                    new_why,
-                    new_quote,
-                    idea_uuid,
-                    part["key"],
-                ),
-            )
-            plain("part", str(part["key"]))
+    # 2 to 4, 6 to 8. The words about the idea.
+    _lines_about(conn, idea_uuid, lambda _field, t: masker(t), plain)
 
     # 5. The desk's questions (masked when written, `hide_text`), sealed per row.
     for q in conn.execute(
@@ -634,49 +677,6 @@ def _sweep(
             )
             plain("desk", qid)
 
-    # 6. Saved versions of the idea (the masked idea as saved, sealed as JSON).
-    for v in conn.execute(
-        "SELECT id, n, snapshot_encrypted FROM idea_versions WHERE idea_uuid = %s AND snapshot_encrypted IS NOT NULL",
-        (idea_uuid,),
-    ).fetchall():
-        context = sealed_context("idea_versions", "snapshot_encrypted", f"{idea_uuid}:{v['n']}")
-        try:
-            snap = decrypt_json(bytes(v["snapshot_encrypted"]), context)
-        except CryptoError:
-            continue  # sealed another way: left as it is, never opened by the desk
-        new_snap = _walk(snap, masker)
-        if new_snap != snap:
-            conn.execute(
-                "UPDATE idea_versions SET snapshot_encrypted = %s WHERE id = %s",
-                (encrypt_json(new_snap, context), v["id"]),
-            )
-            plain("version", str(v["n"]))
-
-    # 7. Why another idea looks similar, in either direction.
-    for link in conn.execute(
-        "SELECT idea_uuid, other_idea_uuid, reason FROM similar_links WHERE idea_uuid = %s OR other_idea_uuid = %s",
-        (idea_uuid, idea_uuid),
-    ).fetchall():
-        if detect.value_places(link["reason"], value):
-            conn.execute(
-                "UPDATE similar_links SET reason = %s WHERE idea_uuid = %s AND other_idea_uuid = %s",
-                (masker(link["reason"]), link["idea_uuid"], link["other_idea_uuid"]),
-            )
-            other = link["other_idea_uuid"] if str(link["idea_uuid"]) == idea_uuid else link["idea_uuid"]
-            plain("similar", str(other))
-
-    # 8. The draft's receipts and suggestions.
-    for run in conn.execute(
-        "SELECT id, receipt, suggestions FROM draft_runs WHERE idea_uuid = %s", (idea_uuid,)
-    ).fetchall():
-        receipt, suggestions = _walk(run["receipt"], masker), _walk(run["suggestions"], masker)
-        if (receipt, suggestions) != (run["receipt"], run["suggestions"]):
-            conn.execute(
-                "UPDATE draft_runs SET receipt = %s, suggestions = %s WHERE id = %s",
-                (_jsonb(receipt), _jsonb(suggestions), run["id"]),
-            )
-            plain("run", str(run["id"]))
-
     # 9. The team-up texts the other party reads: a note on the idea, its lead's reason, a draft's ask (BLD-C235).
     out.copies += _sweep_teamup(conn, idea_uuid, value, kind, found_by)
     # 10. The review desk's own texts: sent questions, decision reasons, reversal and merge notes, the worth note
@@ -687,6 +687,105 @@ def _sweep(
 
     close(conn, idea_uuid)
     return out
+
+
+def _lines_about(
+    conn: Conn,
+    idea_uuid: str,
+    change: Change,
+    changed: Callable[[str, str], None],
+    unopened: Callable[[str], None] = lambda _n: None,
+) -> None:
+    """Every text about the idea that is kept only as its masked copy, put through `change` and written back when it is
+    another one: `_sweep`'s steps 2 to 4 and 6 to 8. `changed` is called after each write with the copy's source and id in
+    `hidden_details`, `unopened` with the number of a saved version that will not open. The same texts as others keep them,
+    in their previews of the idea, are `_sweep_previews`'s."""
+    # 2. The idea's own lines: title, summary, how often, the helper line.
+    idea = conn.execute(
+        "SELECT title, summary, often, helper_text FROM ideas WHERE id = %s", (idea_uuid,)
+    ).fetchone()
+    for column in TITLE_FIELDS:
+        old = idea[column] if idea else None
+        if isinstance(old, str) and (new := change(column, old)) != old:
+            conn.execute(f"UPDATE ideas SET {column} = %s WHERE id = %s", (new, idea_uuid))  # noqa: S608
+            changed("title", column)
+
+    # 3. The fix (masked copies; the person's own words for them are sealed as edits).
+    fix = conn.execute(
+        "SELECT how, needs, solved_note, risks FROM idea_fix WHERE idea_uuid = %s", (idea_uuid,)
+    ).fetchone()
+    for column in FIX_FIELDS:
+        old = fix[column] if fix else None
+        if isinstance(old, str) and (new := change(f"fix.{column}", old)) != old:
+            conn.execute(f"UPDATE idea_fix SET {column} = %s WHERE idea_uuid = %s", (new, idea_uuid))  # noqa: S608
+            changed("fix", column)
+
+    # 4. The parts: value, why and the quote.
+    for part in conn.execute(
+        "SELECT key, value, why, source_quote FROM idea_parts WHERE idea_uuid = %s", (idea_uuid,)
+    ).fetchall():
+        key = str(part["key"])
+        new_value = _walk(part["value"], change, key) if part["value"] is not None else None
+        new_why = change(f"{key}.why", part["why"]) if part["why"] else part["why"]
+        new_quote = part["source_quote"] and change(f"{key}.source_quote", part["source_quote"])
+        if (new_value, new_why, new_quote) != (part["value"], part["why"], part["source_quote"]):
+            conn.execute(
+                "UPDATE idea_parts SET value = %s, why = %s, source_quote = %s WHERE idea_uuid = %s AND key = %s",
+                (
+                    _jsonb(new_value) if new_value is not None else None,
+                    new_why,
+                    new_quote,
+                    idea_uuid,
+                    key,
+                ),
+            )
+            changed("part", key)
+
+    # 6. Saved versions of the idea (the masked idea as saved, sealed as JSON).
+    for v in conn.execute(
+        "SELECT id, n, snapshot_encrypted FROM idea_versions WHERE idea_uuid = %s AND snapshot_encrypted IS NOT NULL",
+        (idea_uuid,),
+    ).fetchall():
+        context = sealed_context("idea_versions", "snapshot_encrypted", f"{idea_uuid}:{v['n']}")
+        try:
+            snap = decrypt_json(bytes(v["snapshot_encrypted"]), context)
+        except CryptoError:
+            unopened(str(v["n"]))
+            continue  # sealed another way: left as it is, never opened by the desk
+        new_snap = _walk(snap, change, "version")
+        if new_snap != snap:
+            conn.execute(
+                "UPDATE idea_versions SET snapshot_encrypted = %s WHERE id = %s",
+                (encrypt_json(new_snap, context), v["id"]),
+            )
+            changed("version", str(v["n"]))
+
+    # 7. Why another idea looks similar, in either direction.
+    for link in conn.execute(
+        "SELECT idea_uuid, other_idea_uuid, reason FROM similar_links WHERE idea_uuid = %s OR other_idea_uuid = %s",
+        (idea_uuid, idea_uuid),
+    ).fetchall():
+        reason = change("reason", link["reason"])
+        if reason != link["reason"]:
+            conn.execute(
+                "UPDATE similar_links SET reason = %s WHERE idea_uuid = %s AND other_idea_uuid = %s",
+                (reason, link["idea_uuid"], link["other_idea_uuid"]),
+            )
+            other = link["other_idea_uuid"] if str(link["idea_uuid"]) == idea_uuid else link["idea_uuid"]
+            changed("similar", str(other))
+
+    # 8. The draft's receipts and suggestions.
+    for run in conn.execute(
+        "SELECT id, receipt, suggestions FROM draft_runs WHERE idea_uuid = %s", (idea_uuid,)
+    ).fetchall():
+        receipt = _walk(run["receipt"], change, "receipt")
+        suggestions = _walk(run["suggestions"], change, "suggestions")
+        if (receipt, suggestions) != (run["receipt"], run["suggestions"]):
+            conn.execute(
+                "UPDATE draft_runs SET receipt = %s, suggestions = %s WHERE id = %s",
+                (_jsonb(receipt), _jsonb(suggestions), run["id"]),
+            )
+            changed("run", str(run["id"]))
 
 
 # Lane B's module and function for the desk's own texts (BLD-B278). Nothing until that module is on main.
@@ -904,6 +1003,13 @@ def _owner_of(conn: Conn, idea: dict[str, Any], detail: dict[str, Any]) -> str |
     if source in ("answer", "conversation"):
         found = load_sealed(conn, str(idea["id"]), source, str(detail["source_id"]))
         return found[0].owner_user if found else None
+    if source == "file":  # whoever added it (BLD-F122), as `core.carried_values` has it
+        row = conn.execute(
+            "SELECT coalesce(a.uploaded_by_user, cm.user_id) AS added_by FROM attachments a LEFT JOIN contributor_map cm "
+            "ON cm.contributor_code = a.uploaded_by_code WHERE a.id = %s",
+            (str(detail["source_id"]).partition(":")[0],),
+        ).fetchone()
+        return str(row["added_by"]) if row and row["added_by"] else None
     return str(idea["sharer_user_id"]) if idea.get("sharer_user_id") else None
 
 
@@ -924,6 +1030,13 @@ def _rewrite(
         found = load_sealed(conn, idea_uuid, source, sid)
         if found:
             _write_sealed(conn, idea_uuid, found[0], details_after())
+        return
+    if source == "file" and sid.endswith(NAME_SUFFIX):
+        att_id = sid.removesuffix(NAME_SUFFIX)
+        link = conn.execute("SELECT url_encrypted FROM attachments WHERE id = %s", (att_id,)).fetchone()
+        address = open_text("attachments", "url_encrypted", att_id, link["url_encrypted"]) if link else None
+        if address is not None:  # a file's name is kept only as its masked copy
+            name_link(conn, att_id, address, details_after())
         return
     if source in ("title", "part"):
         value = _value_of(conn, idea_uuid, detail)
@@ -1053,7 +1166,8 @@ def _shown(conn: Conn, idea: dict[str, Any], by: str | None) -> list[tuple[dict[
 
 def _hidden_rows(conn: Conn, idea_uuid: str) -> list[tuple[str, HiddenValue]]:
     """Every hidden detail on the idea with a value, by its vault tag, the chosen ones first for a tag, the desk's before
-    the others. `chosen`: the desk hid it, or someone pressed "Hide it" on it (a `hide.rehidden` audit row names it).
+    the others. `chosen`: the desk hid it, or someone pressed "Hide it" on it (a `hide.rehidden` audit row names it), or it
+    was carried from such a detail into this text (a `hide.carried` row says `chosen`, BLD-C265).
 
     The desk hid it only if it hid something on this idea (its `hide.desk_hidden` audit row), outside a team-up text. Its
     hide on another idea also marks 'reviewer' the ask a draft sent there, kept under the draft, and then the same value
@@ -1061,7 +1175,8 @@ def _hidden_rows(conn: Conn, idea_uuid: str) -> list[tuple[str, HiddenValue]]:
     stays their choice."""
     rows = conn.execute(
         "SELECT vault_tag, kind, found_by, desks OR EXISTS (SELECT 1 FROM audit_log a WHERE a.entity = %(entity)s "
-        "AND a.action = 'hide.rehidden' AND a.after->>'hidden_id' = d.id::text) AS chosen FROM ("
+        "AND (a.action = 'hide.rehidden' OR (a.action = 'hide.carried' AND a.after->>'chosen' = 'true')) "
+        "AND a.after->>'hidden_id' = d.id::text) AS chosen FROM ("
         "SELECT *, found_by = 'reviewer' AND source <> 'teamup' AND EXISTS (SELECT 1 FROM audit_log "
         "WHERE entity = %(entity)s AND action = 'hide.desk_hidden') AS desks FROM hidden_details "
         "WHERE idea_uuid = %(idea)s AND state = 'hidden' AND vault_tag IS NOT NULL) d "
@@ -1079,12 +1194,15 @@ def _hidden_rows(conn: Conn, idea_uuid: str) -> list[tuple[str, HiddenValue]]:
 
 
 def _sharer_shows(conn: Conn, idea: dict[str, Any], hidden: list[tuple[str, HiddenValue]]) -> list[str]:
-    """The values the sharer shows on the idea, without those the review desk hid: its hide wins (BLD-C066)."""
+    """The values the sharer shows on the idea, without those the review desk hid: its hide wins (BLD-C066). And without
+    those shown only against the carrying (`core.carried_marks`): that keeps one text as it is and opens nothing else."""
     desks = [v.value for _, v in hidden if v.chosen and v.found_by == "reviewer"]
+    shown = _shown(conn, idea, _sharer(idea))
+    marks = carried_marks(conn, str(idea["id"]), [d for d, _ in shown])
     return [
         value
-        for _, value in _shown(conn, idea, _sharer(idea))
-        if not any(detect.same_value(d, value) for d in desks)
+        for d, value in shown
+        if str(d["id"]) not in marks and not any(detect.same_value(x, value) for x in desks)
     ]
 
 
@@ -1112,14 +1230,16 @@ def hidden_now(conn: Conn, idea_uuid: str) -> HiddenNow:
     return HiddenNow(tuple(sorted(hidden, key=lambda v: -len(v.value))), still_shown)
 
 
-def lock_copies(conn: Conn, idea_uuid: str) -> None:
-    """Hide's lock on the idea and on every idea an ask it sent is read on, in uuid order and before any row: the desk
+def lock_copies(conn: Conn, *idea_uuids: str) -> None:
+    """Hide's lock on each idea and on every idea an ask it sent is read on, in uuid order and before any row: the desk
     sweeps an ask under the other idea's lock (BLD-C239)."""
     asked = conn.execute(
-        "SELECT DISTINCT other_idea_uuid FROM merge_requests WHERE draft_uuid = %s AND other_idea_uuid IS NOT NULL",
-        (idea_uuid,),
+        "SELECT DISTINCT other_idea_uuid FROM merge_requests WHERE draft_uuid = ANY(%s::uuid[]) "
+        "AND other_idea_uuid IS NOT NULL",
+        (list(idea_uuids),),
     ).fetchall()
-    for key in sorted({str(uuid.UUID(idea_uuid)), *(str(r["other_idea_uuid"]) for r in asked)}):
+    own = {str(uuid.UUID(i)) for i in idea_uuids}
+    for key in sorted(own | {str(r["other_idea_uuid"]) for r in asked}):
         lock(conn, key)
 
 

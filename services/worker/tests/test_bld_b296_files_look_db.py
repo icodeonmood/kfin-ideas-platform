@@ -178,6 +178,18 @@ def test_BLD_B296_a_file_with_the_value_in_it_stays_closed_as_one_with_a_detail_
     assert kept and name.lower() not in json.dumps(kept).lower()  # IDs, kinds and counts (non-negotiable 3)
 
 
+@pytest.mark.parametrize(("name", "ends"), [("Groww", "checked"), ("Asha Verma", CUSTOMER_DETAIL)])
+def test_BLD_B296_a_name_only_the_rules_found_is_looked_for_if_it_is_in_our_tables(
+    db: Conn, cast: dict[str, Any], name: str, ends: str
+) -> None:
+    """The rules take "Groww" beside a number for a name. A new file is not read for it either (BLD-C265)."""
+    att = checked(db, cast, f"{name} calls double on Mondays.")
+    hide_desk._copy_detail(db, str(cast["idea"]["id"]), "part", "often", "name", name, "patterns")
+    hide(db, cast, made_up())
+    run_look(db, att)
+    assert _row(db, att)["file_state"] == ends and not closed_to_look(_row(db, att))
+
+
 def test_BLD_B296_the_close_is_part_of_the_hide(db: Conn, cast: dict[str, Any]) -> None:
     """A hide that fails closes nothing and leaves no job."""
     att = checked(db, cast, PLAIN)

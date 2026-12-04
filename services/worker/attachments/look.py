@@ -38,6 +38,7 @@ from core.logging import get_logger
 from desk.store import CUSTOMER_DETAIL, FILES_CHECKED, LOOK, closed_to_look, state_shown
 from hide import core as hide_core
 from hide import desk as hide_desk
+from hide import detect
 from hide import files as hide_files
 from jobs.runner import HANDLERS, JobWaits
 
@@ -48,7 +49,7 @@ LONGEST_S = 1800  # a scan waits for its turn no longer than this: the file is c
 STORE_S, WAITING_STORE = (
     300,
     "waiting_store",
-)  # the file store does not answer: not a try, and the file stays closed
+)  # the file store does not answer: not a try, the file stays closed
 
 # What the crew can open: the checked files, and one the old pipeline marked clean once the gatekeeper had read it
 # (`attachments.files.gatekeeper_ran`). An old one it never read is its uploader's alone and stays as it is.
@@ -116,6 +117,17 @@ def _load(conn: Conn, att_id: str, *, lock: bool = False) -> dict[str, Any] | No
     return dict(row) if row else None
 
 
+def _sought(conn: Conn, idea_uuid: str) -> list[hide_desk.HiddenValue]:
+    """What a file is read for: what is hidden on the idea now, but of the names only the rules found just those in our name
+    tables. The rules take "Groww" beside a number for a name, and such a one is not looked for in a new file either
+    (`hide.core.carried_values`)."""
+    return [
+        v
+        for v in hide_desk.hidden_now(conn, idea_uuid).values
+        if v.chosen or v.found_by != "patterns" or v.kind != "name" or detect.in_name_tables(v.value)
+    ]
+
+
 def look(conn: Conn, att_id: str, *, scan: bool = False) -> str:
     """Read one closed file for the values hidden on its idea, and open it again when none is there. Returns the state
     it is in. A file that is gone, or not closed for a look, is left as it is. Raises `JobWaits` (not a try) for a scan
@@ -146,7 +158,7 @@ def look(conn: Conn, att_id: str, *, scan: bool = False) -> str:
     except sandbox.ExtractionFailed as exc:
         raise LookupError(f"look_{exc.code}") from None  # a try, with its reason kept as the job's code
     pages = hide_files.finder(got.pieces)
-    for v in hide_desk.hidden_now(conn, idea).values:
+    for v in _sought(conn, idea):
         pages(v.value)  # a long text takes a while to read: before the lock, and kept for after it
     with conn.transaction():
         hide_core.lock(conn, idea)  # before the file's row, as the check takes them (BLD-C228)
@@ -156,7 +168,7 @@ def look(conn: Conn, att_id: str, *, scan: bool = False) -> str:
         if not closed_to_look(live):
             return str(live["file_state"])
         # Read under the lock: what was hidden while the file was being read is looked for too.
-        there = [v for v in hide_desk.hidden_now(conn, idea).values if pages(v.value)]
+        there = [v for v in _sought(conn, idea) if pages(v.value)]
         for v in there:
             hide_desk._copy_detail(conn, idea, "file", att_id, v.kind, v.value, v.found_by)
         found = list(dict.fromkeys((v.kind, page) for v in there for page in pages(v.value)))
