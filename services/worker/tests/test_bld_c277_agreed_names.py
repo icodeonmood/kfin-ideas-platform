@@ -50,6 +50,7 @@ def test_bld_c277_a_quote_that_runs_over_the_end_of_the_name() -> None:
         ("Jaipur Sunita Joshi", "Jaipur Sunita Joshi", ("Jaipur Sunita Joshi", "Sunita Joshi")),
         ("Jaipur Sunita Joshi", "Jaipur", ("Jaipur Sunita Joshi", "Jaipur")),
         ("Kiran Raxqzv", "Raxqzv", ("Kiran Raxqzv", "Raxqzv")),
+        ("Kiran Raxqzv", "Kiran Raxqzv", ("Kiran Raxqzv",)),
         ("Groww Priya Verma", "Groww Priya Verma", ("Groww Priya Verma",)),  # a colleague
     ],
 )
