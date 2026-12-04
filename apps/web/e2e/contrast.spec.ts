@@ -292,6 +292,7 @@ test.describe("the seed's people", () => {
             return { name, figure: Math.min(...grounds.map((under) => contrast(ink, under))) };
           });
         }, png);
+        console.log(`LIGHT ${size.width} y=${y} ${worst.map((w) => `${w.name}=${w.figure.toFixed(2)}`).join(' ')}`);
         for (const { name, figure } of worst)
           expect.soft(figure, `${name} at ${size.width} px, scrolled to ${y}`).toBeGreaterThanOrEqual(4.5);
         if (y >= last) break;
