@@ -543,6 +543,7 @@ def _with_carried(
 
     grown: set[Found] = set()  # they can reach into the next sentence, and to the name in it
     searched = {f.value for f in places}
+    again: set[str] = set()  # looked for because the rules found it beside a carried name
     while places:
         rest: list[Found] = []
         met: list[Found] = []
@@ -552,7 +553,10 @@ def _with_carried(
         for f in non_overlapping(places):
             over = run_into(f.start, f.end)
             inside = all(f.start <= c.start and c.end <= f.end and c.found_by == "patterns" for c in over)
-            if inside and all((c.start, c.end) != (f.start, f.end) for c in over):
+            if inside and len(over) > 1 and f.value in again and not _parts(f, over, person=True):
+                # Hidden already, as the names it is made of. They stay so: the next text can say one of them alone.
+                met.append(f)
+            elif inside and all((c.start, c.end) != (f.start, f.end) for c in over):
                 pieces.update(over)
                 whole.append(replace(f, carried=not over))
                 grown |= {replace(f, carried=False)} if over else set()
@@ -578,6 +582,7 @@ def _with_carried(
         values = {f.value: (f.kind, f.found_by) for f in near + rest}
         beside = [f for f in known if f.value not in searched]
         searched |= {f.value for f in known}
+        again = {n for f in beside for n in (f.value, *names_in(f.value))} - values.keys()
         values |= {f.value: (f.kind, f.found_by) for f in beside}
         places = carried_finds(
             text, {n: (f.kind, f.found_by) for f in near + beside for n in names_in(f.value)} | values

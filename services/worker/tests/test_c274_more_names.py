@@ -210,6 +210,17 @@ def readable(text: str, name: str, carried: str) -> list[int]:
     return [p for p in places if any(ch.isalpha() and p + i not in hidden for i, ch in enumerate(name))]
 
 
+def readable_next(customer: str, text: str, carried: dict[str, tuple[str, str]]) -> list[str]:
+    """The letters of `customer` that the person's next text shows, when it says the name alone and `text` carries its finds."""
+    first = detect.find(None, text, gatekeeper=False, directory=NOBODY, carried=carried)
+    names = {n for f in first if f.kind == "name" for n in (f.value, *detect.names_in(f.value))}
+    known = {n: ("name", "patterns") for n in names if detect.in_name_tables(n)}
+    later = f"{customer} rang again about it."
+    found = detect.find(None, later, gatekeeper=False, directory=NOBODY, carried=known)
+    hidden = {i for f in found for i in range(f.start, f.end)}
+    return [ch for i, ch in enumerate(customer) if ch.isalpha() and i not in hidden]
+
+
 @pytest.mark.parametrize(
     ("carried", "text", "name"),
     [
@@ -309,13 +320,28 @@ def test_bld_c274_a_customer_hidden_in_one_text_is_hidden_in_the_persons_next_on
 ) -> None:
     """Lane F's finds. Customers are typed one after another with no comma. The new tables know more of their names, so they
     are hidden as one longer name, and the next text says one customer alone."""
-    first = detect.find(None, text, gatekeeper=False, directory=NOBODY)
-    names = {n for f in first if f.kind == "name" for n in (f.value, *detect.names_in(f.value))}
-    carried = {n: ("name", "patterns") for n in names if detect.in_name_tables(n)}
-    later = f"{customer} rang again about it."
-    found = detect.find(None, later, gatekeeper=False, directory=NOBODY, carried=carried)
-    hidden = {i for f in found for i in range(f.start, f.end)}
-    assert [ch for i, ch in enumerate(customer) if ch.isalpha() and i not in hidden] == []
+    assert readable_next(customer, text, {}) == []
+
+
+@pytest.mark.parametrize(
+    ("customer", "text", "carried"),
+    [
+        ("Ravi Ali", "Bank Ravi Ali iyer.", "iyer"),
+        ("Ashok Bhatia", "Ashok Bhatia Qureshi Qureshi.", "Qureshi"),
+        ("Rani Preeti Varma", "Rani Preeti Varma Patel, S. Khan", "Patel"),
+        (
+            "Rohit Menon",
+            "Bhandari Anwar Aarya, Sudhir Vikas Hegde. Rohit Menon Bhandari Anwar Aarya",
+            "Bhandari Anwar Aarya",
+        ),
+    ],
+)
+def test_bld_c274_a_name_beside_a_carried_one_is_not_joined_with_it(
+    customer: str, text: str, carried: str
+) -> None:
+    """Each is hidden as a name of its own, so the next text that says the customer alone hides it. Looked for as one name,
+    "Ravi Ali iyer", they would be one find, and "Ravi Ali" is a piece of a name the first tables knew."""
+    assert readable_next(customer, text, {carried: ("name", "patterns")}) == []
 
 
 @pytest.mark.parametrize(
