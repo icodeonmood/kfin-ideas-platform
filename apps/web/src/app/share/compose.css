@@ -67,11 +67,12 @@
   color: var(--mute2);
 }
 
+/* On the box's blue glow --mute is 3.2:1 (F-COLOR.contrast/1, BLD-D050) */
 .cz .hpnote {
-  margin: 0;
+  margin: 4px 0 0;
   font-size: 13.5px;
   line-height: 1.45;
-  color: var(--mute);
+  color: var(--mute2);
   text-align: center;
 }
 
@@ -134,6 +135,8 @@
 /* ---------- C-PROMPT: the box ---------- */
 .cz .prompt {
   position: relative;
+  /* its last line's margin stays inside it */
+  display: flow-root;
   border-radius: var(--r-lg);
   background: var(--glass-prompt);
   -webkit-backdrop-filter: var(--glass-prompt-blur);
@@ -596,7 +599,8 @@
 
 .cz .mact .who {
   font: 600 12.5px/1 var(--ft);
-  color: var(--blue);
+  /* --blue is 3.5:1 on the page's light (F-COLOR.contrast/1, BLD-D050) */
+  color: var(--blueT);
 }
 
 .cz .mt-edit {
@@ -642,7 +646,8 @@
   margin: 0;
   font-size: 14px;
   line-height: 1.5;
-  color: #6c6c70;
+  /* the board's #6c6c70 is 3.4:1 on the page's light (F-COLOR.contrast/1, BLD-D050) */
+  color: var(--mute);
 }
 
 .cz .sdot {
@@ -1632,6 +1637,10 @@
     margin: 0;
     font-size: 13.5px;
     color: var(--mute);
+  }
+
+  .cz .ccount {
+    color: var(--mute2);
   }
 
   /* the dock, then the sheet's peek (~80 px), then the box. The dock's own height (`--dock-h`, BLD-D028) when it
