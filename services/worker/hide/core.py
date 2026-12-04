@@ -590,10 +590,11 @@ def _prior(rows: list[dict[str, Any]], marks: dict[str, str], f: detect.Found) -
 
 
 def _in_a_shown_name(rows: list[dict[str, Any]], f: detect.Found) -> bool:
-    """The rules' find is a piece of a longer name the person shows here: "Ramesh" of "Ramesh Verma", when someone else hid
-    "Verma, Pune" (BLD-C270). Others read the name as it is shown, so the stored-words pass adds no hidden piece of it."""
+    """The rules' find is a piece of a longer name they had found, which the person shows here: "Ramesh" of "Ramesh Verma",
+    when someone else hid "Verma, Pune" (BLD-C270). Others read the name as it is shown, so the stored-words pass adds no
+    hidden piece of it. A name inside a longer find of the assistant's is hidden in the other copies (BLD-C263)."""
     return (f.kind, f.found_by, f.carried) == ("name", "patterns", False) and any(
-        d["state"] == "shown"
+        (d["state"], d["kind"], d["found_by"]) == ("shown", "name", "patterns")
         and d["span_start"] is not None
         and (int(d["span_start"]), int(d["span_end"])) != (f.start, f.end)
         and int(d["span_start"]) <= f.start
