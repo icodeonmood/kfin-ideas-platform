@@ -6,7 +6,14 @@
  */
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 
-import { expectNoSeriousAxeIssues, openAccountMenu, resizeTo, signIn } from "./helpers";
+import {
+  expectNoSeriousAxeIssues,
+  expectNoSidewaysScroll,
+  openAccountMenu,
+  PERSONAS,
+  resizeTo,
+  signIn,
+} from "./helpers";
 import { uniqueWord } from "./unique-word";
 import { personWithFlag, removeFlagRows, sql } from "./variants-lib";
 
@@ -47,12 +54,11 @@ async function staysThrough(page: Page, box: () => Locator, words: () => string)
   expect(sent, "nothing is saved or sent by a change of width").toEqual([]);
 }
 
-/** The open box at every width the suite checks: no serious accessibility fault, and no sideways scroll but at 720 px,
- * where Tell it and Check it scroll without any box open: their task bar needs 872 px (on main too; BLD-D048 mends it). */
+/** The open box at every width the suite checks: no serious accessibility fault and no sideways scroll. */
 async function axeAtEachWidth(page: Page) {
   for (const width of WIDTHS) {
     await resizeTo(page, { width, height: 740 });
-    await expectNoSeriousAxeIssues(page, { sideways: width !== 720 });
+    await expectNoSeriousAxeIssues(page);
   }
 }
 
@@ -130,6 +136,96 @@ async function asAnother<T>(browser: Browser, go: (page: Page) => Promise<T>): P
     await ctx.close();
   }
 }
+
+/** Between the phone's layout and a full desk: a tablet held upright, a laptop at 150% or 200% zoom. The side bar opened by
+ * hand stays open at any width, and takes 180 px more than folded. From 880 px folded the task bar is one line and a table
+ * is a table, as before; with the side bar open, once there is as much room. */
+const BETWEEN: { width: number; side: "auto" | "open"; asBefore: boolean }[] = [
+  { width: 641, side: "auto", asBefore: false },
+  { width: 720, side: "auto", asBefore: false },
+  { width: 768, side: "auto", asBefore: false },
+  { width: 844, side: "auto", asBefore: false },
+  { width: 880, side: "auto", asBefore: true },
+  { width: 900, side: "auto", asBefore: true },
+  { width: 641, side: "open", asBefore: false },
+  { width: 720, side: "open", asBefore: false },
+  { width: 880, side: "open", asBefore: false },
+  { width: 1000, side: "open", asBefore: false },
+  { width: 1080, side: "open", asBefore: true },
+];
+
+async function between(page: Page, { width, side }: { width: number; side: "auto" | "open" }) {
+  await page.evaluate((fold) => document.documentElement.setAttribute("data-fold", fold), side);
+  await resizeTo(page, { width, height: 740 });
+  return `at ${width} px, side bar ${side === "open" ? "open" : "folded"}`;
+}
+
+/** What ends past the page's right edge. The page is narrower than the window where a scroll bar takes room, and a headless
+ * browser keeps that room without counting it in `clientWidth`, so the page's own box is the edge. */
+const past = (parts: Locator) =>
+  parts.evaluateAll((all) => {
+    const edge = document.body.getBoundingClientRect().right;
+    return all.filter((el) => el.getBoundingClientRect().right > edge).map((el) => el.textContent);
+  });
+
+test.describe("WCAG 1.4.10: the page fits between the phone's layout and a full desk (BLD-D048)", () => {
+  // The side bar opens and folds at once, so a width is settled as soon as it is drawn.
+  test.beforeEach(({ page }) => page.emulateMedia({ reducedMotion: "reduce" }));
+
+  test("C-TASKBAR on Tell it and Check it: every part of the bar is on the page, whatever the save status says", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    await newPerson(page);
+    const id = await tell(page);
+    const bar = page.locator(".tbar-in");
+    const parts = bar.locator(".tbar-t, li, a, .saved");
+    const height = async () => (await bar.boundingBox())!.height;
+    for (const path of [`/share/${id}`, `/share/${id}/check`]) {
+      await page.goto(path);
+      await expect(page.getByRole("link", { name: "Save and close" })).toBeVisible();
+      for (const at of BETWEEN) {
+        const where = `${path} ${await between(page, at)}`;
+        expect(await past(parts), where).toEqual([]);
+        expect(await height(), where).toBe(at.asBefore ? 64 : 88);
+        await expectNoSidewaysScroll(page);
+      }
+      // A phone on its side, whose scroll bar lies over the page: one line.
+      const overlay = await page.addStyleTag({ content: "html { scrollbar-gutter: auto !important; }" });
+      await between(page, { width: 844, side: "auto" });
+      expect(await height()).toBe(64);
+      expect(await past(parts)).toEqual([]);
+      await overlay.evaluate((el) => (el as HTMLElement).remove());
+      // The longest words the status can hold: they take a second line of their own, and the bar is no taller, but for the
+      // narrowest page with the side bar open.
+      await page.locator(".saved").evaluate((el) => el.lastChild!.replaceWith("Saved Wednesday, 10:59 pm"));
+      for (const at of BETWEEN) {
+        const where = `${path} ${await between(page, at)}, saved on an earlier day`;
+        expect(await past(parts), where).toEqual([]);
+        if (at.width > 641) expect(await height(), where).toBe(at.asBefore ? 64 : 88);
+      }
+    }
+    // Check it's parts stick right under the bar, never behind it.
+    await between(page, { width: 768, side: "auto" });
+    await page.evaluate(() => window.scrollTo(0, 400));
+    const rail = page.locator(".ck-rail");
+    await expect.poll(async () => (await rail.boundingBox())!.y).toBeGreaterThanOrEqual(88);
+  });
+
+  test("Admin: every part of every table is on the page; a table at 880 px as before; axe", async ({ page }) => {
+    test.setTimeout(120_000);
+    await signIn(page, PERSONAS.admin);
+    await page.goto("/admin");
+    const switches = page.getByRole("table", { name: "Kill switches and their state" });
+    await expect(switches.getByRole("button").first()).toBeVisible();
+    for (const at of BETWEEN) {
+      const where = await between(page, at);
+      expect(await past(page.locator(".admin-table :is(th, td, button, a)")), where).toEqual([]);
+      await expect(switches, where).toHaveCSS("display", at.asBefore ? "table" : "block");
+      await expectNoSeriousAxeIssues(page);
+    }
+  });
+});
 
 test.describe("typed words stay when the window crosses a width where the layout changes (BLD-D047)", () => {
   test.beforeEach(() => test.setTimeout(120_000));
