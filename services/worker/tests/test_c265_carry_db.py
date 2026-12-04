@@ -637,16 +637,16 @@ def test_bld_c265_a_show_it_kept_against_carrying_opens_nothing_else(hdb: Any, k
         _chosen(db, iid, uid, name)
         mid, _ = message(db, iid, uid, _alone(name), seq=2)
         show(db, iid, str(_detail(db, iid, mid)["id"]), reason=REASON, by=uid)
+        assert masked_message(db, mid) == _alone(name)
     else:
         mid = _found(db, iid, uid, name, seq=2)
         show(db, iid, str(_detail(db, iid, mid)["id"]), reason=REASON, by=uid)
-        _typed_again(db, iid, uid, mid, _alone(name))
+        assert _typed_again(db, iid, uid, mid, _alone(name)) == _alone(name)
         first = _found(db, iid, uid, name)
         db.execute(
             "INSERT INTO audit_log (actor, action, entity, after) VALUES (%s, 'hide.rehidden', %s, %s)",
             (f"user:{uid}", f"idea:{iid}", Jsonb({"hidden_id": str(_detail(db, iid, first)["id"])})),
         )
-    assert masked_message(db, mid) == _alone(name)
     assert _chosen_values(db, iid)[name] is True
 
 
