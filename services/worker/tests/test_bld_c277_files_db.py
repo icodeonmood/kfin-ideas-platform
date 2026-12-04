@@ -24,31 +24,44 @@ from tests.test_bld_b296_files_look_db import (
     opens_for,
     run_look,
 )
-from tests.test_bld_c277_agreed_names_db import NAME, _beside, _recheck, _shows, said  # noqa: F401 (autouse)
+from tests.test_bld_c277_agreed_names_db import NAME, _beside, _recheck, said  # noqa: F401 (autouse)
 from tests.test_hide_store import message
 
 pytestmark = pytest.mark.stack
 
 
-def _the_rules_hide_the_name(db: Conn, cast: dict[str, Any]) -> tuple[str, str, str]:
+def _the_rules_hide_the_name(db: Conn, cast: dict[str, Any], name: str = NAME) -> tuple[str, str, str]:
     """In Kavya's message, with the assistant off. Returns the idea, Kavya and the message."""
     iid, uid = str(cast["idea"]["id"]), str(cast["kavya"]["id"])
-    mid, out = message(db, iid, uid, _beside(NAME))
-    assert _shows(out.masked) == []
+    mid, out = message(db, iid, uid, _beside(name))
+    assert not [w for w in name.split() if w in out.masked]
     return iid, uid, mid
 
 
 @pytest.mark.parametrize(
-    ("line", "ends", "who"),
-    [("Joshi rang twice.", CUSTOMER_DETAIL, CLOSED), ("Sunita rang twice.", "checked", OPEN)],
+    ("name", "quote", "line", "ends", "who"),
+    [
+        (NAME, "Joshi", "Joshi rang twice.", CUSTOMER_DETAIL, CLOSED),
+        (NAME, "Joshi", "Sunita rang twice.", "checked", OPEN),
+        # A name our tables don't know: a file is not read for it while only the rules found it (lane B's find).
+        ("Kiran Raxqzv", "Kiran Raxqzv", "Kiran Raxqzv rang twice.", CUSTOMER_DETAIL, CLOSED),
+        ("Kiran Raxqzv", "Mrs Kiran Raxqzv", "Kiran Raxqzv rang twice.", CUSTOMER_DETAIL, CLOSED),
+    ],
 )
 def test_bld_c277_a_checked_file_is_read_again_for_the_quoted_part(
-    db: Conn, cast: dict[str, Any], said: list[str], line: str, ends: str, who: set[str]
+    db: Conn,
+    cast: dict[str, Any],
+    said: list[str],
+    name: str,
+    quote: str,
+    line: str,
+    ends: str,
+    who: set[str],
 ) -> None:
-    iid, uid, mid = _the_rules_hide_the_name(db, cast)
+    iid, uid, mid = _the_rules_hide_the_name(db, cast, name)
     att = checked(db, cast, line)
     assert opens_for(db, cast, att) == OPEN
-    said.append("Joshi")
+    said.append(quote)
     _recheck(db, iid, uid, mid)
     assert closed_to_look(_row(db, att)) and opens_for(db, cast, att) == CLOSED
     run_look(db, att)

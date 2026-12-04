@@ -945,6 +945,7 @@ def desk_hide(
             raise HideError(404, "not_found")  # the desk never sees a draft
         _refuse_own(conn, by, idea)
         lock(conn, idea_uuid)
+        quoted = {a.hidden_id for a in agreed_names(conn, idea_uuid)}
         if source_kind in ("message", "answer", "conversation"):
             found = load_sealed(conn, idea_uuid, source_kind, source_id)
             if not found:
@@ -958,6 +959,9 @@ def desk_hide(
             start, end = _range(text, start, end, units, selected)
             row, value = _hide_plain(conn, idea_uuid, source_kind, source_id, text, start, end, write)
         swept = _sweep(conn, idea_uuid, value, str(row["kind"]))
+        # A name its owner had shown is hidden again, and with it what the gatekeeper quoted from it (BLD-C277).
+        again = [v for a in agreed_names(conn, idea_uuid) if a.hidden_id not in quoted for v in a.values]
+        copies = swept.copies + sweep_agreed(conn, idea_uuid, again)
         hid = str(row["id"])
         notified = _notify_sharer(conn, idea, by)
         audit(
@@ -966,9 +970,9 @@ def desk_hide(
             "hide.desk_hidden",
             idea_uuid,
             {"hidden_id": hid, "kind": row["kind"], "source": source_kind, "source_id": source_id,
-             "other_copies": swept.copies, "rehidden": swept.rehidden, "sharer_notified": notified},
+             "other_copies": copies, "rehidden": swept.rehidden, "sharer_notified": notified},
         )  # fmt: skip
-    log.info("hide.desk_hidden", idea_id=idea_uuid, hidden_id=hid, other_copies=swept.copies)
+    log.info("hide.desk_hidden", idea_id=idea_uuid, hidden_id=hid, other_copies=copies)
     return detail_view(row)
 
 
@@ -1256,11 +1260,19 @@ def hidden_now(conn: Conn, idea_uuid: str) -> HiddenNow:
         if name.casefold() not in own
     ]
     inside = holding(shown)
+    agreed = {v.casefold(): v for a in agreed_names(conn, idea_uuid) for v in a.values if not inside(v)}
+    # A name that both found counts as the gatekeeper's: a file is not read for every name the rules alone found (BLD-B296).
+    rows = [
+        (tag, v._replace(found_by="gatekeeper"))
+        if (v.kind, v.found_by, v.chosen) == ("name", "patterns", False) and v.value.casefold() in agreed
+        else (tag, v)
+        for tag, v in rows
+    ]
+    own = {v.value.casefold() for _, v in rows}
     rows += [
         (f"agreed {value}", HiddenValue("name", value, "gatekeeper", False))
-        for a in agreed_names(conn, idea_uuid)
-        for value in a.values
-        if value.casefold() not in own and not inside(value)
+        for folded, value in agreed.items()
+        if folded not in own
     ]
     chosen = sorted((v for _, v in rows if v.chosen), key=lambda v: v.found_by != "reviewer")
     by_tag: dict[str, HiddenValue] = {}
@@ -1268,9 +1280,10 @@ def hidden_now(conn: Conn, idea_uuid: str) -> HiddenNow:
         by_tag.setdefault(tag, v)
     hidden: list[HiddenValue] = []
     still_shown = 0
+    may_show = detect.quick_look("\n".join(shown))  # a sheet can hold thousands of hidden names
     for v in by_tag.values():
         choice = next((c for c in chosen if detect.same_value(v.value, c.value)), None)
-        if any(detect.same_value(v.value, s) for s in shown):
+        if may_show(v.value) and any(detect.same_value(v.value, s) for s in shown):
             still_shown += choice is not None
         else:
             hidden.append(v._replace(chosen=choice is not None, found_by=(choice or v).found_by))

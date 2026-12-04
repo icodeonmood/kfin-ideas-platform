@@ -310,9 +310,9 @@ def agreed_values(whole: str, quote: str, staff: Container[str]) -> tuple[str, .
     itself ("Joshi"), as it was looked for in r8. A colleague's name beside the customer's is none."""
     from pii.detect import normalise_name
 
-    names = [
-        n for n in detect.names_in(whole) if detect.value_places(n, quote) or detect.value_places(quote, n)
-    ]
+    names = detect.names_in(whole)
+    if quote != whole:
+        names = [n for n in names if detect.value_places(n, quote) or detect.value_places(quote, n)]
     return tuple(dict.fromkeys([whole, *(n for n in names if normalise_name(n) not in staff), quote]))
 
 
@@ -331,6 +331,13 @@ def holding(names: Iterable[str]) -> Callable[[str], bool]:
 
 def _words(value: str) -> list[str]:
     return re.findall(r"\w+", detect.plain(value))
+
+
+def _places_in(whole: str, part: str) -> list[tuple[int, int]]:
+    """`detect.value_places`, with a pattern built only where it can find something: most names are quoted whole."""
+    if whole == part:
+        return [(0, len(whole))] if whole else []
+    return detect.value_places(whole, part) if detect.quick_look(whole)(part) else []
 
 
 def _note_agreed(
@@ -359,7 +366,7 @@ def _note_agreed(
         while i < len(names) and spans[i][0] < q.end:
             s, e = spans[i]
             part = detect.also_quoted(detect.Found(s, e, "name", text[s:e]), q)
-            said += [(i, a, b, True) for a, b in detect.value_places(wholes[i], part or "")[:1]]
+            said += [(i, a, b, True) for a, b in _places_in(wholes[i], part or "")[:1]]
             i += 1
     # A sheet can hold thousands: each value is looked for only in the names that have its first word.
     with_word: dict[str, list[int]] = defaultdict(list)
@@ -368,7 +375,7 @@ def _note_agreed(
             with_word[word].append(i)
     for value in elsewhere:
         for i in with_word.get(next(iter(_words(value)), ""), ()):
-            said += [(i, a, b, False) for a, b in detect.value_places(wholes[i], value)]
+            said += [(i, a, b, False) for a, b in _places_in(wholes[i], value)]
     if not said:
         return
     noted = {

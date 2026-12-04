@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from hide import desk, detect, forget, hide_again, hide_message, recheck, show
+from hide import desk, desk_hide, detect, forget, hide_again, hide_message, recheck, show
 from hide.core import details_for
 from hide.detect import mask
 from tests.test_hide_store import conversation, hdb, idea, made_up, masked_in, masked_message, message, person
@@ -226,6 +226,30 @@ def test_bld_c277_show_it_on_the_name_itself_ends_it_and_hide_it_starts_it_again
     hide_again(db, iid, hid, by=uid)
     assert _shows(masked_in(db, "conversation_entries", theirs)) == []
     assert _shows(conversation(db, iid, other, f"{NAME} rang twice.")[1].masked) == []
+
+
+def test_bld_c277_the_desks_hide_after_show_it_hides_the_quoted_part_too(hdb: Any, said: list[str]) -> None:
+    """Lane B's point: what a colleague typed while the name was shown must not stay readable."""
+    db = hdb
+    iid, uid, other, mid = _agreed(db, said, "Joshi")
+    show(db, iid, str(_names(db, iid, mid)[0]["id"]), reason=REASON, by=uid)
+    theirs, out = conversation(db, iid, other, "Joshi rang twice.")
+    assert out.masked == "Joshi rang twice."
+    reviewer, _ = person(db)
+    at = masked_message(db, mid).index(NAME)
+    desk_hide(db, iid, source_kind="message", source_id=mid, start=at, end=at + len(NAME), by=reviewer)
+    assert _shows(masked_message(db, mid)) == []
+    assert "Joshi" not in masked_in(db, "conversation_entries", theirs)
+    assert "Joshi" not in conversation(db, iid, other, "Joshi rang again.")[1].masked
+
+
+def test_bld_c277_a_name_both_found_counts_as_the_assistants(hdb: Any, said: list[str]) -> None:
+    """For the reader of the idea's files (BLD-B296), which leaves out the names only the rules found."""
+    db = hdb
+    iid, *_ = _agreed(db, said, NAME)
+    assert [(v.value, v.found_by) for v in desk.hidden_now(db, iid).values if v.kind == "name"] == [
+        (NAME, "gatekeeper")
+    ]
 
 
 def test_bld_c277_show_it_brings_back_a_colleagues_last_name_and_the_word_beside_it(
