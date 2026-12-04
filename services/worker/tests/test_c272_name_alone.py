@@ -1,0 +1,45 @@
+"""BLD-C272: the full names inside a longer one the rules found (L-HIDE.detect). The name model reads "Jaipur Sunita Joshi
+62…21" as one name, and since BLD-F119 all of it is hidden beside the phone. r8 found "Sunita Joshi" there, and hid it in the
+idea's other texts too."""
+
+from __future__ import annotations
+
+import pytest
+
+from hide import detect
+from pii.detect import Directory
+
+
+@pytest.mark.parametrize(
+    ("value", "names"),
+    [
+        ("Jaipur Sunita Joshi", ["Sunita Joshi"]),
+        ("Kiran Raxqzv Farhan Qureshi", ["Farhan Qureshi"]),
+        ("Ramesh Verma / Sunita Joshi", ["Ramesh Verma", "Sunita Joshi"]),
+        ("Sunita Joshi Sunita", ["Sunita Joshi"]),
+        ("jaipur sunita joshi", ["sunita joshi"]),
+        ("Jaipur सुनीता जोशी", ["सुनीता जोशी"]),
+        ("रवि शर्मा सुनीता जोशी", ["रवि शर्मा", "सुनीता जोशी"]),
+        ("Sunita Joshi आशा", ["Sunita Joshi"]),
+        # The name is all of it.
+        ("Sunita Joshi", []),
+        ("Ravi Kumar Sharma", []),
+        ("सुनीता जोशी", []),
+        # A place, a fund house or a first name alone is never looked for.
+        ("Jaipur Sunita", []),
+        ("Farhan Qureshi / Asha", ["Farhan Qureshi"]),
+        ("Vizag branch", []),
+        ("Asha", []),
+        ("", []),
+    ],
+)
+def test_bld_c272_the_full_names_inside_a_longer_one(value: str, names: list[str]) -> None:
+    assert detect.names_in(value) == names
+
+
+def test_bld_c272_the_text_itself_is_hidden_as_before() -> None:
+    """What the tests in the database start from, read by the real name model."""
+    found = detect.find(
+        None, "Jaipur Sunita Joshi 6230017121.", gatekeeper=False, directory=Directory().compile()
+    )
+    assert [f.value for f in found] == ["Jaipur Sunita Joshi", "6230017121"]
