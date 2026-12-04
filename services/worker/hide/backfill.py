@@ -9,6 +9,7 @@ their sentence. It applies every rule each time, and runs once for each set of t
   beside such a number. In stored links too, read as typed and decoded, in files' names and in the review desk's own texts
   (BLD-F121), and in the words about an idea that the assistant wrote (BLD-F120).
 - r9: what each person hid in their other texts on the idea (BLD-C265), and a message's stored English copy.
+- r9: a customer whose last name is also a client's short name (BLD-C276), and about 6,700 more names (BLD-C274).
 
 How it runs:
 
