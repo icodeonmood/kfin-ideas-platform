@@ -108,6 +108,8 @@ async function tell(page: Page): Promise<string> {
   return id;
 }
 
+/** The build is over: on the server, and then on the page, which hears of it a moment later. Until it has, the line under
+ * the box and the conversation still change (BLD-D051). */
 async function built(page: Page, id: string) {
   await expect
     .poll(
@@ -117,6 +119,10 @@ async function built(page: Page, id: string) {
       { timeout: 40_000 },
     )
     .not.toBe("running");
+  await expect(page.locator(".cdock > .phint")).toHaveText(
+    "Add a detail any time. It goes straight into the draft.",
+    { timeout: 40_000 },
+  );
 }
 
 async function withCode(userId: string): Promise<string> {
@@ -158,9 +164,19 @@ const BETWEEN: { width: number; side: "auto" | "open"; asBefore: boolean }[] = [
   { width: 1080, side: "open", asBefore: true },
 ];
 
+/** The new width has reached every part. With less motion on, each change is a transition of 0.01 ms, and what is passed
+ * down, like the side bar's width, takes a frame for each step. So the two frames of `resizeTo` can be too few: for a
+ * moment the task bar had its old spacing around its new lines, 92 px and not 88 (BLD-D051). */
+const settled = (page: Page) =>
+  page.waitForFunction(() => {
+    void document.body.offsetHeight; // the bar goes by its own width, so it changes only once that is laid out
+    return !document.getAnimations().some((a) => a instanceof CSSTransition);
+  });
+
 async function between(page: Page, { width, side }: { width: number; side: "auto" | "open" }) {
   await page.evaluate((fold) => document.documentElement.setAttribute("data-fold", fold), side);
   await resizeTo(page, { width, height: 740 });
+  await settled(page);
   return `at ${width} px, side bar ${side === "open" ? "open" : "folded"}`;
 }
 
@@ -173,7 +189,7 @@ const past = (parts: Locator) =>
   });
 
 test.describe("WCAG 1.4.10: the page fits between the phone's layout and a full desk (BLD-D048)", () => {
-  // The side bar opens and folds at once, so a width is settled as soon as it is drawn.
+  // The side bar opens and folds at once, so a width is settled within a few frames.
   test.beforeEach(({ page }) => page.emulateMedia({ reducedMotion: "reduce" }));
 
   test("C-TASKBAR on Tell it and Check it: every part of the bar is on the page, whatever the save status says", async ({
