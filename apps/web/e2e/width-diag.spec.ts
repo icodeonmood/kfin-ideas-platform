@@ -192,6 +192,16 @@ const TELL: Box[] = [
   },
   {
     screen: "Tell it, the draft",
+    box: "Who it affects, changed by hand",
+    open: (page, narrow) => inPanel(page, narrow, /^Change Who it affects$/, "Who it affects"),
+  },
+  {
+    screen: "Tell it, the draft",
+    box: "Area, changed by hand",
+    open: (page, narrow) => inPanel(page, narrow, /^Change Area$/, "Area"),
+  },
+  {
+    screen: "Tell it, the draft",
     box: "How often, changed by hand",
     open: (page, narrow) => inPanel(page, narrow, /^Change How often$/, "How often"),
   },
@@ -223,8 +233,17 @@ const REST: Box[] = [
     box: "title",
     open: async (page, narrow) => {
       await checkIt(page, narrow);
-      await page.getByRole("button", { name: narrow ? "Change title" : "Change the title" }).click();
+      await page.getByRole("button", { name: "Change the title" }).click();
       return page.getByRole("textbox", { name: "Title" });
+    },
+  },
+  {
+    screen: "Check it",
+    box: "how often",
+    open: async (page, narrow) => {
+      await checkIt(page, narrow);
+      await page.getByRole("button", { name: "Change how often" }).click();
+      return page.getByRole("textbox", { name: "How often" });
     },
   },
   {

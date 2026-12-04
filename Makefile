@@ -89,9 +89,7 @@ test-web:
 
 e2e: up seed ## Playwright end-to-end and accessibility checks (signs in as the seeded personas)
 	$(PY) python -m bootstrap.demo --set 1pc
-	-$(WEB) E2E_BASE_URL="$(E2E_BASE_URL)" OIDC_ISSUER="$(OIDC_ISSUER)" E2E_DATABASE_URL="postgres://ideas:ideas@localhost:$(POSTGRES_PORT)/ideas?sslmode=disable" npx playwright test e2e/width-diag.spec.ts --project desktop --repeat-each 3 --retries 0 --output test-results/on
-	-$(WEB) E2E_BASE_URL="$(E2E_BASE_URL)" OIDC_ISSUER="$(OIDC_ISSUER)" E2E_DATABASE_URL="postgres://ideas:ideas@localhost:$(POSTGRES_PORT)/ideas?sslmode=disable" npx playwright test e2e/helpers.spec.ts e2e/helper-old-diag.spec.ts --repeat-each 10 --retries 0 --output test-results/helper
-	-$(WEB) E2E_BASE_URL="$(E2E_BASE_URL)" OIDC_ISSUER="$(OIDC_ISSUER)" E2E_DATABASE_URL="postgres://ideas:ideas@localhost:$(POSTGRES_PORT)/ideas?sslmode=disable" WIDTH_AI=off npx playwright test e2e/width-diag.spec.ts --project desktop --workers 1 --repeat-each 3 --retries 0 --output test-results/off
+	-$(WEB) E2E_BASE_URL="$(E2E_BASE_URL)" OIDC_ISSUER="$(OIDC_ISSUER)" E2E_DATABASE_URL="postgres://ideas:ideas@localhost:$(POSTGRES_PORT)/ideas?sslmode=disable" npx playwright test e2e/width-diag.spec.ts --project desktop --repeat-each 3 --retries 0 --grep "Check it, title|Check it, how often|Who it affects|Area, changed|S1 question card"
 
 eval: up ## Golden sets for every agent (model gates enforced on a real route only, BLD-076)
 	@echo throwaway: no golden sets
