@@ -41,7 +41,8 @@ import {
   whileChecksWait,
 } from "./lib";
 
-const DAY = String.raw`[A-Z][a-z]+day \d{1,2} [A-Z][a-z]+`;
+// A day as the app writes it: "Friday 20 November"; in another year "Friday 1 January 2027" (BLD-G021).
+const DAY = String.raw`[A-Z][a-z]+day \d{1,2} [A-Z][a-z]+(?: \d{4})?`;
 
 /** Bhavesh's note to Rekha (row 3), which Rekha reads word for word (row 4). Synthetic. */
 const NOTE =

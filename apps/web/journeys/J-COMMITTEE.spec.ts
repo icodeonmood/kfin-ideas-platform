@@ -191,7 +191,7 @@ step(
     await page.getByRole("tab", { name: /Reversed/ }).click();
     const row = rowFor(page, f1.title);
     await expect(row).toContainText(/Now: Picked by Manoj Agarwal, \w+day \d{1,2} \w+/);
-    await expect(row).toContainText(/Reversed \w+day \d{1,2} \w+\. Final\. Faisal has the note\./);
+    await expect(row).toContainText(/Reversed \w+day \d{1,2} \w+(?: \d{4})?\. Final\. Faisal has the note\./);
     await expect(row.getByRole("button", { name: "See it" })).toBeVisible();
 
     // Hand-off: the sharer's page takes the new decision, with the note word for word and "This is final."
@@ -249,7 +249,9 @@ step(
     await openCommittee(page);
     await page.getByRole("tab", { name: /Expired/ }).click();
     const row = rowFor(page, j1.title);
-    await expect(row).toContainText(/Expired \w+day \d{1,2} \w+\. After 30 days\. The decision stands\./);
+    await expect(row).toContainText(
+      /Expired \w+day \d{1,2} \w+(?: \d{4})?\. After 30 days\. The decision stands\./,
+    );
     // See it opens the panel; a closed window offers neither Extend nor Reverse there.
     const panel = await openPanel(page, j1.title, "See it");
     await expect(panel.getByRole("button", { name: /^Extend to / })).toHaveCount(0);
