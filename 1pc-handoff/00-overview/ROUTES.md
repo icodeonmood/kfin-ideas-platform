@@ -1,11 +1,11 @@
 ---
 id: P-ROUTES
 title: Screens, routes and navigation
-rev: 1
-status: baseline
+rev: 2
+status: changed
 source: reference/prototype/canvas.json
 depends_on: []
-last_delta: none
+last_delta: D-0001
 ---
 
 # Screens, routes and navigation
@@ -73,6 +73,7 @@ Phone tab bar (`C-PHONE-TABS`): Home, My ideas, Share (centre, ink), Wall, Inbox
 | `S-03` | Team up on a crew card | `C-SHEET-TEAMUP` in place |
 | `S-04` | First message sent | becomes `S-04B` in place (same screen, draft panel appears) |
 | `S-04B` | Move to Review | `S-05` |
+| `S-04B` | "Clear", then "Clear" in its question | `S-03`; the draft is archived (`S-04B.bar`) |
 | `S-05` | Back to your words | `S-04B` |
 | `S-05` | Submit | `S-06` in state "Just shared" |
 | `S-06` | Edit | `S-06B`; Save or Cancel returns to `S-06` |

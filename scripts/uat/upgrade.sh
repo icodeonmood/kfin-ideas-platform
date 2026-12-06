@@ -271,7 +271,9 @@ if has_start_sweep "$TO_SHA"; then
   sweep_since="$(sql "SELECT extract(epoch FROM now())" 2>/dev/null || true)"
   [[ "$sweep_since" =~ ^[0-9]+(\.[0-9]+)?$ ]] || sweep_since="unread"
 fi
-compose up -d --wait --wait-timeout 240 --no-deps --no-build $SERVICES
+# BLD-A268: --force-recreate, because a build that leaves an image as it was (r9 to r9.1 changes only the web app)
+# would otherwise leave that container running: no restart, no start sweep, and the wait above would run out.
+compose up -d --wait --wait-timeout 240 --no-deps --no-build --force-recreate $SERVICES
 [[ -z "$sweep_since" ]] || report_start_sweep "$sweep_since"
 
 PHASE=smoke

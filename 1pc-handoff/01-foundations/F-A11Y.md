@@ -1,11 +1,11 @@
 ---
 id: F-A11Y
 title: Accessibility
-rev: 1
-status: baseline
+rev: 2
+status: changed
 source: reference/css/kit.css
 depends_on: [F-COLOR, F-MOTION, F-SPACE]
-last_delta: none
+last_delta: D-0001
 ---
 
 # Accessibility
@@ -37,7 +37,7 @@ Target: WCAG 2.2 level AA on every screen, desktop and phone. SEBI's digital acc
 |---|---|---|
 | `P` | Opens "Share a problem" from any signed-in screen | Ignored while typing in any field. Can be turned off from the account menu. Shown as a hint on the sidebar button |
 | `Enter` | In the Tell it box: starts or adds to the draft. In Answer: goes to the next question | Shift+Enter adds a new line |
-| `Ctrl/⌘ + Enter` | In Tell it: move to Check it when the draft is ready | |
+| `Ctrl/⌘ + Enter` | In Tell it's conversation (`S-04B`): move to Check it when the draft is ready | Does nothing on the first Tell it screen (`S-04`) or on Home (DEC-166) |
 | `Escape` | Closes the top-most pop-up, sheet, menu or filter panel | |
 | `←` `→` | Move between cards in the Ones fan and the crew deck when focus is inside | Also the Previous / Next buttons |
 | `Backspace` | In the My ideas search with an empty box: removes the last filter chip | |

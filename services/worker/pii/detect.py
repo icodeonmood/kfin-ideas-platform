@@ -733,9 +733,12 @@ def detect(
     kfin_domains: list[str] | None = None,
     people: bool = True,
     births: bool = True,
+    more: bool = True,
 ) -> list[Found]:
     """Every value to tag in `text`, non-overlapping, in text order. `births`: False for hiding, which has no such kind: a
-    date of birth read as part of a name stays in it, and hides with it (BLD-F119)."""
+    date of birth read as part of a name stays in it, and hides with it (BLD-F119). `more`: False leaves out what only the
+    second tables find (`_more_people`), to read old words as r8 read names (BLD-C279). A web address read as a name is
+    still cut with all the tables."""
     domains = kfin_domains if kfin_domains is not None else get_settings().kfin_domains
     found: list[Found] = []
     for pm in scan(text, kfin_domains=domains):
@@ -779,6 +782,6 @@ def detect(
             # Hindi in Devanagari has no capital letters, so the gate above never opens for it (the review of BLD-C247):
             # the table alone, without the English NER model, which reads nothing in this script but noise.
             names += _deva_found(text, d.never_person)
-        found += names + _more_people(text, d.never_person, names)
+        found += names + (_more_people(text, d.never_person, names) if more else [])
 
     return settle(_people_first(found), lambda f: f.priority, lambda f, over: _parts(f, over, d))
