@@ -86,11 +86,12 @@ export function WallScreen({ state, data }: { state: WallState; data: WallData }
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const asked = useRef(0);
-  // BLD-D053: the latest kind press's load and the view it ended on (the new view when it loaded, the view before when
-  // it could not, null when a newer press took over). A sort pressed meanwhile waits for it, then sorts that view.
-  type Landed = { view: typeof st; ok: boolean };
+  // BLD-D053: the latest kind press's load and the view it ended on (the new view and its Just in when it loaded, the
+  // view before when it could not, null when a newer press took over). A sort or "Show more" pressed meanwhile waits
+  // for it, then acts on that view (BLD-D054).
+  type Landed = { view: typeof st; ok: boolean; jin: Part<JustInResponse> | null };
   const kindLoad = useRef<Promise<Landed | null> | null>(null);
-  // Every kind and sort press: a sort that waited goes on only if no newer press came meanwhile
+  // Every kind, sort and "Show more" press: one that waited goes on only if no newer press came meanwhile
   const pressed = useRef(0);
 
   // The state lives in the URL (P-ROUTES.state): every change replaces the address, so Back leaves the Wall
@@ -148,12 +149,12 @@ export function WallScreen({ state, data }: { state: WallState; data: WallData }
         setKin({ ok: true, data: k });
         setJin({ ok: true, data: j });
         setFailed(false);
-        return { view: next, ok: true };
+        return { view: next, ok: true, jin: { ok: true, data: j } };
       } catch {
         if (n !== asked.current) return null;
         setSt(was);
         setFailed(true);
-        return { view: was, ok: false };
+        return { view: was, ok: false, jin: null };
       } finally {
         if (n === asked.current) setBusy(false);
       }
@@ -161,6 +162,17 @@ export function WallScreen({ state, data }: { state: WallState; data: WallData }
     kindLoad.current = load;
     await load;
     if (kindLoad.current === load) kindLoad.current = null;
+  };
+
+  /** Waits for the kind still loading, and for any newer kind pressed meanwhile; what the last of them ended on. */
+  const kindLanded = async () => {
+    let landed: Landed | null = null;
+    let load: Promise<Landed | null> | null = kindLoad.current;
+    while (load) {
+      landed = (await load) ?? landed;
+      load = kindLoad.current === load ? null : kindLoad.current;
+    }
+    return landed;
   };
 
   // Only the rows on screen: the other width's copy of each row is laid out nowhere, and would glide in from the
@@ -179,11 +191,7 @@ export function WallScreen({ state, data }: { state: WallState; data: WallData }
     let landed: Landed | null = null;
     if (kindLoad.current) {
       setSt({ ...st, sort });
-      let load: Promise<Landed | null> | null = kindLoad.current;
-      while (load) {
-        landed = (await load) ?? landed;
-        load = kindLoad.current === load ? null : kindLoad.current;
-      }
+      landed = await kindLanded();
       if (p !== pressed.current) return;
     }
     const was = landed?.view ?? st;
@@ -213,28 +221,42 @@ export function WallScreen({ state, data }: { state: WallState; data: WallData }
   };
 
   const showMore = async (step: number) => {
-    if (!jin.ok) return;
-    const total = jin.data.total;
-    const shown = Math.min(step * (st.more + 1), total);
+    // A kind still loading lands first, then the press shows more of its list (BLD-D054, as a sort waits, BLD-D053)
+    const p = ++pressed.current;
+    let view = st;
+    let list = jin;
+    let kindFailed = false;
+    if (kindLoad.current) {
+      const landed = await kindLanded();
+      if (p !== pressed.current) return;
+      view = landed?.view ?? view;
+      list = landed?.jin ?? list;
+      kindFailed = landed?.ok === false;
+    }
+    if (!list.ok) return;
+    const had = list.data.items;
+    const total = list.data.total;
+    const shown = Math.min(step * (view.more + 1), total);
     if (shown >= total) {
-      setSt({ ...st, more: 0 });
+      setSt({ ...view, more: 0 });
       return;
     }
-    const more = st.more + 1;
+    const more = view.more + 1;
     const need = Math.min(DESK_STEP * (more + 1), total);
-    const have = jin.data.items.length;
+    const have = had.length;
     if (have < need) {
       const n = ++asked.current;
       setBusy(true);
       try {
-        const page = await getJson<JustInResponse>(justInUrl(st, have, need - have));
+        const page = await getJson<JustInResponse>(justInUrl(view, have, need - have));
         if (n !== asked.current) return;
-        const seen = new Set(jin.data.items.map((i) => i.id));
+        const seen = new Set(had.map((i) => i.id));
         setJin({
           ok: true,
-          data: { ...page, items: [...jin.data.items, ...page.items.filter((i) => !seen.has(i.id))] },
+          data: { ...page, items: [...had, ...page.items.filter((i) => !seen.has(i.id))] },
         });
-        setFailed(false);
+        // A kind that could not load while the press waited stays said (as for a sort, BLD-D053)
+        if (!kindFailed) setFailed(false);
       } catch {
         if (n === asked.current) setFailed(true);
         return;
@@ -242,7 +264,7 @@ export function WallScreen({ state, data }: { state: WallState; data: WallData }
         if (n === asked.current) setBusy(false);
       }
     }
-    flushSync(() => setSt({ ...st, more }));
+    flushSync(() => setSt({ ...view, more }));
     // Focus moves to the first row the button added, so a keyboard carries on where the new rows start
     const variant = step === PHONE_STEP ? ".wl-jp" : ".wl-jt";
     root.current?.querySelectorAll<HTMLElement>(`${variant} [data-row] a`)[shown]?.focus();
