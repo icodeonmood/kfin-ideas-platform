@@ -619,15 +619,28 @@ describe("S3 Voice first on a phone's S-04 (PhoneCompose.md simulatorS3=Voice fi
     await settle();
     expect(button("Stop, 0:00"), "the clock from the start, before any words").toBeTruthy();
     expect(host.querySelector(".vdock .stopb .vtime")!.getAttribute("aria-hidden")).toBe("true");
+    // One label, as the box's Stop has (lane D's walk 7; lane D's review of 7 Dec): the button lays its parts out
+    // with a gap, so "Stop" and its time are one part, or a gap lands before the comma ("Stop , 0:00").
+    expect(host.querySelector(".vdock .stopb .vlbl")?.textContent, "Stop and its time, one label").toBe(
+      "Stop, 0:00",
+    );
+    expect(host.querySelector(".vdock .stopb .vlbl .vtime")).toBeTruthy();
     act(() => setVoice({ status: "recording", seconds: 61, maxSeconds: 180, text: "", spans: [] }));
     await settle();
     expect(button("Stop, 1:01")).toBeTruthy();
     expect(host.querySelector("textarea")!.value, "no words in the box while recording").toBe("");
-    await act(async () => button("Stop, 1:01")!.click());
+    button("Stop, 1:01")!.focus();
+    await act(async () => {
+      button("Stop, 1:01")!.click();
+      await vi.advanceTimersByTimeAsync(20);
+    });
     expect(v.stop).toHaveBeenCalledTimes(1);
 
     act(() => setVoice({ status: "sending", seconds: 61, text: "", spans: [] }));
     await settle();
+    // The dock's Stop goes as the typing-up line takes its place, so the focus goes to the box, as Type instead's
+    // does (WCAG 2.4.3; lane D's review of 7 Dec).
+    expect(document.activeElement, "the focus is in the box, not lost").toBe(host.querySelector("textarea"));
     expect(host.querySelector(".vdock.typing .vtyping")!.textContent).toBe("Typing it up in English…");
     expect(host.querySelector(".vdock.typing .vbar")!.getAttribute("aria-hidden")).toBe("true");
     expect(button("Type instead"), "nothing to press while it is typed up").toBeUndefined();
