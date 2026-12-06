@@ -479,8 +479,14 @@ def test_bld_c268_random_presses_open_one_line_and_one_value_and_hide_it_closes_
         opened = [where for where in after if after[where] != before[where]]
         assert len(opened) <= 1  # none: its line shows the value already
         for where in opened:
-            assert value in after[where]
-            assert detect.mask_in(after[where], value, mask(kind, value))[0] == before[where]
+            # Only masks of this value went, and at least one did. The text may show the value already in another
+            # place, opened before by another row of the same value.
+            assert after[where].count(value) > before[where].count(value)
+            masked = mask(kind, value)
+            assert (
+                detect.mask_in(after[where], value, masked)[0]
+                == detect.mask_in(before[where], value, masked)[0]
+            )
             shown += 1
         assert any(value in text for text in after.values())
     assert shown  # it opened something, or the run says nothing
