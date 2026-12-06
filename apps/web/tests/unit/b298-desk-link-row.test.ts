@@ -6,7 +6,7 @@
  * (non-negotiable 8): no "Open", no link to the address and no green "Checked for personal details", whatever the
  * worker sent. Synthetic data only.
  */
-import { createElement, type ReactNode } from "react";
+import { createElement, type ComponentProps, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -20,6 +20,7 @@ vi.mock("next/navigation", () => ({
 
 const { AskedQuestion, LinkArtefact } = await import("@/app/desk/ideas/[id]/reviewer-idea");
 const { CHECKED_FOR_DETAILS } = await import("@/lib/desk/files");
+const { HideThisProvider } = await import("@/components/review/hide-this");
 type Artefact = import("@/lib/contracts").ReviewerArtefact;
 type Question = import("@/lib/contracts").ReviewerQuestion;
 
@@ -47,7 +48,7 @@ function html(el: ReturnType<typeof createElement>): HTMLElement {
 
 describe("BLD-B298: the desk's row for a link", () => {
   it("S-R2.left/2 BLD-B298 the Link badge, the masked address as plain text and its line, with nothing to open", () => {
-    const row = html(createElement(LinkArtefact, { a: link() }));
+    const row = html(createElement(LinkArtefact, { a: link(), ideaId: "IDEA-2026-000934" }));
     expect(row.querySelector(".ri-art-ic")?.textContent).toBe("Link");
     expect(row.querySelector(".ri-art-b strong")?.textContent).toBe(ADDRESS);
     expect(row.querySelector(".ri-art-b .meta")?.textContent).toBe("Attached by Kavya. External link.");
@@ -59,10 +60,22 @@ describe("BLD-B298: the desk's row for a link", () => {
 
   it("S-R2.left/2 BLD-B298 never an Open or a green check on a link, whatever the worker sent", () => {
     const a = link({ action: "Open", checked: true, check: "checked" });
-    const row = html(createElement(LinkArtefact, { a }));
+    const row = html(createElement(LinkArtefact, { a, ideaId: "IDEA-2026-000934" }));
     expect(row.querySelector("a, button")).toBeNull();
     expect(row.textContent).not.toContain(CHECKED_FOR_DETAILS);
     expect(row.textContent).not.toContain("Open");
+  });
+
+  it("L-HIDE.rules/7 BLD-B298 with Hide this on, the address is a text the desk can hide words in", () => {
+    const inner = createElement(LinkArtefact, { a: link(), ideaId: "IDEA-2026-000934" });
+    const props = { enabled: true } as ComponentProps<typeof HideThisProvider>;
+    const row = html(createElement(HideThisProvider, props, inner));
+    const text = row.querySelector<HTMLElement>('[data-hide-kind="link"]')!;
+    expect(text.dataset.hideId).toBe("ATT-2026-500401");
+    expect(text.dataset.hideIdea).toBe("IDEA-2026-000934");
+    expect(text.textContent).toBe(ADDRESS);
+    expect(text.getAttribute("aria-label")).toBe("Link, text");
+    expect(row.querySelector("a")).toBeNull();
   });
 
   it("S-R2.left/3 BLD-B298 a link sent with an answer is named, with no green check", () => {
