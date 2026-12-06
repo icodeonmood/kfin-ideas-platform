@@ -1810,6 +1810,17 @@
       0 -20px 40px -30px rgba(17, 17, 17, 0.4);
   }
 
+  /* S-04 draws no bar (DEC-166), so with nothing measured the strip sits on the screen's foot and the box ~80px above
+     it. The ~98px fallback above stays for S-04B's first frame, before its bar measures itself (BLD-C241). While a
+     phone S-04 records, the voice dock measures itself and both sit on it (lane D, r9.1 walk) */
+  .cz.start .cdock {
+    bottom: calc(var(--dock-h, 0px) + 80px);
+  }
+
+  .cz.start .dsheet {
+    bottom: var(--dock-h, 0px);
+  }
+
   .cz .dpeek {
     display: flex;
     flex-direction: column;
