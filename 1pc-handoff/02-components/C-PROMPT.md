@@ -1,11 +1,11 @@
 ---
 id: C-PROMPT
 title: Prompt box: type, speak, attach
-rev: 2
+rev: 3
 status: changed
 source: reference/css/boards/Home.css
 depends_on: [C-FILE, C-FIELD-MSG, F-MOTION]
-last_delta: D-0001
+last_delta: D-0002
 ---
 
 # C-PROMPT: Prompt box: type, speak, attach

@@ -3,9 +3,9 @@
 Generated from the prototype board `reference/prototype/PhoneCompose.dc.html`, rendered at 390px wide with reduced motion on.
 Each state is one tweak option on the board, changed one at a time from the default. Text is exactly what the board shows.
 
-## Changed since generation (D-0001, canvas v115)
+## Changed since generation (D-0001, canvas v115; D-0002, canvas v116)
 
-The states below were generated from the v106 board. Where they disagree with this table, this table wins (DEC-166, DEC-167, DEC-168).
+The states below were generated from the v106 board. Where they disagree with this table, this table wins (DEC-166, DEC-167, DEC-168, DEC-169).
 
 | Where | Copy, exactly | Control |
 |---|---|---|
@@ -13,7 +13,9 @@ The states below were generated from the v106 board. Where they disagree with th
 | The dock, after Clear | Clear this draft? You won’t be able to open it again. | text, labels the group |
 | The dock, after Clear | Keep it | button, focused when the question opens |
 | The dock, after Clear | Clear | a, href=PhoneHome.dc.html |
-| State Speaking (S3 Type first), the box's row | Stop, 0:14 (the button's name is "Stop"), then Listening. Up to 3 minutes.; the dock stays Clear and Move to Review. With S3 Voice first the dock still reads Type instead and Stop, 0:14 | button Stop |
+| State Speaking (S3 Type first), the box's row | Stop, 0:14 (the button's name is "Stop"), then Listening. Up to 3 minutes.; no words as heard in the box, and no mic; the dock stays Clear and Move to Review. With S3 Voice first the dock still reads Type instead and Stop, 0:14 | button Stop |
+| After Stop (S3 Type first), the box's row | Typing it up in English… over a quiet moving bar (still under reduced motion), in Stop's and the count line's place. Then the words land in the box in English, editable | text, role=status |
+| After Stop (S3 Voice first), the dock | Typing it up in English… over the quiet bar, in place of Type instead and Stop. Then the words land in the box in English, editable, and the dock reads Clear and Move to Review | text, role=status |
 | State Existing draft prompt | The card stands under the box and its count line, above the starters | as listed |
 
 ## Default state

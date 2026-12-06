@@ -3,9 +3,9 @@
 Generated from the prototype board `reference/prototype/ComposeResume.dc.html`, rendered at 1440px wide with reduced motion on.
 Each state is one tweak option on the board, changed one at a time from the default. Text is exactly what the board shows.
 
-## Changed since generation (D-0001, canvas v115)
+## Changed since generation (D-0001, canvas v115; D-0002, canvas v116)
 
-The states below were generated from the v106 board. Where they disagree with this table, this table wins (DEC-166, DEC-167, DEC-168).
+The states below were generated from the v106 board. Where they disagree with this table, this table wins (DEC-166, DEC-167, DEC-168, DEC-169).
 
 | Where | Copy, exactly | Control |
 |---|---|---|
@@ -16,7 +16,8 @@ The states below were generated from the v106 board. Where they disagree with th
 | Tell it's bar, after Clear | Keep it | button, focused when the question opens |
 | Tell it's bar, after Clear | Clear | a, href=Home.dc.html |
 | Follow-ups queued, the bar's line | Finishing your last detail first. (was "Adding your last detail.") | text |
-| The conversation's box while listening | Stop, 0:14, the words as heard, then Add to your draft, on; the line under it reads Listening. Up to 3 minutes. (was "Listening. Tap the mic again to stop. You can check the words before adding them." with "Cancel"). No mic | button Stop; button Add to your draft |
+| The conversation's box while listening | Stop, 0:14, then Listening. Up to 3 minutes. Nothing else: no words as heard, no Add to your draft, no mic, no Cancel (was Stop, 0:14, the words as heard, then Add to your draft, on) | button Stop |
+| The conversation's box after Stop | Typing it up in English… over the quiet bar, in Stop's place. Then the words land in the box in English, after any words already there, editable; Add to your draft sends them | text, role=status |
 
 ## Default state
 

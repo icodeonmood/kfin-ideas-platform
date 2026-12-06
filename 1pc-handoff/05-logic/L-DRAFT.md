@@ -1,11 +1,11 @@
 ---
 id: L-DRAFT
 title: Building the draft from the person's words
-rev: 2
+rev: 3
 status: changed
 source: reference/css/draft-loader-module.js
 depends_on: [L-HIDE, L-SORT, L-SIMILAR, E-ENTITIES]
-last_delta: D-0001
+last_delta: D-0002
 ---
 
 # L-DRAFT: Building the draft from the person's words

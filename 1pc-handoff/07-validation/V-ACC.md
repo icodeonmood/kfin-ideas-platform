@@ -1,11 +1,11 @@
 ---
 id: V-ACC
 title: Acceptance tests
-rev: 2
+rev: 3
 status: changed
 source: reference/prototype/Handoff.dc.html
 depends_on: [J-SHARE, J-RESUME, J-SIMILAR, J-TRACK, J-REVIEW, J-COMMITTEE, J-TEAMUP, J-RECOVER, J-BROWSE]
-last_delta: D-0001
+last_delta: D-0002
 ---
 
 # Acceptance tests
