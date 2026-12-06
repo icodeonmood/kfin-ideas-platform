@@ -667,7 +667,10 @@ test.describe("S-WALL", () => {
     await expect(firstKindling(page), "Kindling shows Problems").toContainText(KINDLING[0]!.items[0]!.title);
     await expect(page).toHaveURL(/\/wall\?kind=problem&sort=crew$/);
     await expect.poll(() => asked.filter((q) => q.get("sort") === "crew").length).toBe(1);
-    expect(asked.map((q) => q.get("sort")), "Popular was never asked for").not.toContain("popular");
+    expect(
+      asked.map((q) => q.get("sort")),
+      "Popular was never asked for",
+    ).not.toContain("popular");
   });
 
   test("BLD-D054, V-ACC.browse/3: Show 5 more pressed while Fixes loads waits for it, then shows ten fixes; Kindling follows", async ({
