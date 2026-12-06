@@ -66,6 +66,21 @@ async function expectRecordingBar(page: Page, send: string, where: string) {
   expect(s.width, `${where}: Stop's target`).toBeGreaterThanOrEqual(44);
 }
 
+/** The row mid-screen, clear of the phone's tab bar, and the page settled before a picture (lane D's look review). */
+async function rowInView(page: Page) {
+  await page
+    .locator(".prompt .cfoot")
+    .first()
+    .evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await expect
+    .poll(async () => {
+      const before = await page.evaluate(() => window.scrollY);
+      await page.waitForTimeout(150);
+      return (await page.evaluate(() => window.scrollY)) === before;
+    })
+    .toBe(true);
+}
+
 test("BLD-C284 BLD-C286 Home: while recording, the recording bar only, and no Continue; at 320 too; axe", async ({
   page,
 }, info) => {
@@ -78,11 +93,13 @@ test("BLD-C284 BLD-C286 Home: while recording, the recording bar only, and no Co
   const name = isPhone(info) ? "home-360" : "home-desk";
   await expectRecordingBar(page, "Continue to Share a problem", name);
   // The picture before axe: its sideways-scroll check resizes the page and back.
+  if (isPhone(info)) await rowInView(page);
   await page.screenshot({ path: info.outputPath(`c286-recording-${name}.png`) });
   await expectNoSeriousAxeIssues(page);
   if (isPhone(info)) {
     await resizeTo(page, { width: 320, height: 640 });
     await expectRecordingBar(page, "Continue to Share a problem", "home-320");
+    await rowInView(page);
     await page.screenshot({ path: info.outputPath("c286-recording-home-320.png") });
     await expectNoSidewaysScroll(page);
   }
