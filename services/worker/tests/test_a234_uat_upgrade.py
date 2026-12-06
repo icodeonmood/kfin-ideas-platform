@@ -631,7 +631,8 @@ def test_a234_rehearsal_installs_from_upgrades_rolls_back_upgrades_and_tears_dow
         c.startswith(f"docker image rm kfin-ideas-uat-rehearsal-worker:rollback-{FROM_SHA[:8]}")
         for c in calls
     )
-    assert f"git worktree remove {work}/from" in calls and not any("--force" in c for c in calls)
+    # "--force" as a whole word: step 6's --force-recreate (BLD-A268) is not a forced removal.
+    assert f"git worktree remove {work}/from" in calls and not any("--force" in c.split() for c in calls)
     assert not work.exists() and not (tmp_path / "calls.log.make").exists()
     _only_rehearsal_targets(calls, work)
 
