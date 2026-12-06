@@ -1,4 +1,4 @@
-# Lane A's timings (throwaway branch a/c278-time-1, never landed): BLD-C278 against main (r9), and the price of BLD-C279 part 2, on
+# Lane A's timings, run 2: the same finds only (throwaway branch a/c278-time-1, never landed): BLD-C278 against main (r9), and the price of BLD-C279 part 2, on
 # one runner. Pure Python in the worker's own environment: no database, no stack, no key. Made-up names from the tables only.
 name: ci
 
@@ -45,21 +45,6 @@ jobs:
           echo "TABS=$RUNNER_TEMP/C278/services/worker/pii/names" >> "$GITHUB_ENV"
           echo "processors: $(nproc)"
 
-      - name: "C279 part 2: the price of reading the old words again (c279_cost.py)"
-        if: ${{ !cancelled() }}
-        run: |
-          "$PY" lane-a-checks/c279_cost.py "$RUNNER_TEMP/C279/services/worker" "$TABS" 10181 40
-
-      - name: "C278: the same sheet again, every name carried (carried_cpu.py): main, then C278"
-        if: ${{ !cancelled() }}
-        run: |
-          for b in OLD C278; do echo "== $b"; "$PY" lane-a-checks/carried_cpu.py "$RUNNER_TEMP/$b/services/worker" "$TABS"; done
-
-      - name: "C278: a sheet the assistant named, placed and placed again (place_cpu.py): main, then C278"
-        if: ${{ !cancelled() }}
-        run: |
-          for b in OLD C278; do echo "== $b"; "$PY" lane-a-checks/place_cpu.py "$RUNNER_TEMP/$b/services/worker" "$TABS" 1000 5000 20000; done
-
       - name: "C278: the same finds in 12,000 made-up texts (same_finds.py), main against C278"
         if: ${{ !cancelled() }}
         run: |
@@ -67,5 +52,9 @@ jobs:
             "$PY" lane-a-checks/same_finds.py "$RUNNER_TEMP/$b/services/worker" "$TABS" 10180 12000 > "$RUNNER_TEMP/finds-$b.jsonl"
             echo "$b: $(wc -l < "$RUNNER_TEMP/finds-$b.jsonl") texts read"
           done
-          if cmp -s "$RUNNER_TEMP/finds-OLD.jsonl" "$RUNNER_TEMP/finds-C278.jsonl"; then echo "SAME FINDS in every text"; else
-            echo "DIFFERENT FINDS in $(diff "$RUNNER_TEMP/finds-OLD.jsonl" "$RUNNER_TEMP/finds-C278.jsonl" | grep -c '^<') texts"; exit 1; fi
+          # Lines that are not a text's finds (a log line the name model writes once, with its own time) are listed, then left out.
+          for b in OLD C278; do echo "$b, lines that are not finds:"; grep -v '^\[' "$RUNNER_TEMP/finds-$b.jsonl" | cut -c1-160 || true
+            grep '^\[' "$RUNNER_TEMP/finds-$b.jsonl" > "$RUNNER_TEMP/only-$b.jsonl"; echo "$b: $(wc -l < "$RUNNER_TEMP/only-$b.jsonl") texts' finds"; done
+          if cmp -s "$RUNNER_TEMP/only-OLD.jsonl" "$RUNNER_TEMP/only-C278.jsonl"; then echo "SAME FINDS in every text"; else
+            echo "DIFFERENT FINDS in $(diff "$RUNNER_TEMP/only-OLD.jsonl" "$RUNNER_TEMP/only-C278.jsonl" | grep -c '^<') texts; the first five, as main and as C278:"
+            diff "$RUNNER_TEMP/only-OLD.jsonl" "$RUNNER_TEMP/only-C278.jsonl" | grep -E '^[<>]' | head -10 | cut -c1-600; exit 1; fi
