@@ -11,7 +11,7 @@
  */
 import { expect, test, type Browser, type Locator, type Page, type TestInfo } from "@playwright/test";
 
-import { expectNoSeriousAxeIssues, expectNoSidewaysScroll, resizeTo, signIn } from "./helpers";
+import { expectNoSeriousAxeIssues, expectNoSidewaysScroll, resizeTo, settleMotion, signIn } from "./helpers";
 import { uniqueWord } from "./unique-word";
 import { sql } from "./variants-lib";
 
@@ -99,6 +99,7 @@ async function box(l: Locator) {
  * picture, and the whole page as it is. */
 async function picture(page: Page, section: Locator, testInfo: TestInfo, label: string) {
   if (!process.env.CI || process.env.GITHUB_REF === "refs/heads/main") return;
+  await settleMotion(page);
   await section.screenshot({
     path: testInfo.outputPath(`f125-${label}.png`),
     style: ".ptabs, .ptop { visibility: hidden; }",
@@ -106,9 +107,11 @@ async function picture(page: Page, section: Locator, testInfo: TestInfo, label: 
   await page.screenshot({ path: testInfo.outputPath(`f125-${label}-page.png`), fullPage: true });
 }
 
-/** Lane D's checks 2 to 5 at one width, on S-09 as the crew see it. */
+/** Lane D's checks 2 to 5 at one width, on S-09 as the crew see it. Measured once the page has arrived: its blocks
+ * rise in from 0.985 of their size (motion.css `moIn`), so a View measured mid-arrival reads 43.95 px. */
 async function laidOut(page: Page, width: number) {
   const at = `at ${width} px`;
+  await settleMotion(page);
   const attached = page.locator("section.ip-attached");
   const a = await box(attached);
   const about = await box(page.locator("section.ip-about"));
