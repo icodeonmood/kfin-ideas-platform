@@ -390,6 +390,13 @@ def _shown_url(conn: Conn, row: dict[str, Any], raw: str | None) -> str:
     return layout(raw, details)[0]
 
 
+def masked_address(conn: Conn, row: dict[str, Any]) -> str:
+    """A link's whole address as the review desk and the Ones Committee read it on the idea's page (BLD-B298): the
+    one `GET /files/:id` gives them, hidden details masked. `row` needs `id`, `idea_uuid`, `name` and
+    `url_encrypted`. Plain text for the page: never opened or fetched here (non-negotiable 8)."""
+    return _shown_url(conn, row, _url(row))
+
+
 def item_json(conn: Conn, row: dict[str, Any], *, uploader: bool, opens: bool) -> dict[str, Any]:
     """E-ENTITIES FileItem, plus `customer_detail` as lane B's rows carry it (DEC-107)."""
     from desk.store import person_by_code

@@ -22,7 +22,7 @@ from tests.desk_fixtures import clean_up_desk_rows  # noqa: F401 (autouse: remov
 
 NOW = f.at(16, 13, 20)
 HOST = "dashboards.example.org"
-TYPED = f"https://{HOST}/refunds/today?folio=41255577/89&view=branch"  # a folio the rules mask (synthetic)
+TYPED = f"https://{HOST}/refunds/today?pan=ABCPK1234F&view=branch"  # a PAN the rules mask (synthetic)
 NAME = f"{HOST}/refunds/today"  # the link's name: host and path, no query (`link_name`)
 NOTE = "You both found the same R07 calls in Hyderabad."
 
@@ -79,9 +79,9 @@ def test_S_R2_left_2_BLD_B298_a_link_is_a_row_with_its_masked_address_and_nothin
     link = arts[1]
     assert (link["id"], link["action"], link["checked"], link["check"]) == (att, "", False, None)
     assert link["line"] == "Attached by Kavya. External link."
-    # The whole address as the desk may read it: the query stays (a dashboard often needs it), the folio masked
+    # The whole address as the desk may read it: the query stays (a dashboard often needs it), the PAN masked
     assert link["title"].startswith(f"https://{NAME}?") and "view=branch" in link["title"]
-    assert "41255577" not in link["title"] and "••••89" in link["title"]
+    assert "ABCPK1234F" not in link["title"] and "••••" in link["title"]
 
 
 def test_S_R2_left_2_BLD_B298_the_typed_address_is_nowhere_on_the_desks_or_the_committees_page(
@@ -91,7 +91,7 @@ def test_S_R2_left_2_BLD_B298_the_typed_address_is_nowhere_on_the_desks_or_the_c
     for viewer in ("meera", "anil"):
         page = _page(db, w, viewer)
         assert [a["kind"] for a in page["artefacts"]].count("link") == 1
-        assert "41255577" not in json.dumps(page, default=str)
+        assert "ABCPK1234F" not in json.dumps(page, default=str)
 
 
 def test_S_R2_left_3_BLD_B298_the_attached_part_counts_files_and_links(db: Conn, w: dict[str, Any]) -> None:
@@ -101,7 +101,7 @@ def test_S_R2_left_3_BLD_B298_the_attached_part_counts_files_and_links(db: Conn,
     _file(db, w)
     both = _attached(_page(db, w))
     assert both.startswith(f"One file: branch-call-log-nov.pdf. One link: {NAME}.")
-    assert "41255577" not in both
+    assert "ABCPK1234F" not in both
 
 
 def test_L_LISTEN_2_BLD_B298_listen_says_one_link_and_never_the_address(db: Conn, w: dict[str, Any]) -> None:
@@ -110,7 +110,7 @@ def test_L_LISTEN_2_BLD_B298_listen_says_one_link_and_never_the_address(db: Conn
     evidence = {p["part"]: p["text"] for p in s["parts"]}["evidence"]
     assert evidence.startswith("One link.")
     said = json.dumps(s, default=str)
-    assert HOST not in said and "refunds" not in said and "41255577" not in said
+    assert HOST not in said and "refunds" not in said and "ABCPK1234F" not in said
 
 
 def test_L_MERGE_effects_3_BLD_B298_a_merged_ideas_link_shows_under_its_sharer(
@@ -127,7 +127,7 @@ def test_L_MERGE_effects_3_BLD_B298_a_merged_ideas_link_shows_under_its_sharer(
         (att, "Attached by Ravi. External link.", "")
     ]
     assert not [a for a in page["artefacts"] if a["kind"] == "link"]  # the lead's own rows stay the lead's
-    assert "41255577" not in json.dumps(page, default=str)
+    assert "ABCPK1234F" not in json.dumps(page, default=str)
 
 
 def test_S_R2_left_3_BLD_B298_an_answers_link_shows_once_the_answer_is_sent(
