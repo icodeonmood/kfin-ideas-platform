@@ -257,7 +257,8 @@ export const Prompt = forwardRef<HTMLTextAreaElement, PromptProps>(function Prom
   // After Stop, while the note is typed up: the line over a quiet moving bar (said by the row's status below).
   const typingUp =
     voice && finishing && !stopInDock ? (
-      <p className="vtyping">
+      // The box's description while it works, in the help line's place (WCAG 1.3.1; lane D's review of 7 Dec).
+      <p className="vtyping" id={`${id}-help`}>
         <span className="vbar" aria-hidden="true" />
         {PROMPT_COPY.typingUp}
       </p>
@@ -321,7 +322,8 @@ export const Prompt = forwardRef<HTMLTextAreaElement, PromptProps>(function Prom
         />
       </div>
       {picker}
-      <div className={`cfoot${attach || stop ? " tools" : ""}`}>
+      {/* The typing-up line keeps Stop's place, also on a screen with no "+" (lane D's review of 7 Dec). */}
+      <div className={`cfoot${attach || stop || typingUp ? " tools" : ""}`}>
         {recording ? null : attach}
         {stop}
         {typingUp ?? (
