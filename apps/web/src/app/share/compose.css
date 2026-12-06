@@ -142,6 +142,17 @@
   grid-column: 1;
 }
 
+/* S-04's earlier draft, under the box, in the box's own column (BLD-C285, look item (l)): `.cz .ban`'s margin has the
+   weight of `.cz .stage2 > *` and came later, so the card sat at the left of Capture first's 960px column */
+.cz .stage2 > .ban {
+  margin-inline: auto;
+}
+
+/* "This draft is open on your …" keeps its distance from the panel's row under it (BLD-C285, look item (k)) */
+.cz > .ban {
+  margin-bottom: var(--sp-20);
+}
+
 /* ---------- C-PROMPT: the box ---------- */
 .cz .prompt {
   position: relative;

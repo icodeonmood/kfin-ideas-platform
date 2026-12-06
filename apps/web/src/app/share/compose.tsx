@@ -119,7 +119,8 @@ export const COMPOSE_COPY = {
   edit: "Edit",
   done: "Done",
   existing: (day: string, title: string) => `You have a draft from ${day}: ${title}.`,
-  existingLine: (line: string) => `${line} Continue it here, or start a new one below.`,
+  // The card sits under the box since BLD-C285, so "below" (Compose.md) became "above"; lane E's word to confirm
+  existingLine: (line: string) => `${line} Continue it here, or start a new one above.`,
   continueDraft: "Continue that draft",
   continuePhone: "Continue it",
   startNew: "Start a new one",
@@ -1505,6 +1506,10 @@ export function Compose({
                 <h1 className="cq ph-only">{COMPOSE_COPY.questionPhone}</h1>
                 <p className="cql ph-only">{COMPOSE_COPY.helpPhone}</p>
               </div>
+              {prompt}
+              <p className="hpnote dk-only">{PROMPT_COPY.help}</p>
+              <p className="ccount ph-only">{count}</p>
+              {/* Under the box and its lines, in the box's column (BLD-C285, the lead's ask of 6 Dec 2026) */}
               {existing && !hasWordsTyped(box) ? (
                 <div className="ban" role="region" aria-label="Your earlier draft">
                   <span className="ic" aria-hidden="true">
@@ -1536,9 +1541,6 @@ export function Compose({
                   </div>
                 </div>
               ) : null}
-              {prompt}
-              <p className="hpnote dk-only">{PROMPT_COPY.help}</p>
-              <p className="ccount ph-only">{count}</p>
               {!box.trim() && !existing ? (
                 <Starters
                   device={device}
