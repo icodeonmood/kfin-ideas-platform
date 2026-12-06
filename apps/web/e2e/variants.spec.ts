@@ -170,7 +170,9 @@ test.describe("S3 Voice first on a phone, the microphone not allowed yet (P-DECI
     await expect.poll(() => events(userId!, "s3")).toEqual(["s3.listen:no_permission"]);
     await expect(page.getByRole("button", { name: "Type instead" })).toHaveCount(0);
     await expect(box).toBeEditable();
-    await expect(page.getByRole("button", { name: "Move to Review" })).toBeVisible();
+    // DEC-166 (BLD-C283): the first telling has no Move to Review, as the default S-04 has none.
+    await expect(page.getByRole("button", { name: "Move to Review" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Move to Review" })).toHaveCount(0);
     await expectNoSeriousAxeIssues(page);
     // The phone's own exposure, sent once the screen knows it is a phone (lane A's reader logs it, BLD-C173)
     await expect
