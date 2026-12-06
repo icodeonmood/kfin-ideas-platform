@@ -13,7 +13,8 @@
  * Voice is on at launch (DEC-108); the "By voice" variation is still left out on S-04, as are the S1 and S2
  * experiments and the phone layouts (V-ACC), apart from v6's one look at the phone's dock and v7's at Home's hint.
  * v7 is Home's mic (WF-02, BLD-C220): a tone for a microphone, which CI's fake speech route hears as its sample.
- * Since BLD-C284 the note waits in Home's box after Stop and Continue takes it on; v7c sends while still recording.
+ * Since BLD-C284 the note waits in Home's box after Stop and Continue takes it on; v7c sends while still recording,
+ * and v7d does the same with "Add to your draft" on Tell it.
  * Walk items of 20 Nov: v4 and v5 are the "+" in the prompt box (DEC-124, WF-01) on Home, Share a problem and the
  * draft page; v6 is the Capture first draft page (DEC-125, WF-04), which switches `ai.all` off on the admin page and
  * always back on. Since DEC-166 (BLD-C283) Move to Review is never on the first telling, and on the draft page it is
@@ -79,6 +80,8 @@ const FILE_WAIT = fresh(1900, "Filewait");
 const HOME_HINT = fresh(1500, "Homehint");
 /** v7c: sends while still recording (BLD-C284). */
 const VOICE_SEND = fresh(300, "Voicesend");
+/** v7d: adds to their draft while still recording on Tell it (BLD-C284). */
+const VOICE_ADD = fresh(1200, "Voiceadd");
 /** v9: clears a draft from Tell it's bar (BLD-C283). */
 const CLEARER = fresh(400, "Cleardraft");
 
@@ -1246,6 +1249,59 @@ step(
     await page.waitForURL(/\/share\/[0-9a-f-]{36}$/, { timeout: 30_000 });
     await expect(page.getByText(HEARD).first()).toBeVisible();
     expect(made, "Home makes one draft").toHaveLength(1);
+    await expectNoSeriousAxeIssues(page);
+  },
+);
+
+step(
+  "J-SHARE/v7d",
+  "S-04B",
+  'Tell it\'s mic, sending while recording: "Add to your draft" is on beside Stop, stops the recording, waits for the note and adds it to the draft as one message',
+  { needs: ["S-04B", "C-PROMPT.voice", "L-DRAFT.voice", "BLD-C284"] },
+  async ({ page }, info) => {
+    info.setTimeout(120_000); // the first run of the draft, then about 5 seconds of tone and the note
+    await toneMicrophone(page);
+    const words =
+      "Investors call the branch twice about a failed SIP debit because the message gives only a code.";
+    await signInAsFresh(page, VOICE_ADD);
+    await emptyShare(page);
+    await composeBox(page).fill(words);
+    await page.getByRole("button", { name: "Start my draft" }).click();
+    await page.waitForURL(/\/share\/[0-9a-f-]{36}$/);
+    const draft = new URL(page.url()).pathname;
+    await expect(page.getByText(words).first()).toBeVisible();
+    await expect(page.getByText("Up to date", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+    const added: string[] = [];
+    page.on("request", (r) => {
+      if (
+        r.method() === "POST" &&
+        new URL(r.url()).pathname === `/api${draft.replace(/^\/share/, "/drafts")}/messages`
+      ) {
+        added.push(r.url());
+      }
+    });
+
+    // The small mic records; while it does, the send is on beside Stop, named as with typed words (BLD-C284).
+    const box = page.getByRole("textbox", {
+      name: "Add a detail, like how often it happens or what you tried",
+    });
+    await page.getByRole("button", { name: "Speak instead" }).click();
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+    const add = page.getByRole("button", { name: "Add to your draft" });
+    await expect(add).toBeVisible();
+    await expect(add).not.toHaveAttribute("aria-disabled");
+    await expect(box).toHaveValue(new RegExp(esc(HEARD)), { timeout: 30_000 });
+    await add.click();
+
+    // It stops, waits for the note, then adds it: one message with the heard words, the box empty, still Tell it.
+    await expect(box).toHaveValue("", { timeout: 30_000 });
+    await expect(page.getByText(HEARD).first()).toBeVisible();
+    expect(added, "one message added to the draft").toHaveLength(1);
+    expect(new URL(page.url()).pathname, "it stays on Tell it").toBe(draft);
+    // Saved: a reload brings the message back.
+    await page.reload();
+    await expect(page.getByText(HEARD).first()).toBeVisible();
+    await expect(page.getByText(words).first()).toBeVisible();
     await expectNoSeriousAxeIssues(page);
   },
 );
