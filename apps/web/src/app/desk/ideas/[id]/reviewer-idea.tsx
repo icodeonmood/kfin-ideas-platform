@@ -18,6 +18,7 @@ import { WorthEditor, WorthView } from "@/components/review/worth";
 import { Button } from "@/components/ui/button";
 import { ChoiceChips } from "@/components/ui/chips";
 import { Field, FieldMsg } from "@/components/ui/field";
+import { fileBadge } from "@/components/ui/file";
 import { Pill, type PillVariant } from "@/components/ui/pill";
 import { QuestionBox } from "@/components/ui/question-box";
 import type {
@@ -988,23 +989,35 @@ export function CheckPill({ checked, check }: { checked?: boolean; check?: FileC
 export function FileArtefact({ a }: { a: ReviewerArtefact }) {
   const ext = (a.title.split(".").pop() ?? "").toUpperCase().slice(0, 4);
   const href = fileHref(a);
+  // BLD-B298 (lane D's row): the labels have a place of their own, under the name and the line, and only when there
+  // is one; on a phone they take a row under the whole tile (reviewer.css), so none runs under "Open"
+  const labels =
+    a.check === "checking" || a.check === "failed" || Boolean(a.checked) || Boolean(a.customer_detail);
   return (
-    <li className="tile ri-art">
+    <li className={labels ? "tile ri-art ri-art-rows" : "tile ri-art"}>
       <span className="fbadge ri-art-ic ri-art-file" aria-hidden="true">
         {ext}
       </span>
       <span className="ri-art-b">
         <strong>{a.title}</strong>
         <span className="meta">{a.line}</span>
-        <CheckPill checked={a.checked} check={a.check} />
-        {a.customer_detail ? (
-          <span>
-            <Pill variant="warn">{CUSTOMER_DETAIL}</Pill>
-          </span>
-        ) : null}
       </span>
+      {labels ? (
+        <span className="ri-art-l">
+          <CheckPill checked={a.checked} check={a.check} />
+          {a.customer_detail ? (
+            <span>
+              <Pill variant="warn">{CUSTOMER_DETAIL}</Pill>
+            </span>
+          ) : null}
+        </span>
+      ) : null}
       {href ? (
-        <a className="tb blue" href={href} aria-label={openFileName(a.title, Boolean(a.customer_detail))}>
+        <a
+          className="tb blue ri-art-go"
+          href={href}
+          aria-label={openFileName(a.title, Boolean(a.customer_detail))}
+        >
           {a.action}
         </a>
       ) : null}
@@ -1012,9 +1025,31 @@ export function FileArtefact({ a }: { a: ReviewerArtefact }) {
   );
 }
 
-/** BLD-B298, red step only: a link goes through the file row, as a merged idea's link does on main today. */
-export function LinkArtefact({ a }: { a: ReviewerArtefact; ideaId: string }) {
-  return <FileArtefact a={a} />;
+/** BLD-B298 (S-R2.left/2): a link the sharer added, on the idea, a merged idea or an answer. Its "Link" badge, its
+ * whole address as the desk may read it (masked) as plain text the desk can select and copy, and its line
+ * ("Attached by Kavya. External link."). Nothing of ours opens it and it is never fetched (non-negotiable 8): no
+ * "Open", no link to the address and no check, whatever the worker sent. "Hide this" works on the address as on
+ * any text the desk reads (source `link`, part 2); `ideaId` is the idea the link is on, a merged idea's own. */
+export function LinkArtefact({ a, ideaId }: { a: ReviewerArtefact; ideaId: string }) {
+  return (
+    <li className="tile ri-art">
+      <span className="fbadge ri-art-ic ri-art-link" aria-hidden="true">
+        {fileBadge("link")}
+      </span>
+      <span className="ri-art-b">
+        <strong>
+          <Hideable
+            as="span"
+            ideaId={ideaId}
+            name={hideableName(fileBadge("link"))}
+            source={a.id ? { kind: "link", id: a.id } : null}
+            text={a.title}
+          />
+        </strong>
+        <span className="meta">{a.line}</span>
+      </span>
+    </li>
+  );
 }
 
 function OwnWords({
@@ -1076,6 +1111,8 @@ function Artefacts({
         {artefacts.map((a, i) =>
           a.kind === "file" ? (
             <FileArtefact key={`file-${a.id ?? i}`} a={a} />
+          ) : a.kind === "link" ? (
+            <LinkArtefact key={`link-${a.id ?? i}`} a={a} ideaId={ideaId} />
           ) : (
             <li key={`${a.kind}-${i}`} className="tile ri-art">
               <span className={`fbadge ri-art-ic ri-art-${a.kind}`} aria-hidden="true" />
@@ -1140,8 +1177,11 @@ export function AskedQuestion({ q, ideaId }: { q: ReviewerQuestion; ideaId: stri
                 <li key={f.id} className="meta">
                   <span>{f.name}</span>
                   {f.hidden ? <span>{f.hidden}</span> : null}
-                  <CheckPill checked={f.checked} check={f.check} />
-                  {f.customer_detail ? <Pill variant="warn">{CUSTOMER_DETAIL}</Pill> : null}
+                  {/* BLD-B298: a link is named only, never checked or opened */}
+                  {f.kind === "link" ? null : <CheckPill checked={f.checked} check={f.check} />}
+                  {f.kind !== "link" && f.customer_detail ? (
+                    <Pill variant="warn">{CUSTOMER_DETAIL}</Pill>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -1202,9 +1242,13 @@ export function Contributions({ contributions }: { contributions: ReviewerContri
             ))}
             {c.files.length || c.own_words.length ? (
               <ul className="ri-arts-list">
-                {c.files.map((f, i) => (
-                  <FileArtefact key={`file-${f.id ?? i}`} a={f} />
-                ))}
+                {c.files.map((f, i) =>
+                  f.kind === "link" ? (
+                    <LinkArtefact key={`link-${f.id ?? i}`} a={f} ideaId={c.id} />
+                  ) : (
+                    <FileArtefact key={`file-${f.id ?? i}`} a={f} />
+                  ),
+                )}
                 {c.own_words.length ? (
                   <li className="tile ri-art">
                     <span className="fbadge ri-art-ic ri-art-own_words" aria-hidden="true" />
