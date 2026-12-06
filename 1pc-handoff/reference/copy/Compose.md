@@ -3,6 +3,24 @@
 Generated from the prototype board `reference/prototype/Compose.dc.html`, rendered at 1440px wide with reduced motion on.
 Each state is one tweak option on the board, changed one at a time from the default. Text is exactly what the board shows.
 
+## Changed since generation (D-0001, canvas v115)
+
+The states below were generated from the v106 board. Where they disagree with this table, this table wins (DEC-166, DEC-167, DEC-168).
+
+| Where | Copy, exactly | Control |
+|---|---|---|
+| Every state before the first message (Default, Typing, Speaking, Mic blocked, Existing draft prompt) | No "Your draft needs a little more first." and no "Move to Review" under the draft's preview. Ctrl or ⌘ + Enter does nothing | none |
+| Tell it's bar, on the screen's foot, every state after the first message | Clear | button, on the left |
+| Tell it's bar, right | The readiness line: Start your draft first. It forms from your words. / Your draft needs a little more first. / Still working through your words. / Finishing your last detail first. / Looks right? Check the sorting and send it. | text, describes the button |
+| Tell it's bar, right | Move to Review | a, href=Review.dc.html when ready; else button, aria-disabled=true |
+| Tell it's bar, after Clear | Clear this draft? You won’t be able to open it again. | text, labels the group |
+| Tell it's bar, after Clear | Keep it | button, focused when the question opens |
+| Tell it's bar, after Clear | Clear | a, href=Home.dc.html |
+| Follow-ups queued, the bar's line | Finishing your last detail first. (was "Adding your last detail.") | text |
+| State Speaking, the box's row | Stop, 0:14 (the time is not read out; the button's name is "Stop"), then Listening. Up to 3 minutes., then the send button, on: Start my draft. No "Add a screenshot or file", no "Stop, and use what you said" | button Stop; button Start my draft |
+| The conversation's box while listening | Stop, 0:14, the words as heard, then Add to your draft, on; the line under it reads Listening. Up to 3 minutes. (was "Listening. Tap the mic again to stop. You can check the words before adding them." with "Cancel"). No mic | button Stop; button Add to your draft |
+| State Existing draft prompt | The card stands under the box and its help line, on the box's edges; its words are as listed in that state | as listed |
+
 ## Default state
 
 Screenshot: `reference/shots/Compose.jpg`
@@ -405,7 +423,7 @@ Text added:
 Saves as you type
 Save and close
 You have a draft from Friday: Distributors can’t see why an SIP registration is stuck.
-Last saved on your phone, 8:42 pm. Continue it here, or start a new one below.
+Last saved on your phone, 8:42 pm. Continue it here, or start a new one above.
 Continue that draft
 Start a new one
 ```

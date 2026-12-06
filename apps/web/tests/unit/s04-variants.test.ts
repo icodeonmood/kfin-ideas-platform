@@ -601,7 +601,8 @@ describe("S3 Voice first on a phone's S-04 (PhoneCompose.md simulatorS3=Voice fi
     });
     expect(v.stop).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(host.querySelector("textarea"));
-    expect(button("Move to Review")).toBeTruthy();
+    // DEC-166 (BLD-C283): typing on S-04 brings no Move to Review; "Start my draft" is the way on.
+    expect(button("Move to Review")).toBeUndefined();
     expect(events().at(-1)).toEqual({
       flag: "s3",
       event: "s3.listen",
@@ -701,6 +702,24 @@ describe("S3 Voice first on a phone's S-04 (PhoneCompose.md simulatorS3=Voice fi
     expect(v.start).not.toHaveBeenCalled();
     // Exposed only on the phone's new S-04: never from the desktop, an offered draft or S-04B
     expect(events().filter((e) => e.event === "s3.exposure")).toEqual([]);
+  });
+
+  it("BLD-C284: while listening, the dock's Stop is the only Stop on the page (the box has none of its own)", async () => {
+    phone = true;
+    micState = "granted";
+    await mount({ draftId: null, flags: VOICE_FIRST });
+    act(() =>
+      setVoice({ status: "recording", seconds: 14, maxSeconds: 180, text: "Investors call us", spans: [] }),
+    );
+    await settle();
+    const stops = [...host.querySelectorAll("button")].filter((b) =>
+      /^Stop\b/.test((b.getAttribute("aria-label") ?? b.textContent ?? "").trim()),
+    );
+    expect(stops.map((b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").trim())).toEqual([
+      "Stop, 0:14",
+    ]);
+    expect(stops[0]!.closest(".dock")).not.toBeNull();
+    expect(host.querySelector(".cfoot .mic2"), "no mic icon in the box while listening").toBeNull();
   });
 });
 

@@ -142,6 +142,17 @@
   grid-column: 1;
 }
 
+/* S-04's earlier draft, under the box, in the box's own column (BLD-C285, look item (l)): `.cz .ban`'s margin has the
+   weight of `.cz .stage2 > *` and came later, so the card sat at the left of Capture first's 960px column */
+.cz .stage2 > .ban {
+  margin-inline: auto;
+}
+
+/* "This draft is open on your …" keeps its distance from the panel's row under it (BLD-C285, look item (k)) */
+.cz > .ban {
+  margin-bottom: var(--sp-20);
+}
+
 /* ---------- C-PROMPT: the box ---------- */
 .cz .prompt {
   position: relative;
@@ -258,11 +269,6 @@
   color: var(--ink);
 }
 
-.cz .mic2.stop {
-  background: var(--blue);
-  color: #ffffff;
-}
-
 .cz .mic2.blk {
   background: var(--warnW);
   color: var(--warnT);
@@ -317,6 +323,48 @@
   outline-offset: 2px;
 }
 
+/* Stop's ring is the mic's and the send button's (BLD-C284); its own rule, so theirs reads as before */
+.cz .vstop:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+/* While recording (BLD-C284): Stop leads the tool row, its time beside it (seen, not read), one line at 320px; the
+   send button keeps the right. The fill is the one the recording mic had. */
+.cz .vstop {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-width: var(--target);
+  min-height: var(--target);
+  padding: 0 16px 0 14px;
+  border: 0;
+  border-radius: var(--r-round);
+  background: var(--blue);
+  color: #ffffff;
+  font: 500 14.5px/1 var(--ft);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cz .vstop[aria-busy="true"] {
+  cursor: progress;
+}
+
+.cz .vstop .stopsq {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.cz .vstop + .cnt {
+  margin-left: 8px;
+}
+
 /* ---------- C-PROMPT.attach (DEC-124, BLD-C213): the "+" first in the tool row, the picker, the rows ---------- */
 /* The "+" is lane D's shared AttachButton (BLD-D019, `.attach-btn` in app/components.css); only its place here */
 .cz .cfoot.tools {
@@ -357,27 +405,6 @@
    (BLD-D031, `.fpick` in app/components.css); only its place here */
 .cz .cpick {
   margin: 4px 12px 0;
-}
-
-/* ---------- Capture first (DEC-125, BLD-C212): Move to Review after the "+", the readiness line beside it ---------- */
-.cz .cmove {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  flex: 0 1 auto;
-  min-width: 0;
-  margin-left: 4px;
-}
-
-.cz .cmove > .btn {
-  flex: none;
-}
-
-.cz .cmove-l {
-  min-width: 0;
-  font-size: 13px;
-  line-height: 1.35;
-  color: var(--mute);
 }
 
 .cz .vhint {
@@ -541,7 +568,8 @@
 
 /* ---------- S-04B: the conversation scrolls; the box stays at the bottom of the column (S-04B.layout/3) ---------- */
 .cz.has .convo {
-  height: calc(100dvh - var(--taskbar-h) - 72px);
+  /* Tell it's bar takes its measured height off the bottom (DEC-166; --dock-h, 0 without it) */
+  height: calc(100dvh - var(--taskbar-h) - 72px - var(--dock-h, 0px));
   min-height: 420px;
 }
 
@@ -735,7 +763,7 @@
 }
 
 .cz.has .canvas {
-  max-height: calc(100dvh - var(--taskbar-h) - 72px);
+  max-height: calc(100dvh - var(--taskbar-h) - 72px - var(--dock-h, 0px));
 }
 
 .cz.start .canvas {
@@ -1214,20 +1242,6 @@
   background: rgba(17, 17, 17, 0.03);
 }
 
-/* the footer: one full-width Move to Review, its line above */
-.cz .cvf {
-  padding: 14px 20px 16px;
-  border-top: 1px solid rgba(17, 17, 17, 0.06);
-  background: rgba(255, 255, 255, 0.55);
-}
-
-.cz .cvfn {
-  margin: 0 0 10px;
-  font-size: 13.5px;
-  line-height: 1.4;
-  color: var(--mute2);
-}
-
 /* ---------- Flag S1 "Interview" (BLD-C172): the questions after the first telling (Compose.dc.html .iv) ---------- */
 .cz .ivi {
   margin-top: 14px;
@@ -1357,6 +1371,112 @@
   font-size: 13.5px;
   line-height: 1.5;
   color: var(--mute2);
+}
+
+/* ---------- Tell it's bar (DEC-166, BLD-C283): Clear on the left, Move to Review on the right ---------- */
+/* Under `.dock.cbar`, not `.cz`: the dock renders in the shell's slot, outside the page (BLD-D028) */
+.dock.cbar .cbar-in {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+}
+
+/* lane D's text button: its target is already var(--target) tall */
+.dock.cbar .cbar-clear {
+  flex: none;
+}
+
+.dock.cbar .cbar-go {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.dock.cbar .cbar-go > .btn {
+  flex: none;
+}
+
+.dock.cbar .cbar-l {
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 1.4;
+  text-align: right;
+  color: var(--mute2);
+}
+
+/* The question in place: its words, the server's words if Clear was refused, then Keep it and Clear */
+.dock.cbar .cbar-ask {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.dock.cbar .cbar-q {
+  flex: 1 1 260px;
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.dock.cbar .cbar-ask .fmsg {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.dock.cbar .cbar-acts {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+
+/* A desk: fixed to the screen's foot from the sidebar's edge to the right edge, in the dock's own fill, more opaque
+   than the task bar's glass above (the lead's ask) */
+@media (min-width: 640.02px) {
+  .dock.cbar {
+    position: fixed;
+    left: var(--sbw);
+    right: 0;
+    bottom: 0;
+    z-index: var(--z-sticky);
+    margin: 0;
+    padding: 12px var(--page-gutter) max(12px, env(safe-area-inset-bottom));
+    background: var(--glass-dock);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    border-top: 1px solid var(--rule2);
+  }
+
+  /* The page keeps room for the bar's measured height, and a box held at the foot of a scrolling page stops above it */
+  .cz.has {
+    padding-bottom: var(--dock-h, 0px);
+  }
+
+  .cz.has .cdock {
+    bottom: var(--dock-h, 0px);
+  }
+}
+
+/* A phone: the shell's dock, laid out as the voice dock is ("Type instead | Stop"): Clear, then Move to Review */
+@media (max-width: 640px) {
+  .dock.cbar .cbar-go {
+    flex: 1;
+  }
+
+  .dock.cbar .cbar-go > .btn,
+  .dock.cbar .cbar-acts > .btn {
+    flex: 1;
+    width: auto;
+    min-height: var(--ctl-full);
+    font-size: 16px;
+  }
+
+  .dock.cbar .cbar-acts {
+    flex: 1 1 100%;
+  }
 }
 
 /* ---------- Flag S3 "Voice first" (BLD-C175): the dock while listening (PhoneCompose.md, state Speaking) ---------- */
@@ -1688,6 +1808,17 @@
     box-shadow:
       0 -1px 0 var(--rule2),
       0 -20px 40px -30px rgba(17, 17, 17, 0.4);
+  }
+
+  /* S-04 draws no bar (DEC-166), so with nothing measured the strip sits on the screen's foot and the box ~80px above
+     it. The ~98px fallback above stays for S-04B's first frame, before its bar measures itself (BLD-C241). While a
+     phone S-04 records, the voice dock measures itself and both sit on it (lane D, r9.1 walk) */
+  .cz.start .cdock {
+    bottom: calc(var(--dock-h, 0px) + 80px);
+  }
+
+  .cz.start .dsheet {
+    bottom: var(--dock-h, 0px);
   }
 
   .cz .dpeek {

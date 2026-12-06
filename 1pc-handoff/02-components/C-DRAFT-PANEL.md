@@ -1,11 +1,11 @@
 ---
 id: C-DRAFT-PANEL
 title: The draft, as a live document
-rev: 1
-status: baseline
+rev: 2
+status: changed
 source: reference/css/boards/Compose.css
 depends_on: [C-DRAFT-LOADER, C-HIDDEN, C-CHIP, C-SKELETON]
-last_delta: none
+last_delta: D-0001
 ---
 
 # C-DRAFT-PANEL: The draft, as a live document
@@ -27,7 +27,7 @@ A tall glass card filling the right column. Header: "Your draft" on the left and
 | Hidden details | `C-HIDDEN` | |
 | Similar ideas | A quiet line: "2 similar ideas", "Colleagues raised something close…", opened on demand | |
 
-Footer, pinned to the bottom of the card: "Move to Review" as a full-width button (56px), with a readiness line. Before the draft is ready: "Your draft needs a little more first." (button disabled). Ready: "Looks right? Check the sorting and send it."
+No footer: "Move to Review" and its readiness line ("Your draft needs a little more first." with the button disabled; ready: "Looks right? Check the sorting and send it.") stand in Tell it's bar, under the page (`S-04B.bar`, DEC-166).
 
 ## `C-DRAFT-PANEL.states` Part states
 
