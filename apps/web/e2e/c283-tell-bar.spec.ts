@@ -48,7 +48,14 @@ function measure(page: Page) {
       ) ?? null;
     const html = document.documentElement;
     return {
-      dock: { top: dock.top, bottom: dock.bottom, left: dock.left, right: dock.right, width: dock.width, height: dock.height },
+      dock: {
+        top: dock.top,
+        bottom: dock.bottom,
+        left: dock.left,
+        right: dock.right,
+        width: dock.width,
+        height: dock.height,
+      },
       screen: { width: window.innerWidth, height: window.innerHeight },
       dockH: html.style.getPropertyValue("--dock-h"),
       flagged: html.hasAttribute("data-dock"),
@@ -68,9 +75,9 @@ async function expectBarAtTheFoot(page: Page) {
     })
     .toBe(true);
   const m = await measure(page);
-  expect(Math.abs(m.dock.bottom - m.screen.height), "the bar sits on the screen's foot").toBeLessThanOrEqual(1);
+  expect(Math.abs(m.dock.bottom - m.screen.height), "on the screen's foot").toBeLessThanOrEqual(1);
   expect(Math.abs(m.dock.right - m.screen.width), "to the right edge").toBeLessThanOrEqual(1);
-  expect(Math.abs(m.dock.left - m.main!.left), "from the sidebar's edge (0 on a phone)").toBeLessThanOrEqual(1);
+  expect(Math.abs(m.dock.left - m.main!.left), "from the sidebar (0 on a phone)").toBeLessThanOrEqual(1);
   expect(m.clear!.right, "Clear on the left").toBeLessThan(m.move!.left);
   expect(m.clear!.height, "Clear's target is at least 44px tall").toBeGreaterThanOrEqual(44);
   expect(m.move!.right, "Move to Review at the right").toBeGreaterThan(m.dock.left + m.dock.width * 0.5);
@@ -150,7 +157,10 @@ test.describe("DEC-166 (BLD-C283): Move to Review only on Tell it, in a bar at t
     await expect(clear).toBeFocused();
 
     await clear.click();
-    await bar(page).getByRole("group", { name: ASK }).getByRole("button", { name: "Clear", exact: true }).click();
+    await bar(page)
+      .getByRole("group", { name: ASK })
+      .getByRole("button", { name: "Clear", exact: true })
+      .click();
     await page.waitForURL((url) => url.pathname === "/" || url.pathname === "/home");
     // Archived, not deleted (L-DRAFT.autosave/8): the archived list has it; the live list does not.
     const archived = await page.request.get("/api/drafts?archived=1");
@@ -163,12 +173,16 @@ test.describe("DEC-166 (BLD-C283): Move to Review only on Tell it, in a bar at t
     expect(await page.evaluate(() => document.documentElement.hasAttribute("data-dock"))).toBe(false);
   });
 
-  test("a field focused just above the bar scrolls clear of it (desk), for the look review", async ({ page }, info) => {
+  test("a field focused just above the bar scrolls clear of it (desk), for the look review", async ({
+    page,
+  }, info) => {
     test.skip(isPhone(info), "the phone's own scroll rule is lane D's BLD-D028 check");
     await signIn(page, PERSONAS.contributor);
     await openDraft(page);
     await resizeTo(page, { width: 1024, height: 600 });
-    const box = page.getByRole("textbox", { name: "Add a detail, like how often it happens or what you tried" });
+    const box = page.getByRole("textbox", {
+      name: "Add a detail, like how often it happens or what you tried",
+    });
     await box.focus();
     await box.fill("Synthetic: it happens every morning at the front desk.");
     const m = await measure(page);
