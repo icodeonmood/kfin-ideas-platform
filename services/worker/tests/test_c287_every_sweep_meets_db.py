@@ -88,11 +88,14 @@ def test_bld_c287_hide_it_gives_another_text_what_its_next_save_gives(
     assert pressed_spans == _spans(db, iid, source, sid)
 
 
-def test_bld_c287_hide_it_leaves_a_part_the_person_shows_shown_and_gives_what_the_next_save_gives(
+def test_bld_c287_hide_it_leaves_a_text_as_it_was_where_the_value_meets_a_part_the_person_shows(
     hdb: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A guard: "Hide it" touches no shown detail (BLD-C264). Where the value meets a part the person shows in another
-    text, that part stays shown, and the text reads as its next save reads it."""
+    """A guard: "Hide it" touches no shown detail (BLD-C264). Where a place of the value meets a part the person shows in
+    another text, that text keeps today's way: the part stays shown, and the text is as it was until it is saved again
+    (the known limit). Reading it again as the next save does would drop the shown part, because the save keeps a shown
+    part beside the desk's value only (`core._beside_shown`): CI run 47698415864 failed the first assertion after the press
+    on the code before this guard."""
     db = hdb
     uid, code = person(db)
     iid = idea(db, code, shared=True)
@@ -102,12 +105,46 @@ def test_bld_c287_hide_it_leaves_a_part_the_person_shows_shown_and_gives_what_th
     (part,) = [d for d in details_for(db, iid, "message", mid) if d["kind"] == "name"]
     show(db, iid, str(part["id"]), reason=REASON, by=uid)
     hid = _shown_then(db, iid, uid, monkeypatch)
-    assert "dhruv" in masked_message(db, mid)
+    then, then_spans = masked_message(db, mid), _spans(db, iid, "message", mid)
+    assert (0, 14, "name", "patterns", "shown") in then_spans  # "Gomathi pandey", as the person chose
+    assert "dhruv" in then
 
     hide_again(db, iid, hid, by=uid)
     pressed, pressed_spans = masked_message(db, mid), _spans(db, iid, "message", mid)
-    assert (0, 14, "name", "patterns", "shown") in pressed_spans  # "Gomathi pandey", as the person chose
-    assert "dhruv" not in pressed
+    assert (0, 14, "name", "patterns", "shown") in pressed_spans  # still shown, as the person chose
+    assert (pressed, pressed_spans) == (then, then_spans)  # as it was, until the text is saved again
 
-    assert pressed == _saved(db, iid, "message", mid, words, uid)
-    assert pressed_spans == _spans(db, iid, "message", mid)
+
+def test_bld_c287_hide_it_leaves_a_text_with_a_shown_part_as_it_was_also_where_a_place_meets_a_hidden_part(
+    hdb: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane A's case for the guard: one text with both. A place of the value meets a part the rules hid, and another place
+    meets a part the person shows. Reading the text again would read the whole of it and drop the shown part, so the text
+    keeps today's way: the shown row stays, and nothing else in the text changes (BLD-C264; lane E, 7 Dec)."""
+    db = hdb
+    uid, code = person(db)
+    iid = idea(db, code, shared=True)
+    words = f"{_texts()[0]} Gomathi pandey dhruv rang."
+    second = words.index("Gomathi pandey", 1)
+    mid, _ = message(db, iid, uid, words, seq=2)
+    rows = {int(d["span_start"]): d for d in details_for(db, iid, "message", mid) if d["kind"] == "name"}
+    assert sorted(rows) == [0, second]  # the rules hid "Gomathi pandey" at both places
+    show(db, iid, str(rows[second]["id"]), reason=REASON, by=uid)  # the person shows the second only
+    hid = _shown_then(db, iid, uid, monkeypatch)
+    then, then_spans = masked_message(db, mid), _spans(db, iid, "message", mid)
+    assert (0, 14, "name", "patterns", "hidden") in then_spans  # the first place of the value meets this
+    assert (second, second + 14, "name", "patterns", "shown") in then_spans  # and the second meets this
+
+    hide_again(db, iid, hid, by=uid)
+    pressed, pressed_spans = masked_message(db, mid), _spans(db, iid, "message", mid)
+    assert (
+        second,
+        second + 14,
+        "name",
+        "patterns",
+        "shown",
+    ) in pressed_spans  # still shown, as the person chose
+    assert (pressed, pressed_spans) == (
+        then,
+        then_spans,
+    )  # nothing else changes until the text is saved again
