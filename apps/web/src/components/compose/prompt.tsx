@@ -5,8 +5,8 @@
  * Enter sends, Shift and Enter adds a line (C-PROMPT.keys). Speaking (C-PROMPT.voice) runs on `useVoiceCapture`:
  * recording starts only when the person presses the mic, the words appear in the box as they are heard, and the
  * blocked warning sits under the box as an alert. Copy is the boards' (reference/copy/Compose.md, PhoneCompose.md).
- * The tool row reads, from the left: the "+" (`attach`, DEC-124), Move to Review with its readiness line in Capture
- * first (`move`, DEC-125), the key hint, then the mic and the round button at the right. Files show as rows above the
+ * The tool row reads, from the left: the "+" (`attach`, DEC-124), the key hint, then the mic and the round button at
+ * the right; Move to Review is never in it (Tell it's bar holds it, DEC-166). Files show as rows above the
  * words (`files`) and the picker opens between the words and the tool row (`picker`), as the Home board draws them.
  */
 import { forwardRef, useEffect, useId, useState, type ReactNode } from "react";
@@ -109,8 +109,6 @@ export type PromptProps = {
   files?: ReactNode;
   /** The attach picker, open between the words and the tool row (Home.md, `attachments=Picker open`). */
   picker?: ReactNode;
-  /** Capture first (DEC-125): "Move to Review" and its readiness line, after the "+" in the tool row. */
-  move?: ReactNode;
   /** Lines under the box (help, starters), in the screen's words. */
   children?: ReactNode;
   className?: string;
@@ -167,7 +165,6 @@ export const Prompt = forwardRef<HTMLTextAreaElement, PromptProps>(function Prom
     attach,
     files,
     picker,
-    move,
     children,
     className,
     sending,
@@ -262,9 +259,8 @@ export const Prompt = forwardRef<HTMLTextAreaElement, PromptProps>(function Prom
         />
       </div>
       {picker}
-      <div className={`cfoot${attach || move ? " tools" : ""}`}>
+      <div className={`cfoot${attach ? " tools" : ""}`}>
         {attach}
-        {move}
         <p className="cnt" id={`${id}-help`}>
           {recording ? VOICE_LISTENING : has && keyHint ? PROMPT_COPY.keys : null}
         </p>

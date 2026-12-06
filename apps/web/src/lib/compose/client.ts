@@ -336,6 +336,14 @@ export class DraftClient {
     return this.once<Draft>(`/api/drafts/${encodeURIComponent(id)}${open ? "?open=1" : ""}`, {});
   }
 
+  /** DELETE /api/drafts/{id}: "Clear" on Tell it archives the draft; nothing is deleted (DEC-166, BLD-C283,
+   * L-DRAFT.autosave/8). One press, one try: a failure is the person's to see. What waited on this device for the
+   * draft goes too, so its words do not stay behind on a shared device. */
+  async archive(id: string): Promise<void> {
+    await this.once<void>(`/api/drafts/${encodeURIComponent(id)}`, { method: "DELETE" });
+    this.writeOutbox(id, []);
+  }
+
   async recent(): Promise<DraftListItem[]> {
     const body = await this.once<{ items?: DraftListItem[] }>("/api/drafts?recent=1", {});
     return Array.isArray(body?.items) ? body.items.filter((d) => !d.archived) : [];

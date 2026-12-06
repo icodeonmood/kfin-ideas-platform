@@ -2,15 +2,16 @@
 /**
  * Tell it's components (S-04, S-04B): C-PROMPT (keys, the round button, speaking, blocked, the notice, the English
  * copy), C-DRAFT-LOADER (the progress bar and its line), C-DRAFT-PANEL (the slots, "Your call", a failed part,
- * the readiness lines, Move to Review) and C-HIDDEN ("Show it" waits for a reason, then shows why, and "Hide it").
- * Copy from reference/copy/Compose.md and ComposeResume.md. Synthetic words only. (BLD-C120, C121, C124, C125)
+ * no Move to Review of its own since DEC-166) and C-HIDDEN ("Show it" waits for a reason, then shows why, and
+ * "Hide it"). Copy from reference/copy/Compose.md and ComposeResume.md. Synthetic words only. (BLD-C120, C121,
+ * C124, C125)
  */
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DraftLoader } from "@/components/compose/draft-loader";
-import { DraftPanel, READINESS, waitingLine, type PanelProps } from "@/components/compose/draft-panel";
+import { DraftPanel, waitingLine, type PanelProps } from "@/components/compose/draft-panel";
 import { HiddenDetails } from "@/components/compose/hidden";
 import { labelOnce } from "@/lib/compose/hidden";
 import { Prompt, PROMPT_COPY, type PromptProps } from "@/components/compose/prompt";
@@ -224,8 +225,6 @@ function panel(over: Partial<PanelProps> = {}, parts: Draft["parts"] | null = RE
   render(
     createElement(DraftPanel, {
       live,
-      readiness: "ready",
-      moveHref: "/share/d-1/check",
       hidden: null,
       onChangePart: async () => undefined,
       ...over,
@@ -234,16 +233,17 @@ function panel(over: Partial<PanelProps> = {}, parts: Draft["parts"] | null = RE
 }
 
 describe("C-DRAFT-PANEL (S-04, S-04B; BLD-C125)", () => {
-  it("S-04.empty/2 before any words: 'Your draft', 'Forms as you write', the waiting slots, Move to Review disabled", () => {
-    panel({ readiness: "more", moveHref: null }, null);
+  it("S-04.empty/2 before any words: 'Your draft', 'Forms as you write', the waiting slots, and no Move to Review (DEC-166)", () => {
+    panel({}, null);
     expect(host.querySelector("h2")!.textContent).toBe("Your draft");
     expect(host.querySelector('[role="status"]')!.textContent).toBe("Forms as you write");
     expect(host.textContent).toContain("Your title appears here");
     expect(host.textContent!.match(/Waiting for your words/g)).toHaveLength(4);
     for (const label of ["How often", "Who it affects", "What it’s worth", "Area"])
       expect(host.textContent).toContain(label);
-    expect(host.textContent).toContain("Your draft needs a little more first.");
-    expect(button("Move to Review")!.getAttribute("aria-disabled")).toBe("true");
+    // DEC-166 (BLD-C283): the first telling has no Move to Review and no readiness line; Tell it's bar has them.
+    expect(host.textContent).not.toContain("Your draft needs a little more first.");
+    expect(button("Move to Review")).toBeUndefined();
   });
 
   it("C-DRAFT-PANEL.states filled parts show their why and Change; the person's own reads 'Your call'; a failed one says so", () => {
@@ -264,18 +264,10 @@ describe("C-DRAFT-PANEL (S-04, S-04B; BLD-C125)", () => {
       "Change What it’s worth",
       "Change Area",
     ]);
-    expect(host.textContent).toContain("Looks right? Check the sorting and send it.");
-    const move = button("Move to Review") as unknown as HTMLAnchorElement;
-    expect(move.tagName).toBe("A");
-    expect(move.getAttribute("href")).toBe("/share/d-1/check");
-  });
-
-  it("S-04.rules/2 each disabled state has its line", () => {
-    for (const r of ["more", "working", "finishing"] as const) {
-      panel({ readiness: r });
-      expect(host.textContent).toContain(READINESS[r]);
-      expect(button("Move to Review")!.getAttribute("aria-disabled")).toBe("true");
-    }
+    // DEC-166 (BLD-C283): the panel has no footer; Move to Review and its line are in Tell it's bar.
+    expect(host.textContent).not.toContain("Looks right? Check the sorting and send it.");
+    expect(button("Move to Review")).toBeUndefined();
+    expect(host.querySelector("footer")).toBeNull();
   });
 
   it("V-FIELDS.tellit/7 Change opens the part in place; an empty value says 'Give it a few words.'", async () => {
@@ -311,7 +303,7 @@ describe("C-DRAFT-PANEL (S-04, S-04B; BLD-C125)", () => {
   });
 
   it("PhoneCompose.md the empty peek: 'Your draft' and 'Forms here as you write. Tap to see it.'", () => {
-    panel({ phone: true, readiness: "more", moveHref: null }, null);
+    panel({ phone: true }, null);
     expect(host.textContent).toContain("Forms here as you write. Tap to see it.");
   });
 });
