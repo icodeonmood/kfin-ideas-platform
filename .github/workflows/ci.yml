@@ -1,9 +1,11 @@
-# Rehearsal 8 (lane A, r9.1; throwaway branch a/rehearsal8-1, never landed). ci.yml only; journeys off.
+# Rehearsal 9 (lane A, r9.1; throwaway branch a/rehearsal9-1, never landed). ci.yml only; journeys off.
 # Each job checks out the r9.1 candidate itself (TO, the input `to` given at dispatch, exactly) and rehearses IT's upgrade to it on real Docker, in
-# production mode with the file steps: install FROM, upgrade to TO, roll back, upgrade again. r9.1 = r9 + BLD-C283 and
-# BLD-C284, the web app only. FROM is r8 (what IT runs), r9 (the demo) and r7. The r8 job is kept for the checks on the
+# production mode with the file steps: install FROM, upgrade to TO, roll back, upgrade again. r9.1 = r9 + BLD-C283 to C285
+# (the web app) + BLD-A268 (step 6 of the upgrade restarts the worker and the web app every time: --force-recreate). FROM is r8 (what IT runs), r9 (the demo) and r7. The r8 job is kept for the checks on the
 # running stack: texts that r8 leaves readable, the two one-time jobs, IT's reads, a wrong key, the restore drill, and the
-# assistant switched on against a stand-in for the model on the job's own network (no key, no call outside). Made-up data only.
+# assistant switched on against a stand-in for the model on the job's own network (no key, no call outside). The r9 job
+# is held (KEEP=1 only, none of the r8 job's checks) for BLD-A268's: each upgrade recreated the worker and reported its
+# start sweep, and each one-time job still has exactly one audit row. Made-up data only.
 name: ci
 
 on:
@@ -28,16 +30,16 @@ jobs:
     uses: ./.github/workflows/journeys.yml
 
   gates:
-    name: "rehearse ${{ matrix.from }} -> r9.1 (prod)${{ matrix.keep == 1 && ', kept, drill' || '' }}"
+    name: "rehearse ${{ matrix.from }} -> r9.1 (prod)${{ matrix.keep == 1 && ', kept, drill' || (matrix.hold == 1 && ', held' || '') }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { from: launch-2026-11-20-r8, keep: 1 }
-          - { from: launch-2026-11-20-r9, keep: 0 }
-          - { from: launch-2026-11-20-r7, keep: 0 }
+          - { from: launch-2026-11-20-r8, keep: 1, hold: 0 }
+          - { from: launch-2026-11-20-r9, keep: 0, hold: 1 }
+          - { from: launch-2026-11-20-r7, keep: 0, hold: 0 }
     defaults:
       run:
         shell: bash   # -eo pipefail
@@ -70,10 +72,11 @@ jobs:
           echo "migrations TO has that FROM lacks: $(LC_ALL=C comm -13 <(git ls-tree --name-only '${{ matrix.from }}' db/migrations/ | sort) <(git ls-tree --name-only HEAD db/migrations/ | sort) | grep -c . || true)"
           git cat-file -e "HEAD:$OUTCOMES" 2>/dev/null && echo "TO carries $OUTCOMES" || echo "TO does not carry $OUTCOMES"
           [[ -z "$(git status --porcelain)" ]] && echo "checkout clean"
-          # r9.1 is the web app only: the worker, the database and the stack files are r9's.
+          # r9.1 is the web app, plus one flag in the upgrade script and its test (BLD-A268): the worker's code, the database
+          # and the stack files are r9's.
           echo "r9 -> TO, files changed: $(git diff --name-only launch-2026-11-20-r9 HEAD | wc -l)"
-          echo "  outside the web app (services db infra agents seed Makefile): $(git diff --name-only launch-2026-11-20-r9 HEAD -- services db infra agents seed Makefile | wc -l)"
-          git diff --name-only launch-2026-11-20-r9 HEAD -- services db infra agents seed Makefile
+          echo "  outside the web app (services db infra agents seed scripts Makefile): $(git diff --name-only launch-2026-11-20-r9 HEAD -- services db infra agents seed scripts Makefile | wc -l)"
+          git diff --name-only launch-2026-11-20-r9 HEAD -- services db infra agents seed scripts Makefile
 
       - name: "The made-up texts, the stand-in for the model, and IT's reads"
         run: |
@@ -361,7 +364,7 @@ jobs:
             PLANT=$!
           fi
           make .env   # the dev env file, as the usual gates make it (gitignored, so the checkout stays clean)
-          KEEP=${{ matrix.keep }} make uat-rehearsal-upgrade FROM=${{ matrix.from }} REHEARSE_APP_ENV=prod 2>&1 \
+          KEEP=$(( ${{ matrix.keep }} | ${{ matrix.hold }} )) make uat-rehearsal-upgrade FROM=${{ matrix.from }} REHEARSE_APP_ENV=prod 2>&1 \
             | tee "$RUNNER_TEMP/rehearsal.log"
           wait "$CHOWN"
           if [[ -n "$PLANT" ]]; then
@@ -696,6 +699,53 @@ jobs:
           echo "the assistant on (kept r8 job): $([[ $rc -eq 0 ]] && echo PASS || echo FAILED)" >> "$GITHUB_STEP_SUMMARY"
           exit $rc
 
+      - name: "BLD-A268: each upgrade's step 6 recreated the worker and reported its start sweep within 120 s"
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -I - "$RUNNER_TEMP/rehearsal.log" "${{ matrix.from }}" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import re, sys
+          lines = open(sys.argv[1], errors="replace").read().splitlines()
+          # Step 6 of an upgrade ("== 6/8 Restart"; the rollback's is "== 6/8 Start"), up to the next step or phase.
+          parts, cur = [], None
+          for l in lines:
+              if l.startswith("== 6/8 Restart "):
+                  cur = []; parts.append(cur); continue
+              if cur is not None and (l.startswith("== ") or l.startswith("######## ")):
+                  cur = None
+              if cur is not None:
+                  cur.append(l)
+          ok = len(parts) == 2   # the upgrade and the upgrade again
+          for name, part in zip(("upgrade", "upgrade again"), parts):
+              made = any(re.search(r"kfin-ideas-uat-rehearsal-worker-1\s+Recreated?\b", l) for l in part)
+              left = any(re.search(r"kfin-ideas-uat-rehearsal-worker-1\s+Running\b", l) for l in part)
+              sweep = [l for l in part if l.startswith("file checks: ")]
+              good = made and not left and len(sweep) == 1 and re.fullmatch(
+                  r"file checks: \d+ files back to waiting for the personal-data check \(none opened\)", sweep[0]) is not None
+              ok &= good
+              print(f"{name}, step 6: worker {'recreated' if made else 'NOT recreated'}{' (left running)' if left else ''}; "
+                    f"{sweep[0] if sweep else 'no file checks line'}: {'ok' if good else 'FAILED'}")
+          late = [l for l in lines if l.startswith("file checks: ") and ("did not report" in l or "part-way" in l)]
+          ok &= not late
+          print(f"upgrades' step 6 seen: {len(parts)} (2 wanted); a sweep not reported in time: {len(late)}")
+          print(f"BLD-A268 restarts (${{ matrix.from }}): {'PASS' if ok else 'FAILED'}\n")
+          sys.exit(0 if ok else 1)
+          PY
+
+      - name: "BLD-A268, the held r9 stack: each one-time job has exactly one audit row (no restart ran either again)"
+        if: ${{ !cancelled() && matrix.hold == 1 }}
+        run: |
+          q() { docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -tAqc "$1"; }
+          ok=1
+          for e in job:hide.names_backfill:r9 job:hide.rehidden_sweep; do
+            n="$(q "SELECT count(*) FROM audit_log WHERE entity = '$e'")"
+            [[ "$n" == 1 ]] || ok=0
+            echo "audit rows for $e: $n (1 wanted)"
+          done
+          echo "jobs (type, state, attempts):"; q "SELECT type, state, attempts FROM jobs WHERE type IN ('hide.names_backfill', 'hide.rehidden_sweep') ORDER BY type"
+          echo "the worker's container started at: $(docker inspect --format '{{.State.StartedAt}}' kfin-ideas-uat-rehearsal-worker-1)"
+          echo "one-time jobs on the held r9 stack: $([[ $ok == 1 ]] && echo PASS || echo FAILED)" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ $ok == 1 ]]
+
       - name: "The worker's start lines, for every start, and when the two one-time jobs ran"
         if: ${{ !cancelled() }}
         run: |
@@ -716,7 +766,8 @@ jobs:
               ("hide.rehidden_swept", "the sweep finished"): [0, 1, 0, 1] + ([0, 0, 1, 0] if kept else []),
           }
           if sys.argv[3] == "launch-2026-11-20-r9":
-              # r9's own install runs both jobs once on its empty database; r9.1 has r9's worker, and the rollback
+              # r9's own install runs both jobs once on its empty database; r9.1 has r9's worker (each upgrade recreates it,
+              # BLD-A268), and the rollback
               # restores a database that has had them, so no later start queues either.
               WANTED = {k: [1, 0, 0, 0] for k in WANTED}
           STARTS = 8 if kept else 4
@@ -751,7 +802,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rehearsal8-${{ matrix.from }}
+          name: rehearsal9-${{ matrix.from }}
           path: |
             ${{ runner.temp }}/rehearsal.log
             ${{ runner.temp }}/drill-1.log
