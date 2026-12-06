@@ -13,8 +13,9 @@
  * Voice is on at launch (DEC-108); the "By voice" variation is still left out on S-04, as are the S1 and S2
  * experiments and the phone layouts (V-ACC), apart from v6's one look at the phone's dock and v7's at Home's hint.
  * v7 is Home's mic (WF-02, BLD-C220): a tone for a microphone, which CI's fake speech route hears as its sample.
- * Since BLD-C284 the note waits in Home's box after Stop and Continue takes it on; v7c sends while still recording,
- * and v7d does the same with "Add to your draft" on Tell it.
+ * Since DEC-169 (BLD-C286) nothing shows in the box while recording and there is no send: after Stop the note is
+ * typed up in English into the box, to change; Continue takes it on from Home, and v7d adds it with "Add to your
+ * draft" on Tell it. Sending while recording (BLD-C284, once v7c) is gone.
  * Walk items of 20 Nov: v4 and v5 are the "+" in the prompt box (DEC-124, WF-01) on Home, Share a problem and the
  * draft page; v6 is the Capture first draft page (DEC-125, WF-04), which switches `ai.all` off on the admin page and
  * always back on. Since DEC-166 (BLD-C283) Move to Review is never on the first telling, and on the draft page it is
@@ -78,9 +79,7 @@ const CAPTURE = fresh(1600, "Capturefirst");
 const HOME_VOICE = fresh(1800, "Homevoice");
 const FILE_WAIT = fresh(1900, "Filewait");
 const HOME_HINT = fresh(1500, "Homehint");
-/** v7c: sends while still recording (BLD-C284). */
-const VOICE_SEND = fresh(300, "Voicesend");
-/** v7d: adds to their draft while still recording on Tell it (BLD-C284). */
+/** v7d: speaks a detail on Tell it, then adds it to their draft (BLD-C286). */
 const VOICE_ADD = fresh(1200, "Voiceadd");
 /** v9: clears a draft from Tell it's bar (BLD-C283). */
 const CLEARER = fresh(400, "Cleardraft");
@@ -932,6 +931,35 @@ async function toneMicrophone(page: Page): Promise<void> {
   });
 }
 
+/** Since DEC-169 nothing shows in the box while recording, so the fake route has heard HEARD once Stop's clock
+ * ("Stop, 0:07"; the time is shown, not read) is past its 5 seconds, with room for audio still on its way. */
+async function heardEnough(stop: Locator): Promise<void> {
+  await expect(stop).toHaveText(/^Stop, 0:(?:0[7-9]|[1-5]\d)$/, { timeout: 30_000 });
+}
+
+/** What the row's status line says from now on (C-PROMPT.voice, DEC-169), kept as it changes: the fake route types a
+ * note up in moments, so "Typing it up in English…" can be gone before a look at the screen would find it. */
+async function statusSaid(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const w = window as Window & { journeySaid?: string[] };
+    const said: string[] = [];
+    w.journeySaid = said;
+    const read = () => {
+      for (const el of Array.from(document.querySelectorAll('[role="status"]'))) {
+        const text = (el.textContent ?? "").trim();
+        if (text && !said.includes(text)) said.push(text);
+      }
+    };
+    read();
+    new MutationObserver(read).observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+  });
+  return () => page.evaluate(() => (window as Window & { journeySaid?: string[] }).journeySaid ?? []);
+}
+
 /** axe without the reflow check's 320 px resize, for a state a resize would end: Home's box crosses its phone layout
  * at 640 px (compose.tsx `useIsPhone`) and would remount mid-recording. The same tags and bar as e2e/helpers. */
 async function axeInPlace(page: Page): Promise<void> {
@@ -1009,8 +1037,8 @@ async function homeBox(page: Page): Promise<{ hint: Rect; plus: Rect; round: Rec
 step(
   "J-SHARE/v7",
   "S-04B",
-  'Home\'s mic: the round button in the empty box, its hint over it on arrival and clear of the "+" on a phone; a tap makes the draft once, Stop leaves the note in the box to change, and Continue takes it to Share a problem',
-  { needs: ["S-03", "C-PROMPT.voice", "L-DRAFT.voice", "S-04B", "BLD-C220", "BLD-C284"] },
+  'Home\'s mic: the round button in the empty box, its hint over it on arrival and clear of the "+" on a phone; a tap makes the draft once; while recording only Stop and its clock, the box empty; after Stop the note is typed up in English into the box to change, and Continue takes it to Share a problem',
+  { needs: ["S-03", "C-PROMPT.voice", "L-DRAFT.voice", "S-04B", "BLD-C220", "BLD-C284", "BLD-C286"] },
   async ({ page }, info) => {
     info.setTimeout(120_000); // about 5 seconds of tone for the fake route to hear, then the note is finished
     await toneMicrophone(page);
@@ -1055,24 +1083,36 @@ step(
     await page.setViewportSize({ width: 1440, height: 900 });
     await expectNoSeriousAxeIssues(page);
 
-    // A tap makes Home's draft, before any audio, and records (C-PROMPT.voice). While recording (BLD-C284) the
-    // row has "Stop" on its left, its running time beside it not read, and no mic.
+    // A tap makes Home's draft, before any audio, and records (C-PROMPT.voice). While recording (BLD-C284, DEC-169)
+    // the row is the recording bar only: "Stop" with its running time, not read, and "Listening. Up to 3 minutes.";
+    // no mic, no "+" and no send, and the box stays empty and can't be typed in.
+    const said = await statusSaid(page);
     await round.click();
     const stop = page.getByRole("button", { name: "Stop", exact: true });
     await expect(stop).toBeVisible();
     await expect(stop).not.toHaveAttribute("aria-pressed");
     await expect(page.getByRole("button", { name: "Speak instead" })).toHaveCount(0);
-    await expect(page.getByText("Listening. Up to 3 minutes.")).toBeVisible();
+    await expect(page.getByText("Listening. Up to 3 minutes.").first()).toBeVisible();
+    const send = page
+      .getByRole("button", { name: "Continue to Share a problem" })
+      .or(page.getByRole("link", { name: "Continue to Share a problem" }));
+    await expect(send).toHaveCount(0);
+    await expect(page.locator(".hm-prompt").getByRole("button", { name: PLUS })).toHaveCount(0);
+    await expect(box).toHaveValue("");
+    await expect(box).not.toBeEditable();
     await axeInPlace(page);
-    // About 5 seconds of tone is heard as HEARD, and what is heard comes into the box.
-    await expect(box).toHaveValue(new RegExp(esc(HEARD)), { timeout: 30_000 });
+    // About 5 seconds of tone is heard as HEARD; nothing of it shows until Stop.
+    await heardEnough(stop);
+    await expect(box).toHaveValue("");
     await stop.click();
 
-    // BLD-C284: the finished note waits in Home's box, editable, with the small mic back; Home stays.
+    // DEC-169: "Typing it up in English…", then the note lands in Home's box in English, editable, with the small mic
+    // back; Home stays (BLD-C284).
+    await expect(box).toHaveValue(new RegExp(esc(HEARD)), { timeout: 30_000 });
+    expect(await said(), "the row said it was typing the note up").toContain("Typing it up in English…");
     await expect(page.getByRole("button", { name: "Speak instead" })).toBeVisible({ timeout: 30_000 });
     await expect(stop).toHaveCount(0);
     await expect(box).toBeEditable();
-    await expect(box).toHaveValue(new RegExp(esc(HEARD)));
     expect(new URL(page.url()).pathname, "Stop leaves the note on Home").toBe("/home");
     await axeInPlace(page);
 
@@ -1221,45 +1261,12 @@ step(
 );
 
 step(
-  "J-SHARE/v7c",
-  "S-03",
-  "Home's mic, sending while recording: the send is on beside Stop, stops the recording, waits for the note and opens Share a problem with it, from the one draft",
-  { needs: ["S-03", "C-PROMPT.voice", "L-DRAFT.voice", "S-04B", "BLD-C284"] },
-  async ({ page }, info) => {
-    info.setTimeout(120_000); // about 5 seconds of tone for the fake route to hear, then the note is finished
-    await toneMicrophone(page);
-    const made: string[] = [];
-    page.on("request", (r) => {
-      if (r.method() === "POST" && new URL(r.url()).pathname === "/api/drafts") made.push(r.url());
-    });
-    await signInAsFresh(page, VOICE_SEND);
-    await page.goto("/home");
-    const box = page.getByRole("textbox", { name: "Say it in your own words" });
-    await expect(box).toHaveValue("");
-    await page.getByRole("button", { name: "Tap to start speaking", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
-    // BLD-C284: while recording the send is on, on the right, named as it is with words.
-    const send = page.getByRole("button", { name: "Continue to Share a problem" });
-    await expect(send).toBeVisible();
-    await expect(send).not.toHaveAttribute("aria-disabled");
-    await expect(box).toHaveValue(new RegExp(esc(HEARD)), { timeout: 30_000 });
-    await send.click();
-
-    // It stops, waits for the note, then sends: Share a problem opens with the heard words as the draft's message.
-    await page.waitForURL(/\/share\/[0-9a-f-]{36}$/, { timeout: 30_000 });
-    await expect(page.getByText(HEARD).first()).toBeVisible();
-    expect(made, "Home makes one draft").toHaveLength(1);
-    await expectNoSeriousAxeIssues(page);
-  },
-);
-
-step(
   "J-SHARE/v7d",
   "S-04B",
-  'Tell it\'s mic, sending while recording: "Add to your draft" is on beside Stop, stops the recording, waits for the note and adds it to the draft as one message',
-  { needs: ["S-04B", "C-PROMPT.voice", "L-DRAFT.voice", "BLD-C284"] },
+  'Tell it\'s mic: no "Add to your draft" while recording; after Stop the note is typed up in English into the box, to change, and "Add to your draft" adds it to the draft as one message',
+  { needs: ["S-04B", "C-PROMPT.voice", "L-DRAFT.voice", "BLD-C284", "BLD-C286"] },
   async ({ page }, info) => {
-    info.setTimeout(120_000); // the first run of the draft, then about 5 seconds of tone and the note
+    info.setTimeout(120_000); // the first run of the draft, then about 7 seconds of tone and the note
     await toneMicrophone(page);
     const words =
       "Investors call the branch twice about a failed SIP debit because the message gives only a code.";
@@ -1281,19 +1288,30 @@ step(
       }
     });
 
-    // The small mic records; while it does, the send is on beside Stop, named as with typed words (BLD-C284).
+    // The small mic records (DEC-169): the recording bar only, no "Add to your draft", the box empty and read-only.
     const box = page.getByRole("textbox", {
       name: "Add a detail, like how often it happens or what you tried",
     });
+    const said = await statusSaid(page);
     await page.getByRole("button", { name: "Speak instead" }).click();
-    await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+    const stop = page.getByRole("button", { name: "Stop", exact: true });
+    await expect(stop).toBeVisible();
     const add = page.getByRole("button", { name: "Add to your draft" });
-    await expect(add).toBeVisible();
-    await expect(add).not.toHaveAttribute("aria-disabled");
+    await expect(add).toHaveCount(0);
+    await expect(box).toHaveValue("");
+    await expect(box).not.toBeEditable();
+    await heardEnough(stop);
+    await stop.click();
+
+    // "Typing it up in English…", then the note in the box, editable, and nothing sent until the person sends it.
     await expect(box).toHaveValue(new RegExp(esc(HEARD)), { timeout: 30_000 });
+    expect(await said(), "the row said it was typing the note up").toContain("Typing it up in English…");
+    await expect(box).toBeEditable();
+    expect(added, "nothing is added before the person sends it").toHaveLength(0);
+    await expect(add).toBeVisible();
     await add.click();
 
-    // It stops, waits for the note, then adds it: one message with the heard words, the box empty, still Tell it.
+    // One message with the heard words, the box empty, still Tell it.
     await expect(box).toHaveValue("", { timeout: 30_000 });
     await expect(page.getByText(HEARD).first()).toBeVisible();
     expect(added, "one message added to the draft").toHaveLength(1);
