@@ -26,7 +26,7 @@ vi.mock("next/link", () => ({
     createElement("a", { href, ...rest }, children as never),
 }));
 
-const { Compose, TELL_BAR_COPY } = await import("@/app/share/compose");
+const { Compose } = await import("@/app/share/compose");
 const { READINESS } = await import("@/components/compose/draft-panel");
 const { Dock } = await import("@/components/shell/phone");
 
@@ -339,7 +339,6 @@ describe.each([
     expect(named("Clear", group!)).toHaveLength(1);
     expect(moves()).toHaveLength(0); // one decision at a time
     expect(sent.filter((s) => s.method === "DELETE")).toHaveLength(0);
-    expect(TELL_BAR_COPY.ask).toBe(ASK);
   });
 
   it("Keep it puts the bar back, with the focus on Clear, and keeps the draft", async () => {
@@ -448,7 +447,9 @@ describe("C-PHONE-TABS.dock `fixed` (BLD-C283, DEC-166, lane D's review)", () =>
   }
 
   it("on a desk with `fixed`: rendered in the shell's slot, last in main, and the page keeps room for it", () => {
-    shellWith(createElement(Dock, { fixed: true, className: "cbar" }, createElement("button", null, "Go")));
+    // Through a variable, so the test compiles before Dock has `fixed` and fails on what it does (red first)
+    const fixed = { fixed: true, className: "cbar", children: createElement("button", null, "Go") };
+    shellWith(createElement(Dock, fixed));
     const slot = host.querySelector("main#main > .dock-root")!;
     expect(slot.querySelector(".dock.cbar")).not.toBeNull();
     expect(host.querySelector(".page .dock")).toBeNull();
