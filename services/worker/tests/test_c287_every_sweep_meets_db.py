@@ -124,27 +124,24 @@ def test_bld_c287_hide_it_leaves_a_text_with_a_shown_part_as_it_was_also_where_a
     db = hdb
     uid, code = person(db)
     iid = idea(db, code, shared=True)
-    words = f"{_texts()[0]} Gomathi pandey dhruv rang."
+    # A name in lower case is hidden only in a sentence that holds a detail, so the second sentence has the folio too
+    # (CI run 47702720143 failed this setup when it had none).
+    first = _texts()[0]
+    folio = first.split("folio ")[1].split(" ")[0]
+    words = f"{first} Gomathi pandey dhruv folio {folio} rang."
     second = words.index("Gomathi pandey", 1)
     mid, _ = message(db, iid, uid, words, seq=2)
     rows = {int(d["span_start"]): d for d in details_for(db, iid, "message", mid) if d["kind"] == "name"}
-    assert sorted(rows) == [0, second]  # the rules hid "Gomathi pandey" at both places
+    assert sorted(rows) == [0, second]  # the rules hid "Gomathi pandey" at both places: the setup holds
     show(db, iid, str(rows[second]["id"]), reason=REASON, by=uid)  # the person shows the second only
     hid = _shown_then(db, iid, uid, monkeypatch)
     then, then_spans = masked_message(db, mid), _spans(db, iid, "message", mid)
     assert (0, 14, "name", "patterns", "hidden") in then_spans  # the first place of the value meets this
     assert (second, second + 14, "name", "patterns", "shown") in then_spans  # and the second meets this
+    assert "dhruv" in then
 
     hide_again(db, iid, hid, by=uid)
     pressed, pressed_spans = masked_message(db, mid), _spans(db, iid, "message", mid)
-    assert (
-        second,
-        second + 14,
-        "name",
-        "patterns",
-        "shown",
-    ) in pressed_spans  # still shown, as the person chose
-    assert (pressed, pressed_spans) == (
-        then,
-        then_spans,
-    )  # nothing else changes until the text is saved again
+    # Still shown, as the person chose, and nothing else changes until the text is saved again.
+    assert (second, second + 14, "name", "patterns", "shown") in pressed_spans
+    assert (pressed, pressed_spans) == (then, then_spans)
