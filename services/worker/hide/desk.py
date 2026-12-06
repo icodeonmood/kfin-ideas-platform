@@ -397,8 +397,8 @@ def _sweep_places(
 ) -> list[dict[str, Any]] | None:
     """A detail for each new place of `value` in what a person typed. Returns the text's details to make its masked copy from,
     None when nothing changed. `read`: `links` for an address. `typer`: who typed the words, when they are kept: where a
-    place of a value the desk hid meets a detail already there, the text is read again as its next save reads it
-    (`_meets`, BLD-C279)."""
+    place of the value meets a detail already there, the text is read again as its next save reads it (`_meets`, BLD-C279;
+    in every sweep since BLD-C287, "Hide it" and the agreed names included)."""
     details = details_for(conn, idea_uuid, source, source_id)
     flipped = False
 
@@ -420,7 +420,7 @@ def _sweep_places(
     taken = [(int(d["span_start"]), int(d["span_end"])) for d in details if d.get("span_start") is not None]
     places = read.value_places(words, value)
     new = [(s, e) for s, e in places if all(e <= a or s >= b for a, b in taken)]
-    met = _meets(details, places) if read is detect and typer and found_by == "reviewer" else []
+    met = _meets(details, places) if read is detect and typer else []
     for s, e in new + met:
         written = words[s:e] if read is detect else value  # an address writes it "Kiran%20Rao"
         details.append(_new_detail(conn, idea_uuid, source, source_id, s, e, kind, written, found_by))
@@ -433,7 +433,8 @@ def _meets(details: list[dict[str, Any]], places: list[tuple[int, int]]) -> list
     """The places of a value that meet a detail of the text, other than its own place and one inside a hidden detail, where
     nothing of it can be read (BLD-C279). The press used to leave them alone: "Gomathi pandey dhruv", where the rules hid
     "Gomathi pandey", kept "dhruv" readable when the desk hid "Pandey Dhruv", until the text was saved again. Each gets a
-    detail of the desk's value, then the text is read again as its next save reads it, which settles the two."""
+    detail of the value, then the text is read again as its next save reads it, which settles the two. Every sweep does
+    this: the desk's, "Hide it" and the agreed names (BLD-C287)."""
     spans = [
         (int(d["span_start"]), int(d["span_end"]), d["state"])
         for d in details
@@ -616,8 +617,9 @@ def _sweep_teamup(conn: Conn, idea_uuid: str, value: str, kind: str, found_by: s
         ]
         places = detect.value_places(words, value)
         new = [(s, e) for s, e in places if all(e <= a or s >= b for a, b in taken)]
-        # As in `_sweep_places` (BLD-C279). A draft's ask is kept under the draft, whose lock is taken only if it is free.
-        met = _meets(details, places) if found_by == "reviewer" else []
+        # As in `_sweep_places` (BLD-C279, BLD-C287). A draft's ask is kept under the draft, whose lock is taken only if
+        # it is free.
+        met = _meets(details, places)
         typer = _typer(conn, kept_under, source_id) if met else None
         if typer is None or (kept_under != idea_uuid and not try_lock(conn, kept_under)):
             met = []
