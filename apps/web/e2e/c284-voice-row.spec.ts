@@ -3,12 +3,13 @@ import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { expectNoSeriousAxeIssues, expectNoSidewaysScroll, resizeTo, signIn } from "./helpers";
 
 /**
- * BLD-C284 in the browser (the lead's ask, Sun 6 Dec 2026): while recording, the box's tool row reads "Stop" (with
- * its time) on the left and the screen's own send button on the right, on one line, each target at least 44px, with
- * no mic icon. On Home at the project's width and at 320, and on S-04 at a desk. The pictures are for lane D's look
- * review. A finished note needs a fake note from the speech service, which no e2e helper gives yet; the unit tests
- * (c284-voice-row, s03-home) and lane G's journey cover what follows Stop. Chromium's fake microphone, granted for
- * this file's own browser (as home-voice.spec.ts); a new synthetic person per run. Synthetic words only.
+ * BLD-C284 in the browser (the lead's ask, Sun 6 Dec 2026), as BLD-C286 (DEC-169) changes it: while recording, the
+ * box's tool row is the recording bar only: "Stop" (with its clock) on the left, then the listening line, on one
+ * line, Stop's target at least 44px; no send button, no mic icon and no "+". On Home at the project's width and at
+ * 320, and on S-04 at a desk. The pictures are for lane D's look review. A finished note needs a fake note from the
+ * speech service, which no e2e helper gives yet; the unit tests (c284-voice-row, c286-voice-english, s03-home) and
+ * lane G's journey cover what follows Stop. Chromium's fake microphone, granted for this file's own browser (as
+ * home-voice.spec.ts); a new synthetic person per run. Synthetic words only.
  */
 test.use({
   permissions: ["microphone"],
@@ -33,11 +34,11 @@ async function signInFresh(page: Page, tag: string) {
   });
 }
 
-/** Stop on the left and the send button on the right of the same row, both at least 44px. */
-async function expectOneRow(page: Page, send: string, where: string) {
+/** The recording bar only (BLD-C286): Stop on the left with the listening line beside it; no send, no mic, no "+". */
+async function expectRecordingBar(page: Page, send: string, where: string) {
   const foot = page.locator(".prompt .cfoot").first();
   const stop = foot.getByRole("button", { name: "Stop", exact: true });
-  const go = foot.getByRole("button", { name: send, exact: true });
+  const line = foot.locator(".cnt");
   await expect(stop, `${where}: Stop`).toBeVisible({ timeout: 15_000 });
   await expect(stop).toHaveText(/^Stop(, \d+:\d\d)?$/);
   // As shown, not only as written: no gap may land between the word and the comma (lane D's walk 7).
@@ -45,18 +46,27 @@ async function expectOneRow(page: Page, send: string, where: string) {
     await stop.evaluate((el) => (el as HTMLElement).innerText.trim()),
     `${where}: Stop's words as shown`,
   ).toMatch(/^Stop(, \d+:\d\d)?$/);
-  await expect(go, `${where}: ${send}`).toBeVisible();
-  await expect(go).not.toHaveAttribute("aria-disabled", "true");
-  await expect(foot.locator(".mic2"), `${where}: no mic icon while recording`).toHaveCount(0);
-  const [s, g] = [(await stop.boundingBox())!, (await go.boundingBox())!];
-  expect(s.x + s.width, `${where}: Stop left of ${send}`).toBeLessThan(g.x);
-  expect(Math.abs(s.y + s.height / 2 - (g.y + g.height / 2)), `${where}: on one line`).toBeLessThanOrEqual(4);
+  await expect(line, `${where}: the listening line`).toHaveText("Listening. Up to 3 minutes.");
+  await expect(
+    page.getByRole("button", { name: send, exact: true }),
+    `${where}: no ${send} while recording`,
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: send, exact: true }),
+    `${where}: no ${send} while recording`,
+  ).toHaveCount(0);
+  await expect(foot.locator(".sendw"), `${where}: no send while recording`).toHaveCount(0);
+  await expect(foot.locator(".mic2:not(.hid)"), `${where}: no mic icon while recording`).toHaveCount(0);
+  await expect(foot.locator(".attach-btn"), `${where}: no '+' while recording`).toHaveCount(0);
+  const [f, s, l] = [(await foot.boundingBox())!, (await stop.boundingBox())!, (await line.boundingBox())!];
+  expect(s.x - f.x, `${where}: Stop on the left`).toBeLessThanOrEqual(32);
+  expect(s.x + s.width, `${where}: the line after Stop`).toBeLessThanOrEqual(l.x);
+  expect(Math.abs(s.y + s.height / 2 - (l.y + l.height / 2)), `${where}: on one line`).toBeLessThanOrEqual(4);
   expect(s.height, `${where}: Stop's target`).toBeGreaterThanOrEqual(44);
   expect(s.width, `${where}: Stop's target`).toBeGreaterThanOrEqual(44);
-  expect(g.height, `${where}: the send target`).toBeGreaterThanOrEqual(44);
 }
 
-test("BLD-C284 Home: while recording, Stop on the left and Continue to Share a problem on the right; at 320 too; axe", async ({
+test("BLD-C284 BLD-C286 Home: while recording, the recording bar only, and no Continue; at 320 too; axe", async ({
   page,
 }, info) => {
   await signInFresh(page, "C284H");
@@ -66,15 +76,15 @@ test("BLD-C284 Home: while recording, Stop on the left and Continue to Share a p
   const home = page.url(); // Home's own address ("/" leads to /home)
   await tap.click();
   const name = isPhone(info) ? "home-360" : "home-desk";
-  await expectOneRow(page, "Continue to Share a problem", name);
-  await expect(page.getByText("Listening. Up to 3 minutes.").first()).toBeVisible();
+  await expectRecordingBar(page, "Continue to Share a problem", name);
+  // The picture before axe: its sideways-scroll check resizes the page and back.
+  await page.screenshot({ path: info.outputPath(`c286-recording-${name}.png`) });
   await expectNoSeriousAxeIssues(page);
-  await page.screenshot({ path: info.outputPath(`c284-recording-${name}.png`) });
   if (isPhone(info)) {
     await resizeTo(page, { width: 320, height: 640 });
-    await expectOneRow(page, "Continue to Share a problem", "home-320");
+    await expectRecordingBar(page, "Continue to Share a problem", "home-320");
+    await page.screenshot({ path: info.outputPath("c286-recording-home-320.png") });
     await expectNoSidewaysScroll(page);
-    await page.screenshot({ path: info.outputPath("c284-recording-home-320.png") });
   }
   await page.locator(".prompt .cfoot").first().getByRole("button", { name: "Stop", exact: true }).click();
   await expect(page.locator(".prompt .cfoot .vstop")).toHaveCount(0, { timeout: 15_000 });
@@ -82,14 +92,14 @@ test("BLD-C284 Home: while recording, Stop on the left and Continue to Share a p
   expect(page.url(), "Stop sends nothing: Home stays").toBe(home);
 });
 
-test("BLD-C284 S-04 at a desk: while recording, Stop on the left and Start my draft on the right", async ({
+test("BLD-C284 BLD-C286 S-04 at a desk: while recording, the recording bar only, and no Start my draft", async ({
   page,
 }, info) => {
   test.skip(isPhone(info), "a phone's S-04 may listen in the dock (S3); Home covers the phone's row");
   await signInFresh(page, "C284S");
   await page.goto("/share?new=1");
   await page.getByRole("button", { name: "Tap to start speaking", exact: true }).click();
-  await expectOneRow(page, "Start my draft", "s04-desk");
+  await expectRecordingBar(page, "Start my draft", "s04-desk");
+  await page.screenshot({ path: info.outputPath("c286-recording-s04-desk.png") });
   await expectNoSeriousAxeIssues(page);
-  await page.screenshot({ path: info.outputPath("c284-recording-s04-desk.png") });
 });

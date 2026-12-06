@@ -611,6 +611,32 @@ describe("S3 Voice first on a phone's S-04 (PhoneCompose.md simulatorS3=Voice fi
     });
   });
 
+  it("BLD-C286 (DEC-169): the dock's Stop runs its clock from 0:00; after Stop the dock says 'Typing it up in English…' over a quiet bar, said once by the box's status", async () => {
+    phone = true;
+    micState = "granted";
+    await mount({ draftId: null, flags: VOICE_FIRST });
+    act(() => setVoice({ status: "recording", seconds: 0, maxSeconds: 180, text: "", spans: [] }));
+    await settle();
+    expect(button("Stop, 0:00"), "the clock from the start, before any words").toBeTruthy();
+    expect(host.querySelector(".vdock .stopb .vtime")!.getAttribute("aria-hidden")).toBe("true");
+    act(() => setVoice({ status: "recording", seconds: 61, maxSeconds: 180, text: "", spans: [] }));
+    await settle();
+    expect(button("Stop, 1:01")).toBeTruthy();
+    expect(host.querySelector("textarea")!.value, "no words in the box while recording").toBe("");
+    await act(async () => button("Stop, 1:01")!.click());
+    expect(v.stop).toHaveBeenCalledTimes(1);
+
+    act(() => setVoice({ status: "sending", seconds: 61, text: "", spans: [] }));
+    await settle();
+    expect(host.querySelector(".vdock.typing .vtyping")!.textContent).toBe("Typing it up in English…");
+    expect(host.querySelector(".vdock.typing .vbar")!.getAttribute("aria-hidden")).toBe("true");
+    expect(button("Type instead"), "nothing to press while it is typed up").toBeUndefined();
+    expect(host.querySelector(".vdock .stopb")).toBeNull();
+    expect(host.querySelector(".cdock .send"), "no send while it is typed up").toBeNull();
+    expect(host.querySelector('.cfoot > [role="status"].vh')?.textContent).toBe("Typing it up in English…");
+    expect(host.querySelectorAll(".vdock [role='status'], .vdock [aria-live]")).toHaveLength(0); // said once
+  });
+
   it("no mic permission yet: the phone starts with typing, exactly as the default does", async () => {
     phone = true;
     for (const state of ["prompt", "denied", "throws"] as const) {

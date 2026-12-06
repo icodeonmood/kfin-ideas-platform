@@ -183,6 +183,7 @@ def test_BLD_C177_L_DRAFT_voice_all_four_calls_pass_through_the_workers_paths_ag
     assert sum(1 for m in fake.received if "audio" in m) == 3
     # One socket per call; every refusal with speech.hosted off reached no network entry point.
     assert [p.split("?")[0] for p in fake.paths] == ["/text-to-speech/ws", "/speech-to-text/ws"]
+    assert "mode=translate" in fake.paths[1]  # a draft's note is heard in English (DEC-169, BLD-C286)
     translate = [json.loads(r.content) for r in rest if r.url.path == "/translate"]
     assert translate and all(t["model"] == "mayura:v1" and t["mode"] == "code-mixed" for t in translate)
     assert "speaker_gender" not in translate[-1]

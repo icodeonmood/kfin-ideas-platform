@@ -122,7 +122,7 @@ def started(conn: Any) -> str:
     return str(drafts.start(conn, idea_uuid=IDEA, by_code=ME, user_id="u-1")["id"])
 
 
-def test_BLD_C112_a_note_streams_and_ends_with_own_words_masked_copy_and_english(env: dict[str, Any]) -> None:
+def test_BLD_C112_a_note_streams_and_ends_with_own_words_and_a_masked_copy(env: dict[str, Any]) -> None:
     conn = env["conn"]
     body = drafts.start(conn, idea_uuid=IDEA, by_code=ME, user_id="u-1")
     assert body["encoding"] == "pcm_s16le" and body["sample_rate"] == 16000 and body["max_seconds"] == 180
@@ -134,8 +134,8 @@ def test_BLD_C112_a_note_streams_and_ends_with_own_words_masked_copy_and_english
     assert first["spans"] == [{"start": 13, "end": 23, "kind": "pan"}]
     done = drafts.end(conn, sid, idea_uuid=IDEA, by_code=ME)
     assert done["state"] == "done" and done["text"] == f"Investor PAN {PAN} redemption stuck"
-    assert done["text_en"] == "Investor PAN PAN ••••4F redemption stuck"  # masked again as it returns
-    assert done["text_en_label"] == "Typed up in English" and done["hidden_count"] == 1
+    # DEC-169 (BLD-C286): Sarvam hears a draft's note in English, so no English copy is made and nothing is translated
+    assert done["text_en"] is None and done["translated"] is False and done["hidden_count"] == 1
     row = MemStore.rows[sid]
     assert (
         decrypt_bytes(row["own_words_sealed"], f"voice_streams.own_words:{sid}", kind="vault").decode()
@@ -155,9 +155,8 @@ def test_BLD_C112_voice_to_message_hands_the_note_over_once(env: dict[str, Any])
     msg = drafts.voice_to_message(conn, sid, idea_uuid=IDEA, by_code=ME)
     assert msg is not None and msg.via == "voice" and msg.stream_id == sid
     assert (
-        PAN in msg.text and PAN not in msg.text_masked and msg.text_en is not None and PAN not in msg.text_en
+        PAN in msg.text and PAN not in msg.text_masked and msg.text_en is None  # no copy (DEC-169, BLD-C286)
     )
-    assert msg.text_en_label == "Typed up in English"
     assert MemStore.rows[sid]["own_words_sealed"] is None  # the held copies went with the hand-over
     assert drafts.voice_to_message(conn, sid, idea_uuid=IDEA, by_code=ME) is None
     assert drafts.status(conn, sid, idea_uuid=IDEA, by_code=ME)["state"] == "handed"
@@ -287,71 +286,112 @@ def test_BLD_C112_a_stream_lost_to_a_restart_says_so(env: dict[str, Any]) -> Non
     assert (exc.value.status, exc.value.code) == (410, "stream_lost")
 
 
-@pytest.mark.parametrize(
-    ("choice", "gender"), [("she", "Female"), ("he", "Male"), ("they", None), (None, None)]
-)
-def test_BLD_C112_through_sarvam_the_translation_follows_the_persons_choice(
-    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, choice: str | None, gender: str | None
+def test_BLD_C286_DEC_169_L_DRAFT_voice_through_sarvam_a_drafts_note_is_heard_in_english_and_nothing_is_translated(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, captured_logs: io.StringIO
 ) -> None:
     configure(monkeypatch, SPEECH_MODE="sarvam")
-    env["refer"]["value"] = choice
     sent: list[httpx.Request] = []
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        sent.append(request)
-        return httpx.Response(
-            200, json={"translated_text": "The SIP form is typed twice.", "source_language_code": "hi-IN"}
-        )
-
-    monkeypatch.setattr(sarvam, "_transport", httpx.MockTransport(handle))
+    monkeypatch.setattr(
+        sarvam, "_transport", httpx.MockTransport(lambda r: sent.append(r) or httpx.Response(500))
+    )
     conn = env["conn"]
-    with ws_server(monkeypatch, FakeSarvamWs(heard="SIP form do baar type hota hai")) as fake:
+    english = f"The investor PAN {PAN} is typed twice."  # what translate mode hands back (synthetic)
+    with ws_server(monkeypatch, FakeSarvamWs(heard=english)) as fake:
         sid = started(conn)
         drafts.chunk(conn, sid, idea_uuid=IDEA, by_code=ME, seq=0, data=SECOND)
         drafts.chunk(conn, sid, idea_uuid=IDEA, by_code=ME, seq=1, data=SECOND)
         done = drafts.end(conn, sid, idea_uuid=IDEA, by_code=ME)
     assert bytes(fake.audio) == SECOND * 2  # relayed as is
-    assert (
-        done["text"] == "SIP form do baar type hota hai"
-        and done["lang"] == "hi-IN"
-        and done["language"] == "Hindi"
-    )
-    assert done["text_en"] == "The SIP form is typed twice." and done["translated"] is True
-    body = httpx.Request("POST", "/", content=sent[0].content).read()
-    import json
-
-    sent_body = json.loads(body)
-    assert sent_body["source_language_code"] == "hi-IN" and sent_body["mode"] == "code-mixed"
-    assert sent_body.get("speaker_gender") == gender
+    assert len(fake.paths) == 1 and "mode=translate" in fake.paths[0] and "mode=codemix" not in fake.paths[0]
+    # What Sarvam heard is the person's words, in English; the language they spoke is kept for the summary.
+    assert (done["text"], done["lang"], done["language"]) == (english, "hi-IN", "Hindi")
     assert done["summary"] == "Voice message, 2 seconds, in Hindi"
-    assert [c["call"] for c in conn.calls] == ["stt_stream", "translate"]
-    assert conn.calls[0]["seconds"] == 2.0
+    assert (done["text_en"], done["translated"], done["translation_failure"]) == (None, False, None)
+    assert sent == []  # no text went to any service: no mayura call, no copy
+    assert [c["call"] for c in conn.calls] == ["stt_stream"] and conn.calls[0]["seconds"] == 2.0
+    # Non-negotiables 2 and 4 hold in translate mode (DEC-108, DEC-103): the English words are masked as they
+    # return, the masked copy is the only one kept for anyone else, and the unmasked words are sealed with the vault
+    # key for the person alone.
+    assert done["spans"] == [{"start": 17, "end": 27, "kind": "pan"}] and done["hidden_count"] == 1
+    row = MemStore.rows[sid]
+    masked = decrypt_json(row["masked_encrypted"], f"voice_streams.masked:{sid}")["text"]
+    assert masked == "The investor PAN PAN ••••4F is typed twice."
+    sealed = decrypt_bytes(row["own_words_sealed"], f"voice_streams.own_words:{sid}", kind="vault").decode()
+    assert sealed == english
+    with pytest.raises(drafts.VoiceRefused) as other:
+        drafts.status(conn, sid, idea_uuid=IDEA, by_code="CTR-other")  # anyone else: not found
+    assert other.value.status == 404
+    msg = drafts.voice_to_message(conn, sid, idea_uuid=IDEA, by_code=ME)
+    assert msg is not None and msg.text == english and PAN not in msg.text_masked and msg.text_en is None
+    assert PAN not in captured_logs.getvalue() and "typed twice" not in captured_logs.getvalue()
 
 
-def test_BLD_C112_a_failed_translation_keeps_the_persons_words(
+def test_BLD_C286_DEC_169_P20_a_drafts_note_in_another_language_never_reaches_the_english_copy_or_mayura(
     env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(*a: Any, **k: Any) -> Any:
-        raise sarvam.SarvamFailed("hosted_503")
+    """P20 (lane F, r9.1): the English copy sent a draft note's words to mayura masked by patterns, the tagger and
+    the leak check, but before the gatekeeper. Translate mode removes that path: `_finish` never calls `_english`,
+    and nothing calls `sarvam.translate`, even for a note heard in another language."""
+    calls = {"_english": 0, "translate": 0}
 
-    monkeypatch.setattr(sarvam, "translate", broken)
+    def english(*a: Any, **k: Any) -> Any:
+        calls["_english"] += 1
+        return None, None, None
+
+    def translate(*a: Any, **k: Any) -> Any:
+        calls["translate"] += 1
+        raise AssertionError("no text goes to mayura")
+
+    monkeypatch.setattr(drafts, "_english", english)
+    monkeypatch.setattr(sarvam, "translate", translate)
     conn = env["conn"]
     sid = started(conn)
-    drafts.chunk(conn, sid, idea_uuid=IDEA, by_code=ME, seq=0, data=say("Form do baar"))
-    drafts._live[sid].stream._language = "hi-IN"  # heard as Hindi: translated
+    drafts.chunk(conn, sid, idea_uuid=IDEA, by_code=ME, seq=0, data=say("Form do baar type hota hai"))
+    drafts._live[sid].stream._language = "hi-IN"  # heard as Hindi: the old path translated it
     done = drafts.end(conn, sid, idea_uuid=IDEA, by_code=ME)
-    assert done["state"] == "done" and done["text"] == "Form do baar" and done["text_en"] is None
-    assert done["translation_failure"] == "translation_hosted_503"
+    assert done["state"] == "done" and done["text"] == "Form do baar type hota hai"
+    assert calls == {"_english": 0, "translate": 0}
 
 
-def test_BLD_C112_english_is_its_own_english_copy(env: dict[str, Any]) -> None:
+def test_BLD_C286_DEC_169_an_answer_to_the_review_desk_keeps_codemix(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane B's answers by voice (BLD-B276) open through `_open` with `english=False`: their own words as spoken."""
+    configure(monkeypatch, SPEECH_MODE="sarvam")
+    conn = env["conn"]
+    with ws_server(monkeypatch, FakeSarvamWs(heard="Form do baar type hota hai")) as fake:
+        sid = str(drafts._open(conn, idea_uuid=IDEA, by_code=ME, user_id=None, english=False)["id"])
+        drafts.chunk(conn, sid, idea_uuid=IDEA, by_code=ME, seq=0, data=SECOND)
+        done = drafts.end(conn, sid, idea_uuid=IDEA, by_code=ME)
+    assert len(fake.paths) == 1 and "mode=codemix" in fake.paths[0]
+    assert done["text"] == "Form do baar type hota hai" and done["text_en"] is None
+
+
+def test_BLD_C286_DEC_169_no_fallback_a_translate_stream_that_cannot_open_refuses_the_note(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lead's word (DEC-169): translate mode only. When it cannot open, the note is refused as any outage is;
+    nothing opens a second stream in another mode."""
+    configure(monkeypatch, SPEECH_MODE="sarvam")
+    asked: list[dict[str, str]] = []
+
+    def refused(path: str, params: dict[str, str]) -> Any:
+        asked.append(dict(params))
+        raise sarvam.SarvamFailed("hosted_unreachable")
+
+    monkeypatch.setattr(sarvam, "_ws_open", refused)
+    with pytest.raises(drafts.VoiceRefused) as exc:
+        started(env["conn"])
+    assert (exc.value.status, exc.value.code) == (502, "voice_unavailable")
+    assert [a["mode"] for a in asked] == ["translate"]
+
+
+def test_BLD_C112_english_needs_no_copy(env: dict[str, Any]) -> None:
     conn = env["conn"]
     sid = started(conn)
     drafts.chunk(conn, sid, idea_uuid=IDEA, by_code=ME, seq=0, data=say(f"PAN {PAN} again"))
     done = drafts.end(conn, sid, idea_uuid=IDEA, by_code=ME)
-    assert (
-        done["lang"] == "en-IN" and done["translated"] is False and done["text_en"] == "PAN PAN ••••4F again"
-    )
+    assert (done["lang"], done["translated"], done["text_en"]) == ("en-IN", False, None)
 
 
 def test_BLD_C112_summary_reads_like_the_ways_copy() -> None:
@@ -420,7 +460,7 @@ def test_BLD_C112_the_store_against_postgres(monkeypatch: pytest.MonkeyPatch) ->
         assert held["own_words_sealed"] is None
 
 
-def test_BLD_C117_a_distributors_arn_is_masked_for_the_translation_not_refused(
+def test_BLD_C117_BLD_C286_a_distributors_arn_is_masked_and_nothing_goes_to_translation(
     env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sent: list[str] = []
@@ -436,5 +476,7 @@ def test_BLD_C117_a_distributors_arn_is_masked_for_the_translation_not_refused(
     drafts.chunk(conn, sid, idea_uuid=IDEA, by_code=ME, seq=0, data=say("ARN-123456 wale distributor"))
     drafts._live[sid].stream._language = "hi-IN"
     done = drafts.end(conn, sid, idea_uuid=IDEA, by_code=ME)
-    assert sent == ["ARN ••••56 wale distributor"] and done["text_en"] == "ARN ••••56 wale distributor"
+    # DEC-169: a draft's note is heard in English, so nothing goes to translation and no copy is made; the ARN was
+    # masked only for that call (a distributor's code is not a customer's detail, so the masked copy keeps it)
+    assert sent == [] and done["text_en"] is None
     assert done["text"] == "ARN-123456 wale distributor"  # the person's own words keep it
