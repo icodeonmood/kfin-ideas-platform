@@ -1528,9 +1528,14 @@
   width: 100%;
 }
 
-/* After Stop (BLD-C286): the line alone, centred, at the dock's height */
+/* After Stop (BLD-C286): the line alone, centred, at the dock's height. The line's own auto margin (the box's row)
+   would win over the centring, so here it has none (lane D's review of 7 Dec) */
 .dock .vdock.typing {
   justify-content: center;
+}
+
+.dock .vdock.typing .vtyping {
+  margin: 0;
 }
 
 .dock .vdock .tinst {
@@ -1541,6 +1546,7 @@
 .dock .vdock .stopb {
   flex: 1;
   width: auto;
+  font-variant-numeric: tabular-nums; /* the centred label keeps its place as the clock runs */
 }
 
 .dock .stopsq {

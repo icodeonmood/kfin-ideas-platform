@@ -880,6 +880,12 @@ export function Compose({
     flagEvent("s3", "s3.listen", "typed_instead", screen, idRef.current);
     requestAnimationFrame(() => boxRef.current?.focus());
   };
+  /** The dock's Stop goes as the typing-up line takes its place, so the focus goes to the box, as Type instead's
+   * does (WCAG 2.4.3; lane D's review of 7 Dec). The box's own Stop does this in the prompt. */
+  const dockStop = () => {
+    voiceStop();
+    requestAnimationFrame(() => boxRef.current?.focus());
+  };
 
   // ── sending ───────────────────────────────────────────────────────────────────────────────────────────────
   const send = useCallback(async () => {
@@ -1598,15 +1604,19 @@ export function Compose({
               <Button
                 size="full"
                 className="stopb"
-                onClick={voiceStop}
+                onClick={dockStop}
                 icon={<span className="stopsq" aria-hidden="true" />}
               >
-                {COMPOSE_COPY.stop}
-                {voice.state.status === "recording" ? (
-                  <span className="vtime" aria-hidden="true">
-                    , {clock(voice.state.seconds)}
-                  </span>
-                ) : null}
+                {/* One label, as the box's Stop: the button's gap sits after the square, never before the comma
+                    (lane D's walk 7; lane D's review of 7 Dec). */}
+                <span className="vlbl">
+                  {COMPOSE_COPY.stop}
+                  {voice.state.status === "recording" ? (
+                    <span className="vtime" aria-hidden="true">
+                      , {clock(voice.state.seconds)}
+                    </span>
+                  ) : null}
+                </span>
               </Button>
             </div>
           )}

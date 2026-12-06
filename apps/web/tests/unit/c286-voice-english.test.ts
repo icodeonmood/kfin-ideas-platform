@@ -192,3 +192,30 @@ describe("BLD-C286 the moving bar stands still for less motion (C-PROMPT.voice, 
     expect(reduced).toMatch(/\.cz \.vtyping \.vbar[^{]*\{[^}]*animation:\s*none/);
   });
 });
+
+describe("BLD-C286 lane D's review (7 Dec): the typing-up line in the box's row", () => {
+  it("while it is typed up, the box's description is the typing-up line: aria-describedby points at it (WCAG 1.3.1)", () => {
+    prompt(SENDING);
+    const help = box().getAttribute("aria-describedby")!;
+    expect(document.getElementById(help), "the box's description is on the page").toBe(
+      host.querySelector(".cfoot .vtyping"),
+    );
+  });
+
+  it("on a screen with no '+', the typing-up line starts where Stop stood: the foot keeps its tool row", () => {
+    const p = prompt(recording(14), { attach: undefined });
+    expect(host.querySelector(".cfoot")!.classList.contains("tools"), "with Stop").toBe(true);
+    p.again(SENDING);
+    expect(host.querySelector(".cfoot")!.classList.contains("tools"), "with the typing-up line").toBe(true);
+  });
+});
+
+describe("BLD-C286 lane D's review (7 Dec): the S3 dock's Stop and typing-up line (compose.css)", () => {
+  const css = readFileSync(path.join(process.cwd(), "src/app/share/compose.css"), "utf8");
+  it("the typing-up line sits in the dock's centre: no auto margin pulls it to the left", () => {
+    expect(css).toMatch(/\.dock \.vdock\.typing \.vtyping\s*\{[^}]*margin:\s*0;/);
+  });
+  it("the dock's Stop keeps its place as its clock runs: tabular figures", () => {
+    expect(css).toMatch(/\.dock \.vdock \.stopb\s*\{[^}]*font-variant-numeric:\s*tabular-nums/);
+  });
+});
