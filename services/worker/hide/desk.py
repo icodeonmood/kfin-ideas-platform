@@ -68,7 +68,7 @@ from pii import vault
 
 log = get_logger("hide")
 
-DESK_SOURCES = ("part", "message", "answer", "title", "conversation", "fix")
+DESK_SOURCES = ("part", "message", "answer", "title", "conversation", "fix", "link")
 NOTIFY_KIND = "detail_hidden_by_desk"
 MAX_SELECTION = 300  # code points; a longer selection is `selection_too_long` (422)
 SELECTED_MAX = 10_000  # UTF-16 units of `selected`: twice the longest text (a 5,000-character message, V-FIELDS.submit/2)
@@ -1013,6 +1013,11 @@ def desk_hide(
             start, end = _range(src.masked_now, start, end, units, selected)
             _selection(src.masked_now, start, end)
             row, value = _hide_sealed(conn, idea_uuid, src, start, end)
+        elif source_kind == "link":
+            src = _load_link(conn, idea_uuid, source_id)
+            start, end = _range(src.masked_now, start, end, units, selected)
+            _selection(src.masked_now, start, end)
+            row, value = _hide_link(conn, idea_uuid, src, start, end)
         else:
             text, write = _plain_text(conn, idea_uuid, source_kind, source_id)
             start, end = _range(text, start, end, units, selected)
@@ -1056,6 +1061,65 @@ def _hide_sealed(conn: Conn, idea_uuid: str, src: Sealed, start: int, end: int) 
     details.append(row)
     _write_sealed(conn, idea_uuid, src, details)
     return row, value
+
+
+def _load_link(conn: Conn, idea_uuid: str, att_id: str) -> Sealed:
+    """A link the review desk reads on the idea's page (BLD-B298): the idea's own, or one sent with an answer. Its
+    address as typed is the owner's words, kept with the details of its name (`file`, "ATT-…:name", as BLD-F122 keeps
+    them), and the address with those masked is what the desk selected in (`attachments.files.masked_address`). Read
+    here only, never opened or fetched (non-negotiable 8). Anything else is `not_found`."""
+    from attachments.files import IDEA_OWN  # it imports this package
+
+    row = conn.execute(
+        "SELECT url_encrypted FROM attachments WHERE id = %s AND idea_uuid = %s AND kind = 'link' "  # noqa: S608 (IDEA_OWN is fixed text)
+        f"AND {IDEA_OWN} AND (answer_id IS NULL OR EXISTS (SELECT 1 FROM answers a "
+        "WHERE a.id = attachments.answer_id AND a.sent_at IS NOT NULL)) FOR UPDATE",
+        (att_id, idea_uuid),
+    ).fetchone()
+    address = open_text("attachments", "url_encrypted", att_id, row["url_encrypted"]) if row else None
+    if address is None:
+        raise HideError(404, "not_found")
+    sid = f"{att_id}{NAME_SUFFIX}"
+    masked = layout(address, details_for(conn, idea_uuid, "file", sid))[0]
+    return Sealed("file", sid, "attachments", None, masked, address, True)
+
+
+def _hide_link(conn: Conn, idea_uuid: str, src: Sealed, start: int, end: int) -> tuple[dict[str, Any], str]:
+    """The selection in a link's address (BLD-B298), mapped to the address as typed as a message's is to its owner's
+    words (`_owner_range`): a detail at its place there, and the link's name made again (`name_link`). The value is the
+    selection decoded ("Kiran%20Rao" is "Kiran Rao"), so the sweep finds it however the idea's other texts write it. A
+    range on a shown detail hides it again, the desk's now. Returns the detail and the value."""
+    att_id = src.id.removesuffix(NAME_SUFFIX)
+    details = details_for(conn, idea_uuid, "file", src.id)
+    o_start, o_end, shown = _owner_range(src, details, start, end)
+    if shown is not None:
+        row = _rehide(conn, shown, by_desk=True)  # the owner cannot show it again
+        details = [row if str(d["id"]) == str(row["id"]) else d for d in details]
+        name_link(conn, att_id, src.owner_text, details)
+        return row, links.decoded(src.owner_text[o_start:o_end])[0]
+    o_start, o_end, value, kind = _link_words(src.owner_text, o_start, o_end)
+    row = _new_detail(conn, idea_uuid, "file", src.id, o_start, o_end, kind, value)
+    name_link(conn, att_id, src.owner_text, [*details, row])
+    return row, value
+
+
+def _link_words(address: str, start: int, end: int) -> tuple[int, int, str, str]:
+    """The words selected in an address as typed, read decoded, as the sweep masks them (BLD-B298, lane C's review):
+    the range takes whole escapes ("Kiran%2" is "Kiran%20") and drops the spaces around the words ("+a+" is "a"), and
+    what is left is refused as `_selection` refuses a selection, when it is shorter than three characters or has no
+    letter or digit (BLD-C066): "a" would be masked in every text on the idea. The kind is read in the decoded
+    address at its place ("folio=" names a folio, "%40" is an email's "@"). Returns the range in `address`, the
+    value and its kind."""
+    text, at = links.decoded(address)
+    picked = [i for i, (s, e) in enumerate(at) if s < end and e > start]
+    while picked and text[picked[0]].isspace():
+        picked.pop(0)
+    while picked and text[picked[-1]].isspace():
+        picked.pop()
+    value = text[picked[0] : picked[-1] + 1] if picked else ""
+    if len(value) < MIN_SELECTION or not any(ch.isalnum() for ch in value):
+        raise HideError(400, "range_invalid")
+    return at[picked[0]][0], at[picked[-1]][1], value, detect.classify(value, text, picked[0])
 
 
 def _hide_plain(
