@@ -120,7 +120,7 @@ test.describe("DEC-166 (BLD-C283): Move to Review only on Tell it, in a bar at t
     await page.screenshot({ path: info.outputPath(`c283-bar-${info.project.name}.png`) });
   });
 
-  test("S-04B at 200% zoom (a 1280 × 800 desk) and at 320px: the bar still fits, the box ends above it", async ({
+  test("S-04B at 200% zoom (1280 × 800 and 1440 × 900 desks) and at 320px: the bar fits, the box ends above it", async ({
     page,
   }, info) => {
     test.skip(isPhone(info), "the desk's zoom and the narrowest phone, once");
@@ -128,6 +128,7 @@ test.describe("DEC-166 (BLD-C283): Move to Review only on Tell it, in a bar at t
     await openDraft(page);
     for (const [name, size] of [
       ["zoom-200", { width: 640, height: 400 }],
+      ["zoom-200-1440", { width: 720, height: 450 }],
       ["w320", { width: 320, height: 640 }],
     ] as const) {
       await resizeTo(page, size);
@@ -173,20 +174,39 @@ test.describe("DEC-166 (BLD-C283): Move to Review only on Tell it, in a bar at t
     expect(await page.evaluate(() => document.documentElement.hasAttribute("data-dock"))).toBe(false);
   });
 
-  test("a field focused just above the bar scrolls clear of it (desk), for the look review", async ({
+  test("a desk at 1440 and 1024: the thread's last message and the focused box sit above the bar, for the look review", async ({
     page,
   }, info) => {
     test.skip(isPhone(info), "the phone's own scroll rule is lane D's BLD-D028 check");
     await signIn(page, PERSONAS.contributor);
     await openDraft(page);
-    await resizeTo(page, { width: 1024, height: 600 });
     const box = page.getByRole("textbox", {
       name: "Add a detail, like how often it happens or what you tried",
     });
-    await box.focus();
-    await box.fill("Synthetic: it happens every morning at the front desk.");
-    const m = await measure(page);
-    expect(m.box!.bottom, "the focused box ends above the bar").toBeLessThanOrEqual(m.dock.top + 1);
-    await page.screenshot({ path: info.outputPath("c283-field-above-bar-desktop.png") });
+    for (const size of [
+      { width: 1440, height: 900 },
+      { width: 1024, height: 600 },
+    ]) {
+      await resizeTo(page, size);
+      await box.focus();
+      await box.fill("Synthetic: it happens every morning at the front desk.");
+      const m = await measure(page);
+      expect(m.box!.bottom, `${size.width}: the focused box ends above the bar`).toBeLessThanOrEqual(
+        m.dock.top + 1,
+      );
+      // The thread scrolls inside its own box; at its end the last message is all above the bar.
+      const last = await page.evaluate(() => {
+        const thread = document.querySelector(".cz .thread")!;
+        thread.scrollTop = thread.scrollHeight;
+        const msgs = thread.querySelectorAll(".msg");
+        return {
+          thread: thread.getBoundingClientRect().bottom,
+          message: msgs[msgs.length - 1]!.getBoundingClientRect().bottom,
+        };
+      });
+      expect(last.thread, `${size.width}: the thread ends above the bar`).toBeLessThanOrEqual(m.dock.top + 1);
+      expect(last.message, `${size.width}: and so does its last message`).toBeLessThanOrEqual(m.dock.top + 1);
+      await page.screenshot({ path: info.outputPath(`c283-field-above-bar-${size.width}.png`) });
+    }
   });
 });
