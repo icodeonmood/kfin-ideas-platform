@@ -444,7 +444,7 @@ def test_bld_c268_random_presses_open_one_line_and_one_value_and_hide_it_closes_
     for key in ("title", "summary", "often"):
         _type(world, key, words())
     _type(world, "who", ["Investors", words()])
-    fix.put_draft(conn, draft, asha, {"how": words()}, now=NOW)
+    fix.put_draft(conn, draft, asha, {"how": f"Fix it so that {words()}"}, now=NOW)  # 20 characters at least
     helpers.put_draft(conn, draft, asha, {"picks": [], "text": words()}, now=NOW)
     for name in names:
         if rng.random() < 0.5:
