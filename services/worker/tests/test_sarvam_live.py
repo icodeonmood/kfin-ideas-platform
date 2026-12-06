@@ -847,7 +847,9 @@ def test_BLD_C200_L_DRAFT_voice_a_tagging_step_that_tags_nothing_fails_and_the_n
     monkeypatch.setattr(sarvam, "tag_for_service", lambda text, **k: sarvam.Outgoing(text=text, tags={}))
     code, lines, fake, rest = all_four(monkeypatch, test_database)
     assert code == 1 and lines[0].endswith("PASS") and lines[1].endswith("PASS")
-    assert lines[2].startswith("stt_stream ") and lines[2].endswith("FAIL masking_no_op")
+    # Changed on purpose (DEC-169, BLD-C286): a draft's stream makes no English copy, so no text of it goes through the
+    # tagging step; what it heard is masked by hide_text, which the stream's own check reads (`masking_works`).
+    assert lines[2].startswith("stt_stream ") and lines[2].endswith("PASS")
     assert lines[3].startswith("translate ") and lines[3].endswith("FAIL masking_no_op")
     sent = json.dumps(fake.received, ensure_ascii=False) + "".join(
         r.content.decode("utf-8", "replace") for r in rest
