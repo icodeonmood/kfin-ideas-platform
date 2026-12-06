@@ -287,7 +287,7 @@ def test_BLD_C112_a_stream_lost_to_a_restart_says_so(env: dict[str, Any]) -> Non
 
 
 def test_BLD_C286_DEC_169_L_DRAFT_voice_through_sarvam_a_drafts_note_is_heard_in_english_and_nothing_is_translated(
-    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, captured_logs: io.StringIO
 ) -> None:
     configure(monkeypatch, SPEECH_MODE="sarvam")
     sent: list[httpx.Request] = []
@@ -295,7 +295,8 @@ def test_BLD_C286_DEC_169_L_DRAFT_voice_through_sarvam_a_drafts_note_is_heard_in
         sarvam, "_transport", httpx.MockTransport(lambda r: sent.append(r) or httpx.Response(500))
     )
     conn = env["conn"]
-    with ws_server(monkeypatch, FakeSarvamWs(heard="The SIP form is typed twice.")) as fake:
+    english = f"The investor PAN {PAN} is typed twice."  # what translate mode hands back (synthetic)
+    with ws_server(monkeypatch, FakeSarvamWs(heard=english)) as fake:
         sid = started(conn)
         drafts.chunk(conn, sid, idea_uuid=IDEA, by_code=ME, seq=0, data=SECOND)
         drafts.chunk(conn, sid, idea_uuid=IDEA, by_code=ME, seq=1, data=SECOND)
@@ -303,15 +304,26 @@ def test_BLD_C286_DEC_169_L_DRAFT_voice_through_sarvam_a_drafts_note_is_heard_in
     assert bytes(fake.audio) == SECOND * 2  # relayed as is
     assert len(fake.paths) == 1 and "mode=translate" in fake.paths[0] and "mode=codemix" not in fake.paths[0]
     # What Sarvam heard is the person's words, in English; the language they spoke is kept for the summary.
-    assert (done["text"], done["lang"], done["language"]) == (
-        "The SIP form is typed twice.",
-        "hi-IN",
-        "Hindi",
-    )
+    assert (done["text"], done["lang"], done["language"]) == (english, "hi-IN", "Hindi")
     assert done["summary"] == "Voice message, 2 seconds, in Hindi"
     assert (done["text_en"], done["translated"], done["translation_failure"]) == (None, False, None)
     assert sent == []  # no text went to any service: no mayura call, no copy
     assert [c["call"] for c in conn.calls] == ["stt_stream"] and conn.calls[0]["seconds"] == 2.0
+    # Non-negotiables 2 and 4 hold in translate mode (DEC-108, DEC-103): the English words are masked as they
+    # return, the masked copy is the only one kept for anyone else, and the unmasked words are sealed with the vault
+    # key for the person alone.
+    assert done["spans"] == [{"start": 17, "end": 27, "kind": "pan"}] and done["hidden_count"] == 1
+    row = MemStore.rows[sid]
+    masked = decrypt_json(row["masked_encrypted"], f"voice_streams.masked:{sid}")["text"]
+    assert masked == "The investor PAN PAN ••••4F is typed twice."
+    sealed = decrypt_bytes(row["own_words_sealed"], f"voice_streams.own_words:{sid}", kind="vault").decode()
+    assert sealed == english
+    with pytest.raises(drafts.VoiceRefused) as other:
+        drafts.status(conn, sid, idea_uuid=IDEA, by_code="CTR-other")  # anyone else: not found
+    assert other.value.status == 404
+    msg = drafts.voice_to_message(conn, sid, idea_uuid=IDEA, by_code=ME)
+    assert msg is not None and msg.text == english and PAN not in msg.text_masked and msg.text_en is None
+    assert PAN not in captured_logs.getvalue() and "typed twice" not in captured_logs.getvalue()
 
 
 def test_BLD_C286_DEC_169_an_answer_to_the_review_desk_keeps_codemix(
