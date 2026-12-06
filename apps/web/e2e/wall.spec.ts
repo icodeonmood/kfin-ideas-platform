@@ -121,6 +121,20 @@ async function pickKind(page: Page, label: string) {
   await page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: label }).click();
 }
 
+/**
+ * BLD-D052: Problems, then the wait is for the fixture's own answer in both parts. The seeded Wall already shows rows
+ * of its own, so a count of rows can pass before the kind's answer lands, and the test's next press then lands while
+ * the kind still loads (the race BLD-D053 closes). So: the fixture's ids (IDEA-2026-9…) in Just in, five on a desktop
+ * and three on a phone, and Kindling's first title in its first link (a phone's link also holds the row's line).
+ */
+async function pickProblems(page: Page, phone: boolean) {
+  await pickKind(page, "Problems");
+  const rows = page.locator(`${phone ? ".wl-jp" : ".wl-jt"} [data-row^="jin-IDEA-2026-9"]`);
+  await expect(rows).toHaveCount(phone ? 3 : 5);
+  const kindling = page.locator(".wl-stage").first().getByRole("link").first();
+  await expect(kindling).toContainText(KINDLING[0]!.items[0]!.title);
+}
+
 test.describe("S-WALL", () => {
   test.describe.configure({ timeout: 60_000 });
   test("S-WALL.layout, V-ACC.visual/4: the real Wall reads in its sections, axe clean and no sideways scroll", async ({
@@ -251,7 +265,7 @@ test.describe("S-WALL", () => {
     test.skip(isPhone(info.project.name), "the phone's cycler: next test");
     await openWall(page);
     await mockWall(page, "twelve");
-    await pickKind(page, "Problems");
+    await pickProblems(page, false);
     const jin = page.locator(".wl-jt");
     await expect(jin.locator("[data-row]")).toHaveCount(5);
     await expect(page.getByRole("button", { name: "Newest", exact: true })).toHaveAttribute(
@@ -356,7 +370,7 @@ test.describe("S-WALL", () => {
     test.skip(isPhone(info.project.name), "the desktop table; the phone list uses the same rows() helper");
     await openWall(page);
     await mockWall(page, "twelve");
-    await pickKind(page, "Problems");
+    await pickProblems(page, false);
     await expect(page.locator(".wl-jt [data-row]")).toHaveCount(5);
     // Each visible row's id is unique on the page and names its section
     const ids = await page
@@ -399,7 +413,7 @@ test.describe("S-WALL", () => {
     test.skip(isPhone(info.project.name), "the desktop sort buttons");
     await openWall(page);
     await mockWall(page, "twelve");
-    await pickKind(page, "Problems");
+    await pickProblems(page, false);
     await expect(page.locator(".wl-jt [data-row]")).toHaveCount(5);
     let fail = true;
     await page.route("**/api/wall/just-in**", async (route: Route) => {
@@ -462,7 +476,7 @@ test.describe("S-WALL", () => {
     const list = phone ? ".wl-jp" : ".wl-jt";
     await openWall(page);
     await mockWall(page, "twelve");
-    await pickKind(page, "Problems");
+    await pickProblems(page, phone);
     await expect(page.locator(`${list} [data-row]`)).toHaveCount(phone ? 3 : 5);
     await page.locator(".wl-jin").scrollIntoViewIfNeeded();
     await slowGlides(page);
@@ -491,7 +505,7 @@ test.describe("S-WALL", () => {
     const list = phone ? ".wl-jp" : ".wl-jt";
     await openWall(page);
     await mockWall(page, "twelve");
-    await pickKind(page, "Problems");
+    await pickProblems(page, phone);
     await expect(page.locator(`${list} [data-row]`)).toHaveCount(phone ? 3 : 5);
     await page.locator(".wl-jin").scrollIntoViewIfNeeded();
     const speed = await slowGlides(page);
