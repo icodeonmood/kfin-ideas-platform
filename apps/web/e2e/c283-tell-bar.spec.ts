@@ -37,6 +37,17 @@ async function openDraft(page: Page): Promise<string> {
 
 const bar = (page: Page) => page.locator("main#main > .dock-root > .dock.cbar");
 
+/** With no bar on the screen (S-04), nothing is measured as a dock and the draft strip's foot is the screen's. */
+function stripOnTheFoot(page: Page) {
+  return page.evaluate(() => {
+    const strip = document.querySelector(".cz .dsheet")!.getBoundingClientRect();
+    return {
+      docked: document.documentElement.hasAttribute("data-dock"),
+      onTheFoot: Math.abs(strip.bottom - window.innerHeight) <= 1,
+    };
+  });
+}
+
 /** Where the bar is, what the page measured for it, and where the box and the thread end. */
 function measure(page: Page) {
   return page.evaluate(() => {
@@ -128,8 +139,8 @@ test.describe("DEC-166 (BLD-C283): Move to Review only on Tell it, in a bar at t
     if (!isPhone(info))
       await expect(move).toHaveAccessibleDescription("Looks right? Check the sorting and send it.");
     await expectBarAtTheFoot(page);
+    await page.screenshot({ path: info.outputPath(`c283-bar-${info.project.name}.png`) }); // before axe's resizes
     await expectNoSeriousAxeIssues(page);
-    await page.screenshot({ path: info.outputPath(`c283-bar-${info.project.name}.png`) });
   });
 
   test("S-04B at 200% zoom (1280 × 800 and 1440 × 900 desks) and at 320px: the bar fits, the box ends above it", async ({
@@ -150,6 +161,60 @@ test.describe("DEC-166 (BLD-C283): Move to Review only on Tell it, in a bar at t
     }
   });
 
+  test("a phone's S-04 has no bar, so the draft strip sits on the screen's foot (360, 320); on S-04B it sits on the bar", async ({
+    page,
+  }, info) => {
+    test.skip(!isPhone(info), "the draft strip is the phone's");
+    // A new synthetic person, so the first look has no earlier draft; then one, for C285's card.
+    const id = `SYN-EC283S${Date.now().toString(36).toUpperCase()}`;
+    await signIn(page, id, {
+      employeeId: id,
+      email: `${id.toLowerCase()}@kfintech.example`,
+      name: "Synthetic Strip",
+    });
+    for (const [name, earlier] of [
+      ["no-draft", false],
+      ["earlier-draft", true],
+    ] as const) {
+      const made = earlier ? await ownDraft(page) : null;
+      await resizeTo(page, { width: 360, height: 740 });
+      await page.goto(earlier ? "/share" : "/share?new=1"); // as c285-earlier-draft.spec opens the card
+      if (earlier)
+        await expect(page.getByRole("region", { name: "Your earlier draft" })).toBeVisible({
+          timeout: 15_000,
+        });
+      for (const size of [
+        { width: 360, height: 740 },
+        { width: 320, height: 640 },
+      ]) {
+        await resizeTo(page, size);
+        await expect(page.locator(".cz .dsheet")).toBeVisible({ timeout: 15_000 });
+        await expect
+          .poll(() => stripOnTheFoot(page), { timeout: 10_000, message: `${name} at ${size.width}` })
+          .toEqual({ docked: false, onTheFoot: true });
+        await page.screenshot({ path: info.outputPath(`c283-strip-s04-${name}-${size.width}.png`) });
+      }
+      if (made) {
+        await page.goto(`/share/${made}`);
+        await expect(bar(page).getByRole("link", { name: "Move to Review" })).toBeVisible({
+          timeout: 30_000,
+        });
+        await expect
+          .poll(
+            () =>
+              page.evaluate(() => {
+                const strip = document.querySelector(".cz .dsheet")!.getBoundingClientRect().bottom;
+                const top = document.querySelector(".dock.cbar")!.getBoundingClientRect().top;
+                return Math.abs(strip - top) <= 1;
+              }),
+            { timeout: 10_000, message: "S-04B: the strip sits on the bar" },
+          )
+          .toBe(true);
+        await page.screenshot({ path: info.outputPath("c283-strip-s04b-320.png") });
+      }
+    }
+  });
+
   test("Clear asks first: Keep it has the focus, Escape keeps the draft; Clear archives it and goes Home", async ({
     page,
   }, info) => {
@@ -163,8 +228,8 @@ test.describe("DEC-166 (BLD-C283): Move to Review only on Tell it, in a bar at t
     await expect(ask).toBeVisible();
     await expect(ask.getByRole("button", { name: "Keep it" })).toBeFocused();
     await expect(page.getByRole("link", { name: "Move to Review" })).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath(`c283-ask-${info.project.name}.png`) }); // before axe's resizes
     await expectNoSeriousAxeIssues(page);
-    await page.screenshot({ path: info.outputPath(`c283-ask-${info.project.name}.png`) });
     await page.keyboard.press("Escape");
     await expect(ask).toHaveCount(0);
     await expect(clear).toBeFocused();
@@ -202,6 +267,11 @@ test.describe("DEC-166 (BLD-C283): Move to Review only on Tell it, in a bar at t
       await resizeTo(page, size);
       await box.focus();
       await box.fill("Synthetic: it happens every morning at the front desk.");
+      await expect(box, `${size.width}: the box keeps its focus`).toBeFocused();
+      await expect(
+        page.locator(".cz .cdock .prompt .sendw .send").first(),
+        `${size.width}: typed words turn the send on`,
+      ).toHaveClass(/(^|\s)on(\s|$)/);
       const m = await measure(page);
       expect(m.box!.bottom, `${size.width}: the focused box ends above the bar`).toBeLessThanOrEqual(
         m.dock.top + 1,

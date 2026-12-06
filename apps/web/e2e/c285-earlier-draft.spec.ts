@@ -65,8 +65,8 @@ test.describe("BLD-C285 S-04 J-RESUME/4: the earlier draft's card under the box,
     await expect(card).toBeVisible({ timeout: 15_000 });
     const name = isPhone(info) ? "phone-360" : "desk-1280";
     await expectUnderTheBox(page, name);
+    await page.screenshot({ path: info.outputPath(`c285-card-${name}.png`) }); // before axe's resizes (lane D)
     await expectNoSeriousAxeIssues(page);
-    await page.screenshot({ path: info.outputPath(`c285-card-${name}.png`) });
     if (isPhone(info)) {
       await resizeTo(page, { width: 320, height: 640 });
       await expectUnderTheBox(page, "320");
