@@ -3104,3 +3104,394 @@ describe("DEC-144 (1) L-SUBMIT.pre/3 BLD-B283: a file still uploading holds Subm
     );
   });
 });
+
+describe("S-05 what is being typed when the window crosses 720 px (BLD-D047)", () => {
+  // A phone turned on its side, a zoom or a window made narrow: the phone draws every part on one page, a desk one part
+  // at a time, so each crossing takes the box away and puts up another.
+  let phone: boolean;
+  let tellWidth: Set<() => void>;
+  type Box = HTMLInputElement | HTMLTextAreaElement;
+  const box = (label: string) => document.querySelector<Box>(`[aria-label="${label}"]`)!;
+  const linkBox = () => document.querySelector<HTMLInputElement>('input[inputmode="url"]')!;
+  const saves = () => calls.filter((c) => c.method !== "GET" && !("step" in ((c.body ?? {}) as object)));
+  const NOTE = "I take these calls at our branch every day, about 40 a day, and most are about R07.";
+
+  async function turn(to: "phone" | "desk") {
+    phone = to === "phone";
+    await act(async () => tellWidth.forEach((tell) => tell()));
+    await settle();
+    expect(document.querySelector(".ck-phone") !== null).toBe(phone);
+  }
+  async function type(el: Box, value: string) {
+    const proto = el instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+    await act(async () => {
+      el.focus();
+      Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  async function open(first: "phone" | "desk", routes: Route[] = base()) {
+    phone = first === "phone";
+    await mount(routes);
+  }
+  /** Where a part is: on its own page on a desk; on a phone it is on the one page already. */
+  const to = async (label: string) => (phone ? undefined : railTo(label));
+
+  beforeEach(() => {
+    tellWidth = new Set();
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        get matches() {
+          return query === "(max-width: 720px)" && phone;
+        },
+        addEventListener: (_: string, tell: () => void) => tellWidth.add(tell),
+        removeEventListener: (_: string, tell: () => void) => tellWidth.delete(tell),
+      })),
+    );
+  });
+
+  for (const first of ["desk", "phone"] as const) {
+    const then = first === "desk" ? "phone" : "desk";
+
+    it.each([
+      ["Change the title", "Title", "Investors call because the SMS has only a code"],
+      ["Change what happens", "What happens", "The SMS says R07 and nothing else."],
+      ["Change how often", "How often", "Twice a week"],
+    ])(
+      `%s: words typed on a ${first} stay through a turn and back, and nothing is saved by it`,
+      async (change, label, words) => {
+        await open(first);
+        await click(button(change));
+        await type(box(label), words);
+        box(label).setSelectionRange(3, 5);
+        for (const there of [then, first, then] as const) {
+          await turn(there);
+          expect(box(label).value).toBe(words);
+          expect(document.activeElement).toBe(box(label));
+          expect([box(label).selectionStart, box(label).selectionEnd]).toEqual([3, 5]);
+        }
+        expect(saves()).toEqual([]);
+      },
+    );
+
+    it(`the proof link typed on a ${first} stays, and a desk opens on that part`, async () => {
+      await open(first);
+      await to("Proof");
+      await type(linkBox(), "https://example.com/rejections");
+      for (const there of [then, first, then] as const) {
+        await turn(there);
+        expect(linkBox().value).toBe("https://example.com/rejections");
+        expect(document.activeElement).toBe(linkBox());
+      }
+      expect(saves()).toEqual([]);
+    });
+
+    it(`who would help, typed on a ${first}: a desk opens on that part, and the cursor is in the box`, async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      await open(first, [
+        (m, u) =>
+          m === "PUT" && u.endsWith("/helpers")
+            ? { body: { picks: [], text: null, line: "", part: { rail: "Added" } } }
+            : undefined,
+        ...base(),
+      ]);
+      await to("Who would help");
+      const helps = () => document.querySelector<HTMLInputElement>(".ck-helpers input.fld")!;
+      await type(helps(), "Someone who writes the SMS texts");
+      for (const there of [then, first] as const) {
+        await turn(there);
+        expect(helps().value).toBe("Someone who writes the SMS texts");
+        expect(document.activeElement).toBe(helps());
+      }
+      // This part saves itself once the typing pauses, as before: once, with the words.
+      await act(async () => vi.advanceTimersByTime(800));
+      await settle();
+      expect(saves().map((c) => c.body)).toEqual([{ picks: [], text: "Someone who writes the SMS texts" }]);
+    });
+
+    it(`the note to the lead, opened on a ${first}: the sheet stays open with the note; on close focus is on Team up`, async () => {
+      await open(first, [
+        (m, u) =>
+          m === "GET" && u === `/api/ideas/${MATCH_RAVI.idea.id}/team-up/draft-note`
+            ? {
+                body: {
+                  note: "I shared an idea close to yours.",
+                  own_ideas: [],
+                  idea: { id: MATCH_RAVI.idea.id, title: MATCH_RAVI.idea.title },
+                  lead: RAVI,
+                  min_chars: 30,
+                  max_chars: 600,
+                },
+              }
+            : undefined,
+        ...base(),
+      ]);
+      await to("Similar ideas");
+      const teamUp = button("Team up on Rejection SMS codes confuse investors")!;
+      teamUp.focus();
+      await click(teamUp);
+      const note = () => document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!;
+      const sheet = document.querySelector('[role="dialog"]');
+      await type(note(), NOTE);
+      for (const there of [then, first, then] as const) {
+        await turn(there);
+        expect(document.querySelector('[role="dialog"]')).toBe(sheet); // the same sheet, never closed
+        expect(note().value).toBe(NOTE);
+        expect(document.activeElement).toBe(note());
+      }
+      expect(saves()).toEqual([]);
+      await act(async () => sheetHook.handle!.close());
+      await settle();
+      expect(document.activeElement).toBe(button("Team up on Rejection SMS codes confuse investors"));
+    });
+  }
+
+  it("a desk the person has moved about on keeps the cursor in the box, not on the part's heading", async () => {
+    await open("desk");
+    await railTo("Proof");
+    await railTo("Your words");
+    expect(document.activeElement).toBe(document.querySelector("h1")); // WCAG 2.4.3, as before
+    await click(button("Change the title"));
+    await type(box("Title"), "A shorter title");
+    await turn("phone");
+    await turn("desk");
+    expect(document.activeElement).toBe(box("Title"));
+    expect(saves()).toEqual([]);
+  });
+
+  it("a line whose save failed keeps its words and says so on the other layout", async () => {
+    await open("desk", [
+      (m, u) =>
+        m === "PATCH" && u.endsWith("/parts/title") ? { status: 500, body: { error: {} } } : undefined,
+      ...base(),
+    ]);
+    await click(button("Change the title"));
+    await type(box("Title"), "A shorter title");
+    await act(async () =>
+      box("Title").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
+    );
+    await settle();
+    expect(document.body.textContent).toContain(CHECK_COPY.failed);
+    await turn("phone");
+    expect(box("Title").value).toBe("A shorter title");
+    expect(document.body.textContent).toContain(CHECK_COPY.failed);
+  });
+
+  it("L-HIDE.rules/6 (BLD-C264): a title opened before the page has the masked copy, and left as it was, is not saved back after a turn", async () => {
+    const NAMED = "Refunds for Kiran Rao are late";
+    const MASKED = "Refunds for Name ••••ao are late";
+    const titled = (value: string, state: string) =>
+      draft({
+        parts: { ...draft().parts, title: { state: "filled", value } },
+        hidden: [{ id: "h1", kind: "name", masked: "Name ••••ao", state, reason: "made_up_example" }],
+      });
+    let land = () => undefined as void;
+    const out = new Promise<void>((go) => (land = go));
+    let pressed = false;
+    await open("desk", [
+      (m, u) =>
+        m === "POST" && u.endsWith("/hidden/h1/hide")
+          ? { body: { id: "h1", kind: "name", masked: "Name ••••ao", state: "hidden" } }
+          : undefined,
+      (m, u) =>
+        m === "GET" && u === `/api/drafts/${DRAFT_ID}`
+          ? pressed
+            ? { body: titled(MASKED, "hidden"), hold: out }
+            : { body: titled(NAMED, "shown") }
+          : undefined,
+      ...base(),
+    ]);
+    pressed = true;
+    await click(button("Hide it"));
+    await click(button("Change the title")); // before the page has the masked copy
+    expect(box("Title").value).toBe(NAMED);
+    await turn("phone");
+    await act(async () => land());
+    await settle();
+    expect(box("Title").value).toBe(NAMED); // as the person opened it
+    await act(async () =>
+      box("Title").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
+    );
+    await settle();
+    expect(box("Title")).toBeNull();
+    expect(saves().filter((c) => c.url.endsWith("/title"))).toEqual([]);
+    expect(document.body.textContent).toContain(MASKED);
+    expect(document.body.textContent).not.toContain("Kiran Rao");
+    await click(button("Change the title"));
+    expect(box("Title").value).toBe(MASKED); // opened again: the line as it is now, never the old words
+  });
+
+  it("L-HIDE.rules/6 (BLD-C264): what is typed stays while the page is read after Hide it, with a turn in between", async () => {
+    let land = () => undefined as void;
+    const out = new Promise<void>((go) => (land = go));
+    let pressed = false;
+    const shown = { id: "h1", kind: "name", masked: "Name ••••ao", reason: "made_up_example" };
+    await open("desk", [
+      (m, u) =>
+        m === "POST" && u.endsWith("/hidden/h1/hide") ? { body: { ...shown, state: "hidden" } } : undefined,
+      (m, u) =>
+        m === "GET" && u === `/api/drafts/${DRAFT_ID}`
+          ? pressed
+            ? { body: draft({ hidden: [{ ...shown, state: "hidden" }] }), hold: out }
+            : { body: draft({ hidden: [{ ...shown, state: "shown" }] }) }
+          : undefined,
+      ...base(),
+    ]);
+    pressed = true;
+    await click(button("Hide it"));
+    await click(button("Change how often"));
+    await type(box("How often"), "Twice a week");
+    await turn("phone");
+    await act(async () => land());
+    await settle();
+    expect(box("How often").value).toBe("Twice a week");
+    expect(saves().filter((c) => c.url.includes("/parts/"))).toEqual([]);
+  });
+
+  it("Escape drops the words with the box: opened again after a turn, it has the line's own", async () => {
+    await open("phone");
+    await click(button("Change the title"));
+    await type(box("Title"), "A shorter title");
+    await turn("desk");
+    await act(async () =>
+      box("Title").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
+    );
+    await turn("phone");
+    expect(box("Title")).toBeNull();
+    await click(button("Change the title"));
+    expect(box("Title").value).toBe("Investors call to ask why a redemption was rejected");
+  });
+
+  it("S-05.rules/5: a line whose save failed, and a link not added, are still there when a desk goes to another part and back", async () => {
+    await open("desk", [
+      (m, u) =>
+        m === "PATCH" && u.endsWith("/parts/title") ? { status: 500, body: { error: {} } } : undefined,
+      ...base(),
+    ]);
+    await click(button("Change the title"));
+    await type(box("Title"), "A shorter title");
+    await act(async () =>
+      box("Title").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
+    );
+    await settle();
+    await railTo("Proof");
+    await type(linkBox(), "https://example.com/rejections");
+    const before = saves().length;
+    await railTo("Your words");
+    expect(box("Title").value).toBe("A shorter title");
+    expect(document.body.textContent).toContain(CHECK_COPY.failed);
+    expect(document.activeElement).toBe(document.querySelector("h1")); // not the box, whose blur would save it
+    await railTo("Proof");
+    expect(linkBox().value).toBe("https://example.com/rejections");
+    expect(saves()).toHaveLength(before);
+  });
+
+  describe("while a line is still being saved", () => {
+    const FIRST = "A shorter title";
+    const NEWER = "A shorter title for the SMS codes";
+    let land: () => void;
+    const press = (key: string) =>
+      act(async () => box("Title").dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
+    const leave = () => act(async () => box("Title").blur());
+    const titles = () =>
+      saves()
+        .filter((c) => c.url.endsWith("/parts/title"))
+        .map((c) => (c.body as { value: string }).value);
+    async function done() {
+      await act(async () => land());
+      await settle();
+    }
+
+    beforeEach(async () => {
+      const out = new Promise<void>((go) => (land = go));
+      await open("desk", [
+        (m, u) => (m === "PATCH" && u.endsWith("/parts/title") ? { body: {}, hold: out } : undefined),
+        ...base(),
+      ]);
+      await click(button("Change the title"));
+      await type(box("Title"), FIRST);
+    });
+
+    it("words typed after the person went to another part and came back stay when the first save ends", async () => {
+      await leave();
+      await railTo("Proof");
+      await railTo("Your words");
+      await type(box("Title"), NEWER);
+      await done();
+      expect(box("Title").value).toBe(NEWER);
+      expect(document.activeElement).toBe(box("Title"));
+      await leave();
+      await settle();
+      expect(titles()).toEqual([FIRST, NEWER]);
+      expect(box("Title")).toBeNull();
+      expect(document.body.textContent).toContain(NEWER);
+    });
+
+    it("the old words put back meanwhile are saved too", async () => {
+      const OLD = "Investors call to ask why a redemption was rejected";
+      await press("Enter");
+      await type(box("Title"), OLD);
+      await leave();
+      await done();
+      expect(titles()).toEqual([FIRST, OLD]);
+      expect(box("Title")).toBeNull();
+      expect(document.body.textContent).toContain(OLD);
+    });
+
+    it("opened again after Escape and left alone, the line closes on the saved words and never puts the old ones back", async () => {
+      await press("Enter");
+      await press("Escape");
+      await click(button("Change the title"));
+      await done();
+      expect(box("Title")).toBeNull();
+      expect(document.body.textContent).toContain(FIRST);
+      expect(titles()).toEqual([FIRST]);
+    });
+  });
+
+  it("S-05 L-MERGE.request/5 (BLD-C155): a line whose save failed is only read once the draft is merged", async () => {
+    let merged = false;
+    const shown = { id: "h1", kind: "name", masked: "Name ••••ao", reason: "made_up_example" };
+    await open("desk", [
+      (m, u) =>
+        m === "PATCH" && u.endsWith("/parts/title") ? { status: 500, body: { error: {} } } : undefined,
+      (m, u) =>
+        m === "POST" && u.endsWith("/hidden/h1/hide") ? { body: { ...shown, state: "hidden" } } : undefined,
+      (m, u) =>
+        m === "GET" && u === `/api/drafts/${DRAFT_ID}`
+          ? {
+              body: merged
+                ? draft({ merged_into: REF, hidden: [{ ...shown, state: "hidden" }] })
+                : draft({ hidden: [{ ...shown, state: "shown" }] }),
+            }
+          : undefined,
+      ...base({ send: mergedSend() }),
+    ]);
+    await click(button("Change the title"));
+    await type(box("Title"), "A shorter title");
+    await act(async () =>
+      box("Title").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
+    );
+    await settle();
+    expect(document.querySelector(".ck-words")!.textContent).toContain(CHECK_COPY.failed);
+    merged = true; // its lead merged it; the page reads the draft again after "Hide it"
+    await click(button("Hide it"));
+    await settle();
+    expect(document.body.textContent).toContain(`Merged into ${REF}`);
+    expect(box("Title")).toBeNull();
+    expect(button("Change the title")).toBeUndefined();
+    expect(document.querySelector(".ck-words")!.textContent).not.toContain(CHECK_COPY.failed);
+  });
+
+  it("leaving the page drops the words: opened again, no line is open and the link box is empty", async () => {
+    await open("phone");
+    await click(button("Change the title"));
+    await type(box("Title"), "A shorter title");
+    await type(linkBox(), "https://example.com/rejections");
+    await act(async () => root.render(null));
+    await open("phone");
+    expect(box("Title")).toBeNull();
+    expect(linkBox().value).toBe("");
+  });
+});

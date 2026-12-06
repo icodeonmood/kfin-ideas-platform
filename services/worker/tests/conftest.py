@@ -58,6 +58,13 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
+@pytest.fixture(autouse=True)
+def the_same_numbers_in_every_run(request: pytest.FixtureRequest) -> None:
+    from tests import chance
+
+    chance.rng.seed(request.node.nodeid)
+
+
 @pytest.fixture
 def captured_logs() -> Iterator[io.StringIO]:
     yield _CAPTURE

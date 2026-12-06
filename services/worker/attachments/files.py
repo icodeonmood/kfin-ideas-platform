@@ -14,6 +14,8 @@ A file's life (`attachments.file_state`, E-ENUMS.file):
 3. The result: `checked`, or `personal_data_found` (DEC-107: it can still be sent, and opens only for the person
    who added it, the review desk and the Ones Committee), or `infected`, `locked`, `too_big`, `upload_failed`.
    A checked or found file moves to the clean bucket; the scan's verdict, not the bucket, decides who opens it.
+   A checked file closes again, as a found one, when a value is hidden on its idea later, until it has been read for
+   that value (`attachments/look.py`, BLD-B296).
    When the scanner, OCR, the store or the gatekeeper does not answer, the file stays `checking` and the job tries
    again; after its last try the file is `upload_failed`, with Try again. It is never `checked` without the
    gatekeeper (non-negotiable 4, DEC-103; BLD-C107). While `ai.all` or `agent.gatekeeper` is switched off, by a
@@ -76,9 +78,19 @@ from attachments.filetype import CONTAINER, CONTAINER_TYPES, kind_before_scan, l
 from core.config import get_settings
 from core.db import Conn
 from core.logging import get_logger
-from desk.store import CUSTOMER_DETAIL, DESK_SEES, FILES_CHECKED, READERS, code_of, has_role, own_codes
+from desk.store import (
+    CUSTOMER_DETAIL,
+    DESK_SEES,
+    FILES_CHECKED,
+    READERS,
+    code_of,
+    has_role,
+    own_codes,
+    state_shown,
+)
 from hide import core as hide_core
 from hide import files as hide_files
+from hide import stored
 from jobs.runner import JobWaits
 from jobs.runner import log as jobs_log
 from onepc.context import open_text, seal_text
@@ -86,6 +98,7 @@ from onepc.context import open_text, seal_text
 log = get_logger("files")
 
 JOB = "file.check"
+LOOK_JOB = "file.look"  # a checked file read again for a value hidden since (BLD-B296, `attachments/look.py`)
 OCR_TIMEOUT_S = 240.0
 CHECKING = "checking"
 VIEWABLE: tuple[str, ...] = ("checked", "hidden_checked", CUSTOMER_DETAIL)  # a stored copy that can be opened
@@ -381,7 +394,7 @@ def item_json(conn: Conn, row: dict[str, Any], *, uploader: bool, opens: bool) -
     """E-ENTITIES FileItem, plus `customer_detail` as lane B's rows carry it (DEC-107)."""
     from desk.store import person_by_code
 
-    state = effective_state(row)
+    state = state_shown(row) or effective_state(row)
     kind = str(row.get("kind") or "file")
     out: dict[str, Any] = {
         "id": row["id"], "kind": kind, "name": row["name"],
@@ -805,7 +818,7 @@ def accept_link(
     with conn.transaction():
         owner = _owner(conn, user_id, draft_id=draft_id, idea_id=idea_id, answer_id=answer_id)
         att_id = _next_id(conn)
-        shown = hide_files.hide_name(conn, owner.idea_uuid, address, by=user_id, att_id=att_id, link=True)
+        shown = hide_files.hide_name(conn, owner.idea_uuid, address, by=user_id, att_id=att_id)
         conn.execute(
             "INSERT INTO attachments (id, idea_uuid, uploaded_by_code, uploaded_by_user, name, bytes, state, kind, "
             "file_state, link_scope, url_encrypted, answer_id) "
@@ -932,7 +945,7 @@ def check(conn: Conn, att_id: str) -> str:
 def _check(conn: Conn, att_id: str) -> str:
     s = get_settings()
     found = conn.execute(
-        "SELECT id, idea_uuid, store_key, file_state, uploaded_by_user, uploaded_by_code, checks "
+        "SELECT id, idea_uuid, name, store_key, file_state, uploaded_by_user, uploaded_by_code, checks "
         "FROM attachments WHERE id = %s AND kind = 'file'",
         (att_id,),
     ).fetchone()
@@ -979,7 +992,8 @@ def _check(conn: Conn, att_id: str) -> str:
     # (BLD-C107). It cannot run: the file stays checking (non-negotiable 4, DEC-103). Switched off meanwhile, or the
     # day's budget spent: it waits without using a try (BLD-C225). The gateway failing: a try, as before.
     try:
-        gate = hide_files.gate_for(conn, str(row["idea_uuid"]), hide_files.text_of(got.pieces))
+        asked = hide_files.asked_of(str(row["name"]), got.pieces)
+        gate = hide_files.gate_for(conn, str(row["idea_uuid"]), asked)
     except hide_files.GatekeeperWaits as exc:
         if str(exc) in ("switched_off", "daily_budget"):  # the assistant is off, not failing
             raise _gatekeeper_wait(conn, att_id, budget=str(exc) == "daily_budget") from None
@@ -989,11 +1003,13 @@ def _check(conn: Conn, att_id: str) -> str:
         # already run above, so nothing waits on a model under it.
         hide_core.lock(conn, str(row["idea_uuid"]))
         live = conn.execute(
-            "SELECT file_state FROM attachments WHERE id = %s FOR UPDATE", (att_id,)
+            "SELECT file_state, name FROM attachments WHERE id = %s FOR UPDATE", (att_id,)
         ).fetchone()
         if live is None or live["file_state"] != CHECKING:  # removed, or checked by another run, meanwhile
             return str(live["file_state"]) if live else "missing"
         finds = hide_files.hide_file(conn, str(row["idea_uuid"]), got.pieces, by=by, att_id=att_id, gate=gate)
+        # Found in its name alone, it is no detail in the file, as for one the rules find there when it is added (DEC-107).
+        stored.name_after_check(conn, str(row["idea_uuid"]), att_id, str(live["name"]), gate, by=by)
         state = CUSTOMER_DETAIL if finds.count else "checked"
         store.put(s.s3_bucket_clean, row["store_key"], data)
         store.delete(s.s3_bucket_quarantine, row["store_key"])
@@ -1248,8 +1264,8 @@ def drop(conn: Conn, row: dict[str, Any]) -> None:
     hide_files.forget(conn, str(row["id"]))
     # Its checks still waiting go too, so a job runner never picks up work for a file that is gone.
     conn.execute(
-        "DELETE FROM jobs WHERE type = %s AND state = 'queued' AND payload->>'attachment_id' = %s",
-        (JOB, str(row["id"])),
+        "DELETE FROM jobs WHERE type = ANY(%s) AND state = 'queued' AND payload->>'attachment_id' = %s",
+        ([JOB, LOOK_JOB], str(row["id"])),
     )
     conn.execute("DELETE FROM attachments WHERE id = %s", (row["id"],))
 

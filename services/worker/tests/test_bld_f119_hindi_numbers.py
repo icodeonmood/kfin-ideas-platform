@@ -20,6 +20,7 @@ from pii.detect import detect as tag_finds
 from pii.log_rules import value_patterns
 from pii.patterns import Rules, context_regex, fold_digits, load_rules, scan
 from pii.vectors import SCRIPT_ZEROS, build, in_script
+from tests import chance
 
 D = Directory().compile()
 ADDED_IN_ENGLISH_LETTERS = {
@@ -31,7 +32,7 @@ ADDED_IN_ENGLISH_LETTERS = {
 
 def digits(n: int, first: str = "1") -> str:
     """`n` digits starting with 1, so never by chance an Aadhaar number or a phone as well."""
-    return random.choice(first) + "".join(random.choice("0123456789") for _ in range(n - 1))
+    return chance.rng.choice(first) + "".join(chance.rng.choice("0123456789") for _ in range(n - 1))
 
 
 R8_REGEX = {
@@ -139,12 +140,16 @@ def test_bld_f119_the_name_beside_such_a_number_hides_with_it() -> None:
 
 
 def test_bld_f119_checksums_read_the_digits_in_any_script() -> None:
-    rng = random.Random()
+    rng = chance.rng
     for value, pattern in ((g.aadhaar(rng), "aadhaar"), (g.card(rng), "card")):
         assert pattern in {m.pattern_id for m in scan(f"फॉर्म में {in_script(value)} था")}
         # One digit changed: the check digit is still checked, so it is not that number.
         last = in_script(str((int(value[-1]) + 1) % 10))
         assert pattern not in {m.pattern_id for m in scan(f"फॉर्म में {in_script(value[:-1])}{last} था")}
+
+
+def test_bld_f124_a_test_makes_up_the_same_numbers_in_every_run() -> None:
+    assert (digits(8), digits(8)) == ("10018216", "18975417")
 
 
 # ---- an account or a folio typed in groups of four ----------------------------------------------------------------
@@ -312,7 +317,7 @@ def test_bld_f119_an_email_is_found_exactly_as_r8_found_it() -> None:
     """Only faster. A form that reads 64 characters at most before the "@" hid less in a long run against the end of
     another address (lane A's comparison)."""
     old = re.compile(R8_REGEX["email"])
-    rng = random.Random()
+    rng = chance.rng
     texts = [_glued(rng) for _ in range(4_000)] + ["a@b.com_" + "x" * 100 + "@d.com"]
     for text in texts:
         now = [(m.start, m.end) for m in scan(text) if m.pattern_id == "email"]
@@ -329,7 +334,7 @@ def test_bld_f119_the_tagger_reads_a_long_run_at_once() -> None:
 
 def test_bld_f119_the_tagger_finds_the_addresses_it_found() -> None:
     old = re.compile(R8_REGEX["email"])
-    rng = random.Random()
+    rng = chance.rng
     for text in (_glued(rng) for _ in range(1_000)):
         now = [
             (f.start, f.end) for f in tag_finds(text, D, kfin_domains=[], people=False) if f.type == "EMAIL"

@@ -56,7 +56,7 @@ def test_bld_c265_a_given_name_and_a_surname_in_our_tables_is_a_persons_name(nam
     "words",
     [
         "Sunita", "Joshi", "", "Groww", "R07", "Vizag", "Vizag branch", "Bajaj Finserv", "Aditya Birla", "Angel One",
-        "Transaction Slip", "Flexi Cap Fund", "Anand Rathi", "Max Life", "Karol Bagh", "Thangaraj Muthusamy",
+        "Transaction Slip", "Flexi Cap Fund", "Anand Rathi", "Max Life", "Karol Bagh", "Vabbureni Muthusamy",
         "Sunita Joshi Associates", "Sunita Meera", "Joshi Sharma", "रवि", "शर्मा",
     ],
 )  # fmt: skip
@@ -218,10 +218,13 @@ def test_bld_c265_only_the_carried_names_the_text_can_hold_are_looked_for(
 
     monkeypatch.setattr(detect, "value_places", counted)
     others = [f"{a}{b}aro Raxqzv" for a in "BCDFGHJKLM" for b in "aeiou"]
-    numbers = {"1234567/89": ("folio", "patterns")}  # can be typed with other gaps, so always looked for
+    numbers = {"1234567890123456": ("account", "patterns")}
     carried = {name: FOUND for name in others} | {NAME: FOUND} | numbers
     assert _names(f"We told {NAME} to wait a week.", carried=carried) == [NAME]
-    assert looked == [NAME, "1234567/89"]
+    assert looked == [NAME]
+    looked.clear()  # a number typed with other gaps is looked for too (BLD-C275)
+    detect.carried_finds("Account 1234 5678-9012 3456 is late.", carried)
+    assert looked == ["1234567890123456"]
 
 
 # ---- a copy that is masked already ---------------------------------------------------------------------------------

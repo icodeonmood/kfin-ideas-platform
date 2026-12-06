@@ -353,6 +353,14 @@ p a {
   opacity: 0.5;
 }
 
+/* Full light is darker than paper: on its deepest blue the pack's --mute is 3.8:1 and its --blueT 4.48:1. The small
+   words of a screen must reach 4.5:1 on the light too (F-COLOR.contrast/1), so here both are a little darker (BLD-D050;
+   test e2e/contrast.spec.ts) */
+.amb[data-light="full"] ~ main {
+  --mute: #545459;
+  --blueT: #2746c2;
+}
+
 /* ---------- Reduced motion (F-MOTION.reduced): nothing travels, nothing loops, every screen simply appears ---------- */
 @media (prefers-reduced-motion: reduce) {
   *,
