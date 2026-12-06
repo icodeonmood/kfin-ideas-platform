@@ -1,20 +1,25 @@
-# Rehearsal 7 (lane A, r9; throwaway branch a/rehearsal7-1, never landed). ci.yml only; journeys off.
-# Each job checks out the r9 candidate itself (TO below, exactly) and rehearses IT's upgrade to it on real Docker, in
-# production mode with the file steps: install FROM, upgrade to TO, roll back, upgrade again. FROM is r8, and r7, r6.1 and
-# r5, what IT may still run. The r8 job is kept for the checks on the running stack: texts that r8 leaves readable, r9's two
-# one-time jobs, IT's reads, a wrong key, the restore drill, and the assistant switched on against a stand-in for the model
-# on the job's own network (no key, no call outside). Made-up data only.
+# Rehearsal 8 (lane A, r9.1; throwaway branch a/rehearsal8-1, never landed). ci.yml only; journeys off.
+# Each job checks out the r9.1 candidate itself (TO, the input `to` given at dispatch, exactly) and rehearses IT's upgrade to it on real Docker, in
+# production mode with the file steps: install FROM, upgrade to TO, roll back, upgrade again. r9.1 = r9 + BLD-C283 and
+# BLD-C284, the web app only. FROM is r8 (what IT runs), r9 (the demo) and r7. The r8 job is kept for the checks on the
+# running stack: texts that r8 leaves readable, the two one-time jobs, IT's reads, a wrong key, the restore drill, and the
+# assistant switched on against a stand-in for the model on the job's own network (no key, no call outside). Made-up data only.
 name: ci
 
 on:
   workflow_dispatch:
+    inputs:
+      to:
+        description: "TO: the r9.1 commit on main, all 40 characters (no branch, tag or short SHA)"
+        required: true
+        type: string
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 env:
-  TO: "72b37188e32ba48acd917c6df3a8a1681a92077b"
+  TO: ${{ inputs.to }}   # checked to be 40 hex characters before anything else runs
   OUTCOMES: db/migrations/20261122300900_suggestion_outcomes.sql
 
 jobs:
@@ -23,7 +28,7 @@ jobs:
     uses: ./.github/workflows/journeys.yml
 
   gates:
-    name: "rehearse ${{ matrix.from }} -> r9 (prod)${{ matrix.keep == 1 && ', kept, drill' || '' }}"
+    name: "rehearse ${{ matrix.from }} -> r9.1 (prod)${{ matrix.keep == 1 && ', kept, drill' || '' }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -31,13 +36,17 @@ jobs:
       matrix:
         include:
           - { from: launch-2026-11-20-r8, keep: 1 }
+          - { from: launch-2026-11-20-r9, keep: 0 }
           - { from: launch-2026-11-20-r7, keep: 0 }
-          - { from: launch-2026-11-20-r6.1, keep: 0 }
-          - { from: launch-2026-11-20-r5, keep: 0 }
     defaults:
       run:
         shell: bash   # -eo pipefail
     steps:
+      - name: TO is one exact commit (40 hex characters)
+        run: |
+          [[ "$TO" =~ ^[0-9a-f]{40}$ ]] || { echo "TO must be exactly 40 lowercase hex characters, not a branch, tag or short SHA"; exit 1; }
+          echo "TO $TO"
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TO }}
@@ -52,7 +61,7 @@ jobs:
           echo "FROM ${{ matrix.from }} = $(git rev-parse '${{ matrix.from }}^{commit}')"
           echo "TO   $(git rev-parse HEAD)"
           [[ "$(git rev-parse HEAD)" == "$TO" ]] || { echo "HEAD is not TO"; exit 1; }
-          for t in launch-2026-11-20-r8 launch-2026-11-20-r7 launch-2026-11-20-r6 launch-2026-11-20-r5; do
+          for t in launch-2026-11-20-r9 launch-2026-11-20-r8 launch-2026-11-20-r7 launch-2026-11-20-r6 launch-2026-11-20-r5; do
             git merge-base --is-ancestor "$t" HEAD && echo "$t is an ancestor of TO" || echo "$t is NOT an ancestor of TO"
           done
           # r6.1 was cut on a side branch: not an ancestor. TO carries it when its fix commit has a patch-equivalent
@@ -61,6 +70,10 @@ jobs:
           echo "migrations TO has that FROM lacks: $(LC_ALL=C comm -13 <(git ls-tree --name-only '${{ matrix.from }}' db/migrations/ | sort) <(git ls-tree --name-only HEAD db/migrations/ | sort) | grep -c . || true)"
           git cat-file -e "HEAD:$OUTCOMES" 2>/dev/null && echo "TO carries $OUTCOMES" || echo "TO does not carry $OUTCOMES"
           [[ -z "$(git status --porcelain)" ]] && echo "checkout clean"
+          # r9.1 is the web app only: the worker, the database and the stack files are r9's.
+          echo "r9 -> TO, files changed: $(git diff --name-only launch-2026-11-20-r9 HEAD | wc -l)"
+          echo "  outside the web app (services db infra agents seed Makefile): $(git diff --name-only launch-2026-11-20-r9 HEAD -- services db infra agents seed Makefile | wc -l)"
+          git diff --name-only launch-2026-11-20-r9 HEAD -- services db infra agents seed Makefile
 
       - name: "The made-up texts, the stand-in for the model, and IT's reads"
         run: |
@@ -295,7 +308,7 @@ jobs:
           SH
           bash -n "$RUNNER_TEMP/reads.sh" && echo "reads.sh: $(grep -c '^docker exec' "$RUNNER_TEMP/reads.sh") reads"
 
-      - name: "Install ${{ matrix.from }} in production mode with files, upgrade to r9, roll back, upgrade again"
+      - name: "Install ${{ matrix.from }} in production mode with files, upgrade to r9.1, roll back, upgrade again"
         run: |
           W="$PWD/.data-uat-upgrade-rehearsal"
           # As IT did once on the launch server (UAT.md): the data folder to the worker's uid 10001, ops/ and backups/
@@ -702,6 +715,10 @@ jobs:
               ("service.rehidden_sweep_queued", "the sweep queued"): [0, 1, 0, 1] + ([0, 1, 0, 0] if kept else []),
               ("hide.rehidden_swept", "the sweep finished"): [0, 1, 0, 1] + ([0, 0, 1, 0] if kept else []),
           }
+          if sys.argv[3] == "launch-2026-11-20-r9":
+              # r9's own install runs both jobs once on its empty database; r9.1 has r9's worker, and the rollback
+              # restores a database that has had them, so no later start queues either.
+              WANTED = {k: [1, 0, 0, 0] for k in WANTED}
           STARTS = 8 if kept else 4
           bad = 0
           for f in files:
@@ -734,7 +751,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: rehearsal7-${{ matrix.from }}
+          name: rehearsal8-${{ matrix.from }}
           path: |
             ${{ runner.temp }}/rehearsal.log
             ${{ runner.temp }}/drill-1.log
