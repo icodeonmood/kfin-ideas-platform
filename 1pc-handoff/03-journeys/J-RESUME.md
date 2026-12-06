@@ -1,11 +1,11 @@
 ---
 id: J-RESUME
 title: Start anywhere, finish anywhere
-rev: 1
-status: baseline
+rev: 2
+status: changed
 source: reference/prototype/Home.dc.html
 depends_on: [S-03, S-04B, S-H3, S-H5, L-DRAFT]
-last_delta: none
+last_delta: D-0001
 ---
 
 # J-RESUME: Start anywhere, finish anywhere

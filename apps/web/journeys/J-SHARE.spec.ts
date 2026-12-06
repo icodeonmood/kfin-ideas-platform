@@ -43,7 +43,8 @@ import {
 
 // --- Run-time patterns ----------------------------------------------------------------------------------------------
 
-const DAY = String.raw`[A-Z][a-z]+day \d{1,2} [A-Z][a-z]+`; // "Friday 20 November"
+// A day as the app writes it: "Friday 20 November"; in another year "Friday 1 January 2027" (BLD-G021).
+const DAY = String.raw`[A-Z][a-z]+day \d{1,2} [A-Z][a-z]+(?: \d{4})?`;
 const REF = String.raw`IDEA-\d{4}-\d{6}`;
 const WEB_HOST = new URL(process.env.E2E_BASE_URL || "http://localhost:3000").host;
 const OIDC_AUTHORIZE = `${(process.env.OIDC_ISSUER || "http://localhost:8090/default").replace(/\/$/, "")}/authorize`;
