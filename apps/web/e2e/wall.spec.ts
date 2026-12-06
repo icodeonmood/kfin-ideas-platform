@@ -660,7 +660,10 @@ test.describe("S-WALL", () => {
     await expect(firstKindling(page), "Kindling shows Problems").toContainText(KINDLING[0]!.items[0]!.title);
     await expect(page).toHaveURL(/\/wall\?kind=problem&sort=crew$/);
     await expect.poll(() => asked.filter((q) => q.get("sort") === "crew").length).toBe(1);
-    expect(asked.map((q) => q.get("sort")), "Popular was never asked for").not.toContain("popular");
+    expect(
+      asked.map((q) => q.get("sort")),
+      "Popular was never asked for",
+    ).not.toContain("popular");
   });
 });
 
