@@ -385,6 +385,45 @@ def test_BLD_C177_the_throwaway_database_is_dropped_even_on_failure(monkeypatch:
     assert sql[-1].startswith("DROP DATABASE IF EXISTS")
 
 
+def test_BLD_C286_the_one_off_dbmate_run_never_creates_starts_or_recreates_postgres(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lane A's read for the lead's live check (lane E, 7 Dec): without `--no-deps`, `docker compose run` first brings up
+    dbmate's dependency, so a postgres service whose settings differ at all could recreate the demo's Postgres. With it,
+    dbmate only joins the stack's network and reaches the Postgres that is running."""
+    import subprocess
+
+    import psycopg
+
+    runs: list[list[str]] = []
+
+    class Admin:
+        def __enter__(self) -> Admin:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+        def execute(self, statement: str) -> None:
+            return None
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        runs.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(psycopg, "connect", lambda *a, **k: Admin())
+    monkeypatch.setattr(sarvam_live.subprocess, "run", fake_run)
+    with sarvam_live.throwaway_database():
+        pass
+    (cmd,) = runs
+    assert cmd[-2:] == ["dbmate", "up"]
+    run = cmd.index("run")
+    assert cmd[:2] == ["docker", "compose"] and "--no-deps" in cmd[run:]
+    assert run < cmd.index("--no-deps") < cmd.index("-e")
+    assert not {"start", "restart", "--force-recreate", "--build", "--always-recreate-deps"} & set(cmd)
+    assert cmd.count("up") == 1  # dbmate's own command, never compose's
+
+
 def test_BLD_C177_no_database_is_one_plain_line(monkeypatch: pytest.MonkeyPatch) -> None:
     import psycopg
 
