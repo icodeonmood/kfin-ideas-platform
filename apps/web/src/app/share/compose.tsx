@@ -46,7 +46,7 @@ import {
   type Readiness,
 } from "@/components/compose/draft-panel";
 import { InterviewCard, NO_WORDS, soFarLine, type InterviewWords } from "@/components/compose/interview";
-import { Prompt, PROMPT_COPY, Starters } from "@/components/compose/prompt";
+import { clock, Prompt, PROMPT_COPY, Starters } from "@/components/compose/prompt";
 import { Dock } from "@/components/shell/phone";
 import { Taskbar, type SaveState } from "@/components/shell/taskbar";
 import { teamUpOpener, useTeamUpSheet } from "@/components/teamup/teamup-sheet";
@@ -147,11 +147,8 @@ export const TELL_BAR_COPY = {
   keep: "Keep it",
 } as const;
 
-/** "0:14": minutes and seconds of a voice note so far. */
-export function clock(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
+/** "0:14": minutes and seconds of a voice note so far (C-PROMPT's, BLD-C284; S3's dock uses it too). */
+export { clock };
 
 /** S3: whether the browser already allows the microphone. Never asks: with no answer, or "prompt", it is no. */
 export async function micAllowed(): Promise<boolean> {
@@ -790,6 +787,10 @@ export function Compose({
 
   const handled = useRef<VoiceCaptureState | null>(null);
   const { state: voiceState, reset: voiceReset } = voice;
+  /** BLD-C284: the send button was pressed while recording; the words go once the note is in, never if it fails. */
+  const sendAfterNote = useRef(false);
+  /** Counts each send the note asked for; the effect after `send` sends once per count, with the words in. */
+  const [noteSends, setNoteSends] = useState(0);
   useEffect(() => {
     const s = voiceState;
     if (handled.current === s) return;
@@ -797,6 +798,7 @@ export function Compose({
     const t = setTimeout(() => {
       if (handled.current === s) return;
       handled.current = s;
+      const andSend = sendAfterNote.current;
       if (s.status === "done") {
         takeNote(s.note);
         voiceReset();
@@ -806,6 +808,9 @@ export function Compose({
         const heard = s.text;
         setBox((b) => (b.trim() ? `${b.replace(/\s+$/, "")} ${heard}` : heard)); // nothing heard is lost
       }
+      if (!andSend || ["asking", "recording", "sending"].includes(s.status)) return; // still coming
+      sendAfterNote.current = false;
+      if (s.status === "done" || s.status === "idle") setNoteSends((n) => n + 1); // with the same render's words
     }, 0);
     return () => clearTimeout(t);
   }, [voiceState, voiceReset, takeNote]);
@@ -989,6 +994,20 @@ export function Compose({
     screen,
     settleBoxFiles,
   ]);
+
+  // BLD-C284: send while recording. The note's words reach the box in the same render as the count, so the send
+  // after it, a tick later, is that render's or a later one's: never the words from before the note.
+  const sendNow = useRef(send);
+  useEffect(() => {
+    sendNow.current = send;
+  });
+  const sentNotes = useRef(0);
+  useEffect(() => {
+    if (noteSends === sentNotes.current) return;
+    sentNotes.current = noteSends;
+    const t = setTimeout(() => void sendNow.current(), 0);
+    return () => clearTimeout(t);
+  }, [noteSends]);
 
   // ── Team up from a similar idea (C-PREVIEW → lane F's C-SHEET-TEAMUP; J-SIMILAR/3–5) ───────────────────────
   const [waiting, setWaiting] = useState<Record<string, string>>({});
@@ -1332,6 +1351,10 @@ export function Compose({
         stop: voice.stop,
         noticeShown: voice.noticeShown,
       }}
+      onSendAfterStop={() => {
+        sendAfterNote.current = true;
+      }}
+      stopInDock={phone && listening}
       device={device}
       micFirst={!conversation}
       english={english}

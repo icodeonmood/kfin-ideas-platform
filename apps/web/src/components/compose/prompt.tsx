@@ -8,8 +8,12 @@
  * The tool row reads, from the left: the "+" (`attach`, DEC-124), the key hint, then the mic and the round button at
  * the right; Move to Review is never in it (Tell it's bar holds it, DEC-166). Files show as rows above the
  * words (`files`) and the picker opens between the words and the tool row (`picker`), as the Home board draws them.
+ * While recording (BLD-C284, the lead's ask of 6 Dec 2026) the row reads "Stop" with its time on the left, the
+ * listening line, then the screen's own send button at the right, on; no mic icon and no "+". Stop stops and the
+ * words wait in the box, editable; send while recording stops and asks the screen to send once the words are in
+ * (`onSendAfterStop`). Focus goes from the round mic to Stop, and from Stop to the end of the box.
  */
-import { forwardRef, useEffect, useId, useState, type ReactNode } from "react";
+import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 
 import {
   IconArrowUp,
@@ -18,7 +22,6 @@ import {
   IconMic,
   IconMicOff,
   IconScreens,
-  IconStop,
   IconWave,
 } from "@/components/compose/icons";
 import type { HiddenSpan } from "@/lib/contracts";
@@ -40,6 +43,8 @@ export const PROMPT_COPY = {
   speakInstead: "Speak instead",
   sayInstead: "Say it instead",
   stopAndUse: "Stop, and use what you said",
+  /** BLD-C284: the recording's Stop in the box's row; its time shows beside it, not read */
+  stop: "Stop",
   typeOrSpeak: "Type or speak first",
   micBlocked: "Microphone blocked",
   startersLabel: "Or start from one of these",
@@ -116,7 +121,18 @@ export type PromptProps = {
   /** Home (S-03): with words in the box the round button is a link on to Tell it, named by `sendLabel`
    * ("Continue to Share a problem", Home.md); a click sends (`onSend`) instead of following it. */
   sendHref?: string;
+  /** BLD-C284: the send button pressed while recording. The box has stopped the recording; the screen sends once
+   * the words are in, and sends nothing if the note fails. */
+  onSendAfterStop?(): void;
+  /** S3 listening on a phone: the dock holds the Stop, so the box shows none of its own (BLD-C284). */
+  stopInDock?: boolean;
 };
+
+/** "0:14": minutes and seconds of a voice note so far. */
+export function clock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
 
 function Mirror({
   text,
@@ -169,6 +185,8 @@ export const Prompt = forwardRef<HTMLTextAreaElement, PromptProps>(function Prom
     className,
     sending,
     sendHref,
+    onSendAfterStop,
+    stopInDock,
   } = props;
   const id = useId();
   // Typed once (BLD-C240): the hint never comes back after the box is cleared, as the board's `!draft && !typed`.
@@ -188,35 +206,72 @@ export const Prompt = forwardRef<HTMLTextAreaElement, PromptProps>(function Prom
 
   const micLabel = blocked
     ? PROMPT_COPY.micBlocked
-    : recording
-      ? PROMPT_COPY.stopAndUse
-      : device === "phone"
-        ? PROMPT_COPY.sayInstead
-        : PROMPT_COPY.speakInstead;
+    : device === "phone"
+      ? PROMPT_COPY.sayInstead
+      : PROMPT_COPY.speakInstead;
   const roundIsMic = Boolean(voice) && micFirst && !has && !recording && !blocked;
   // While the words are sending the small mic does nothing, and says so as Send does (lane D, BLD-C232).
   const micInert = Boolean(sending) && !recording;
   const canSend = has && !recording && !sending;
+  // While recording the send button is on: it stops, and the screen sends once the words are in (BLD-C284).
+  const sendable = canSend || (recording && Boolean(voice));
+  const seconds = v && (v.status === "recording" || v.status === "sending") ? v.seconds : null;
+
+  // Focus follows the row (WCAG 2.4.3): the round mic that started it goes, so Stop takes the focus; Stop goes as
+  // it stops, so the box takes it, the cursor at the end, ready for words by hand.
+  const box = useRef<HTMLTextAreaElement | null>(null);
+  const stopRef = useRef<HTMLButtonElement>(null);
+  useImperativeHandle(ref, () => box.current as HTMLTextAreaElement, []); // the screen's ref is the same box
+  const wasRecording = useRef(recording);
+  useEffect(() => {
+    if (wasRecording.current === recording) return;
+    wasRecording.current = recording;
+    const active = document.activeElement;
+    if (active && active !== document.body) return; // the person is somewhere else on the page
+    if (recording) stopRef.current?.focus();
+    else if (box.current) {
+      const el = box.current;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+  }, [recording]);
   const englishLines = english ? (typeof english === "string" ? [english] : english) : [];
 
-  const mic = voice ? (
-    <button
-      type="button"
-      className={`mic2${recording ? " stop" : ""}${blocked ? " blk" : ""}${roundIsMic ? " hid" : ""}${micInert ? " dim" : ""}`}
-      aria-pressed={recording}
-      aria-busy={status === "asking" || status === "sending" ? true : undefined}
-      aria-disabled={micInert ? true : undefined}
-      aria-label={micLabel}
-      title={micLabel}
-      onClick={() => {
-        if (micInert) return;
-        if (recording) voice.stop();
-        else voice.start();
-      }}
-    >
-      {blocked ? <IconMicOff /> : <IconMic />}
-    </button>
-  ) : null;
+  const stop =
+    voice && recording && !stopInDock ? (
+      <button
+        ref={stopRef}
+        type="button"
+        className="vstop"
+        aria-busy={status === "sending" ? true : undefined}
+        onClick={() => voice.stop()}
+      >
+        <span className="stopsq" aria-hidden="true" />
+        {PROMPT_COPY.stop}
+        {seconds !== null ? (
+          <span className="vtime" aria-hidden="true">
+            , {clock(seconds)}
+          </span>
+        ) : null}
+      </button>
+    ) : null;
+
+  // Not while recording: Stop is its own button then (BLD-C284), so the mic only starts, never toggles.
+  const mic =
+    voice && !recording ? (
+      <button
+        type="button"
+        className={`mic2${blocked ? " blk" : ""}${roundIsMic ? " hid" : ""}${micInert ? " dim" : ""}`}
+        aria-disabled={micInert ? true : undefined}
+        aria-label={micLabel}
+        title={micLabel}
+        onClick={() => {
+          if (!micInert) voice.start();
+        }}
+      >
+        {blocked ? <IconMicOff /> : <IconMic />}
+      </button>
+    ) : null;
 
   return (
     // `picking` while the picker is open, so a screen can style around it without :has() (Firefox 111, the floor).
@@ -233,7 +288,7 @@ export const Prompt = forwardRef<HTMLTextAreaElement, PromptProps>(function Prom
           {label}
         </label>
         <textarea
-          ref={ref}
+          ref={box}
           id={id}
           className="ta"
           value={shown}
@@ -259,8 +314,9 @@ export const Prompt = forwardRef<HTMLTextAreaElement, PromptProps>(function Prom
         />
       </div>
       {picker}
-      <div className={`cfoot${attach ? " tools" : ""}`}>
-        {attach}
+      <div className={`cfoot${attach || stop ? " tools" : ""}`}>
+        {recording ? null : attach}
+        {stop}
         <p className="cnt" id={`${id}-help`}>
           {recording ? VOICE_LISTENING : has && keyHint ? PROMPT_COPY.keys : null}
         </p>
@@ -276,7 +332,9 @@ export const Prompt = forwardRef<HTMLTextAreaElement, PromptProps>(function Prom
             </span>
           ) : null}
           {roundIsMic && voice ? (
+            // Its own node (the key), so as it goes the focus goes with it and Stop takes it, never the send button.
             <button
+              key="round-mic"
               type="button"
               className="send voice"
               aria-label={PROMPT_COPY.tapToSpeak}
@@ -311,15 +369,18 @@ export const Prompt = forwardRef<HTMLTextAreaElement, PromptProps>(function Prom
           ) : (
             <button
               type="button"
-              className={`send${canSend ? " on" : " dim"}`}
-              aria-label={recording || blocked ? PROMPT_COPY.typeOrSpeak : sendLabel}
-              title={recording || blocked ? PROMPT_COPY.typeOrSpeak : sendLabel}
-              aria-disabled={canSend ? undefined : true}
+              className={`send${sendable ? " on" : " dim"}`}
+              aria-label={blocked ? PROMPT_COPY.typeOrSpeak : sendLabel}
+              title={blocked ? PROMPT_COPY.typeOrSpeak : sendLabel}
+              aria-disabled={sendable ? undefined : true}
               onClick={() => {
-                if (canSend) onSend();
+                if (recording && voice) {
+                  voice.stop();
+                  onSendAfterStop?.();
+                } else if (canSend) onSend();
               }}
             >
-              {recording ? <IconStop className="stopi" /> : <IconArrowUp className="arrow" />}
+              <IconArrowUp className="arrow" />
             </button>
           )}
         </span>

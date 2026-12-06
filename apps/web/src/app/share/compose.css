@@ -269,11 +269,6 @@
   color: var(--ink);
 }
 
-.cz .mic2.stop {
-  background: var(--blue);
-  color: #ffffff;
-}
-
 .cz .mic2.blk {
   background: var(--warnW);
   color: var(--warnT);
@@ -323,9 +318,45 @@
   cursor: default;
 }
 
-.cz :is(.mic2, .send):focus-visible {
+.cz :is(.mic2, .send, .vstop):focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: 2px;
+}
+
+/* While recording (BLD-C284): Stop leads the tool row, its time beside it (seen, not read), one line at 320px; the
+   send button keeps the right. The fill is the one the recording mic had. */
+.cz .vstop {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-width: var(--target);
+  min-height: var(--target);
+  padding: 0 16px 0 14px;
+  border: 0;
+  border-radius: var(--r-round);
+  background: var(--blue);
+  color: #ffffff;
+  font: 500 14.5px/1 var(--ft);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cz .vstop[aria-busy="true"] {
+  cursor: progress;
+}
+
+.cz .vstop .stopsq {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.cz .vstop + .cnt {
+  margin-left: 8px;
 }
 
 /* ---------- C-PROMPT.attach (DEC-124, BLD-C213): the "+" first in the tool row, the picker, the rows ---------- */

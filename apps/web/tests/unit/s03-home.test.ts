@@ -1330,24 +1330,26 @@ describe("S-03 C-PROMPT.voice: the round voice button in Home's empty box (WF-02
     expect(push).not.toHaveBeenCalled();
   });
 
-  it("V-ACC S-03, L-DRAFT.voice: recording shows Stop (axe); a finished note goes into the draft the tap made, as voice with its stream, and S-04B opens on it", async () => {
+  it("V-ACC S-03, L-DRAFT.voice: recording shows Stop (axe); a finished note waits, then Continue sends it into the draft the tap made, as voice with its stream, and S-04B opens on it (BLD-C284)", async () => {
     const d = draftRoutes();
     await show(d.routes);
     await tap("Tap to start speaking");
     await hear({ status: "recording", seconds: 3, maxSeconds: 180, text: NOTE.text, spans: [] });
-    const stop = button("Stop, and use what you said")!;
+    const stop = host.querySelector(".hm-hero-in .cfoot .vstop") as HTMLButtonElement;
     expect(stop).toBeTruthy();
-    expect(stop.getAttribute("aria-pressed")).toBe("true");
     expect(box().value).toBe(NOTE.text); // the words as they are heard
     expect(await axeSerious()).toEqual([]);
     await act(async () => stop.click());
     expect(voice.stop).toHaveBeenCalledTimes(1);
 
     await hear({ status: "done", note: NOTE });
+    expect(d.messages).toEqual([]); // BLD-C284: it waits in the box until the person sends
+    expect(voice.reset).toHaveBeenCalled();
+    await act(async () => link("Continue to Share a problem")!.click());
+    await settle();
     expect(d.created).toHaveLength(1);
     expect(d.messages.map((m) => [m.via, m.text, m.stream_id])).toEqual([["voice", NOTE.text, STREAM]]);
     expect(d.keys).toEqual([d.messages[0]!.client_id]);
-    expect(voice.reset).toHaveBeenCalled();
     expect(push).toHaveBeenCalledWith(`/share/${NEW_DRAFT}`);
     expect(push).toHaveBeenCalledTimes(1);
   });
@@ -1361,6 +1363,8 @@ describe("S-03 C-PROMPT.voice: the round voice button in Home's empty box (WF-02
     await tap("Speak instead");
     expect(voice.start).toHaveBeenCalledTimes(2);
     await hear({ status: "done", note: NOTE });
+    await act(async () => link("Continue to Share a problem")!.click()); // BLD-C284: the person sends
+    await settle();
     expect(d.created).toHaveLength(1); // the draft the first tap made (or a first file: the same create-once draft)
     expect(d.messages.map((m) => [m.via, m.text, m.stream_id])).toEqual([
       ["typed", TYPED, undefined],
@@ -1372,14 +1376,15 @@ describe("S-03 C-PROMPT.voice: the round voice button in Home's empty box (WF-02
     expect(push).toHaveBeenCalledWith(`/share/${NEW_DRAFT}`);
   });
 
-  it("BLD-C220 review fix, L-DRAFT.voice: while a note goes in, a second note adds nothing and the microphone does not start", async () => {
+  it("BLD-C220 review fix, BLD-C284: a second note joins the box with its own stream; while the words go in, the microphone does not start", async () => {
+    const TWO = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e";
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
-    const messages: unknown[] = [];
+    const messages: Record<string, unknown>[] = [];
     const routes = baseRoutes({
       [`/api/drafts/${NEW_DRAFT}/messages`]: async (init) => {
-        messages.push(JSON.parse(String(init?.body)));
-        await held; // the first note's message is still going in
+        messages.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        await held; // the first message is still going in
         const message = { id: `m-${messages.length}` };
         return { status: 202, body: { run_id: "r-1", message, draft: { id: NEW_DRAFT, messages: [] } } };
       },
@@ -1389,19 +1394,28 @@ describe("S-03 C-PROMPT.voice: the round voice button in Home's empty box (WF-02
     await tap("Tap to start speaking");
     voice.start.mockClear();
     await hear({ status: "done", note: NOTE });
-    expect(messages).toHaveLength(1);
-    await hear({ status: "done", note: { ...NOTE, streamId: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e" } });
-    expect(messages).toHaveLength(1); // the second note added nothing
+    await hear({
+      status: "done",
+      note: { ...NOTE, streamId: TWO, text: "Har form mein das minute lagte hain" },
+    });
+    expect(box().value).toBe(`${NOTE.text} Har form mein das minute lagte hain`);
+    await act(async () => link("Continue to Share a problem")!.click());
+    await settle();
+    expect(messages).toHaveLength(1); // the first note's message is still going in
     expect(button("Speak instead")!.getAttribute("aria-disabled")).toBe("true"); // and it says so (BLD-C232)
     expect(button("Speak instead")!.classList.contains("dim")).toBe(true);
     await act(async () => button("Speak instead")?.click());
-    expect(voice.start).not.toHaveBeenCalled(); // no new capture while one goes in
+    expect(voice.start).not.toHaveBeenCalled(); // no new capture while the words go in
     release();
     await settle();
+    expect(messages.map((m) => [m.via, m.text, m.stream_id])).toEqual([
+      ["voice", NOTE.text, STREAM],
+      ["voice", "Har form mein das minute lagte hain", TWO],
+    ]);
     expect(push).toHaveBeenCalledTimes(1);
   });
 
-  it("BLD-C220 review fix, L-DRAFT.voice: after a note fails back into the box, the next note is taken as usual", async () => {
+  it("BLD-C220 review fix, BLD-C284: a refused send keeps the note in the box with its stream; the next Continue sends it with the same key", async () => {
     let first = true;
     const d = draftRoutes(() => {
       if (!first) return undefined as never; // the route's usual answer
@@ -1411,10 +1425,18 @@ describe("S-03 C-PROMPT.voice: the round voice button in Home's empty box (WF-02
     await show(d.routes);
     await tap("Tap to start speaking");
     await hear({ status: "done", note: NOTE });
+    await act(async () => link("Continue to Share a problem")!.click());
+    await settle();
     expect(box().value).toBe(NOTE.text);
+    expect(text()).toContain("That message is too long.");
     expect(push).not.toHaveBeenCalled();
-    await hear({ status: "done", note: { ...NOTE, streamId: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e" } });
-    expect(d.messages.length).toBeGreaterThan(1); // taken: not stuck behind the failed one
+    await act(async () => link("Continue to Share a problem")!.click());
+    await settle();
+    expect(d.messages.map((m) => [m.via, m.text, m.stream_id])).toEqual([
+      ["voice", NOTE.text, STREAM],
+      ["voice", NOTE.text, STREAM],
+    ]);
+    expect(d.keys[0]).toBe(d.keys[1]); // one message however often it is retried
     expect(push).toHaveBeenCalledWith(`/share/${NEW_DRAFT}`);
   });
 

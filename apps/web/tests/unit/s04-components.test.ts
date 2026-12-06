@@ -98,7 +98,8 @@ describe("C-PROMPT (S-04, S-04B; BLD-C124)", () => {
   it("C-PROMPT.keys/1 with words: the key hint, 'Speak instead', and Enter sends while Shift and Enter does not", () => {
     const calls = prompt({ value: "Investors call the branch about R07 codes" });
     expect(host.textContent).toContain("Enter starts your draft. Shift and Enter for a new line.");
-    expect(button("Speak instead")?.getAttribute("aria-pressed")).toBe("false");
+    // BLD-C284: the mic only starts (Stop is its own button while recording), so it is no toggle
+    expect(button("Speak instead")?.hasAttribute("aria-pressed")).toBe(false);
     const send = button("Start my draft")!;
     expect(send.getAttribute("aria-disabled")).toBeNull();
     const box = host.querySelector("textarea")!;
@@ -116,16 +117,17 @@ describe("C-PROMPT (S-04, S-04B; BLD-C124)", () => {
     expect(calls.mod).toBe(1); // C-PROMPT.keys/2
   });
 
-  it("C-PROMPT.voice listening: the words grow in the box, 'Stop, and use what you said', and it is told once", () => {
+  it("C-PROMPT.voice listening: the words grow in the box, Stop on the left, the send on, and it is told once (BLD-C284)", () => {
     const calls = prompt(
       { value: "" },
       { status: "recording", seconds: 4, maxSeconds: 180, text: "Folio wale customers ko", spans: [] },
     );
     expect(host.querySelector("textarea")!.value).toBe("Folio wale customers ko");
     expect(host.querySelector("textarea")!.readOnly).toBe(true);
-    const stop = button("Stop, and use what you said")!;
-    expect(stop.getAttribute("aria-pressed")).toBe("true");
-    expect(button("Type or speak first")?.getAttribute("aria-disabled")).toBe("true");
+    const stop = host.querySelector(".cfoot .vstop") as HTMLButtonElement;
+    expect(stop.textContent).toBe("Stop, 0:04"); // "Stop" is its name; the time is aria-hidden
+    expect(stop.hasAttribute("aria-pressed")).toBe(false);
+    expect(button("Start my draft")?.getAttribute("aria-disabled")).toBeNull(); // BLD-C284: it sends once stopped
     const told = host.querySelector('[role="status"]')!;
     expect(told.textContent).toBe(VOICE_LISTENING); // the state, never the seconds ticking
     expect(told.textContent).not.toContain("0:04"); // never the seconds ticking
