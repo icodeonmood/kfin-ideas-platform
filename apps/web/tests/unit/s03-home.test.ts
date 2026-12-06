@@ -1480,7 +1480,7 @@ describe("S-03 C-PROMPT.voice: the round voice button in Home's empty box (WF-02
     expect(src).toMatch(/from "@\/lib\/voice-copy"/);
   });
 
-  it("V-ACC S-03, L-DRAFT.voice: a note that cannot be added keeps its words in the box and says why; nothing opens", async () => {
+  it("V-ACC S-03, L-DRAFT.voice: a note that cannot be added keeps its words in the box and says why; nothing opens (BLD-C284: when Continue sends it)", async () => {
     const d = draftRoutes(() => ({
       status: 422,
       body: { error: { code: "too_long", message: "That message is too long." } },
@@ -1488,6 +1488,9 @@ describe("S-03 C-PROMPT.voice: the round voice button in Home's empty box (WF-02
     await show(d.routes);
     await tap("Tap to start speaking");
     await hear({ status: "done", note: NOTE });
+    expect(d.messages, "BLD-C284: the note waits in the box").toHaveLength(0);
+    await act(async () => link("Continue to Share a problem")!.click());
+    await settle();
     expect(d.messages).toHaveLength(1);
     expect(box().value).toBe(NOTE.text);
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("That message is too long.");

@@ -318,7 +318,13 @@
   cursor: default;
 }
 
-.cz :is(.mic2, .send, .vstop):focus-visible {
+.cz :is(.mic2, .send):focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+/* Stop's ring is the mic's and the send button's (BLD-C284); its own rule, so theirs reads as before */
+.cz .vstop:focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: 2px;
 }

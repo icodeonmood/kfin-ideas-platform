@@ -9,6 +9,9 @@
  *
  * Home's own tests are in s03-home.test.ts, and S3's in s04-variants.test.ts. Synthetic words only.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -208,7 +211,10 @@ describe("BLD-C284 C-PROMPT.voice while recording: Stop on the left, the screen'
     expect(stop.getAttribute("type")).toBe("button");
     expect(nameOf(stop)).toBe("Stop");
     expect(stop.textContent!.replace(/\s+/g, " ").trim()).toBe("Stop, 0:14");
-    expect(stop.querySelector('[aria-hidden="true"]')!.textContent).toContain("0:14");
+    const unread = [...stop.querySelectorAll('[aria-hidden="true"]')]
+      .map((el) => el.textContent ?? "")
+      .join("");
+    expect(unread, "the time is in the part that is not read").toContain("0:14");
     expect(stop.hasAttribute("aria-pressed")).toBe(false);
     expect(stop.hasAttribute("aria-label")).toBe(false); // the visible word is the name (WCAG 2.5.3)
   });
@@ -334,6 +340,20 @@ function draft(): Draft {
 
 type Sent = { method: string; url: string; key: string | null; body: Record<string, unknown> };
 
+describe("BLD-C284 C-PROMPT.voice: Stop's focus ring (WCAG 2.4.7)", () => {
+  it("Stop has the ring the mic and the send button have, in its own rule", () => {
+    const css = readFileSync(path.resolve(__dirname, "../../src/app/share/compose.css"), "utf8");
+    const ring = (selector: string) => {
+      const at = css.indexOf(`${selector} {`);
+      expect(at, `a rule for ${selector}`).toBeGreaterThanOrEqual(0);
+      const body = css.slice(at, css.indexOf("}", at));
+      return [/outline:\s*([^;]+);/.exec(body)?.[1], /outline-offset:\s*([^;]+);/.exec(body)?.[1]];
+    };
+    expect(ring(".cz .vstop:focus-visible")).toEqual(ring(".cz :is(.mic2, .send):focus-visible"));
+    expect(ring(".cz .vstop:focus-visible")).toEqual(["2px solid var(--blue)", "2px"]);
+  });
+});
+
 describe("BLD-C284 S-04B: send while recording, then the typed words and the note go, each its own message", () => {
   let sent: Sent[];
 
@@ -381,10 +401,12 @@ describe("BLD-C284 S-04B: send while recording, then the typed words and the not
     );
   });
 
+  // 1 ms a tick, not 0: the fake clock gives a 0 ms timer set during a tick 1 ms (vitest's fake timers), and the send
+  // that a note asks for is set as the screen settles inside one, so a 0 ms advance would never reach it.
   async function settle() {
     for (let i = 0; i < 4; i++)
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(1);
       });
   }
   async function showTellIt() {
