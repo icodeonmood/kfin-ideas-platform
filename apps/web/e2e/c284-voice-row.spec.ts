@@ -40,12 +40,14 @@ async function expectRecordingBar(page: Page, send: string, where: string) {
   const stop = foot.getByRole("button", { name: "Stop", exact: true });
   const line = foot.locator(".cnt");
   await expect(stop, `${where}: Stop`).toBeVisible({ timeout: 15_000 });
-  await expect(stop).toHaveText(/^Stop(, \d+:\d\d)?$/);
+  // The clock first (BLD-C288): when it draws, Stop widens, the line beside it can wrap and the row grows, so what is
+  // measured before it moves after it (lane D's read of run 47706577108; main's run 47711314041, W-555).
+  await expect(stop, `${where}: Stop's clock`).toHaveText(/^Stop, \d+:\d\d$/, { timeout: 15_000 });
   // As shown, not only as written: no gap may land between the word and the comma (lane D's walk 7).
   expect(
     await stop.evaluate((el) => (el as HTMLElement).innerText.trim()),
     `${where}: Stop's words as shown`,
-  ).toMatch(/^Stop(, \d+:\d\d)?$/);
+  ).toMatch(/^Stop, \d+:\d\d$/);
   await expect(line, `${where}: the listening line`).toHaveText("Listening. Up to 3 minutes.");
   await expect(
     page.getByRole("button", { name: send, exact: true }),
@@ -58,7 +60,15 @@ async function expectRecordingBar(page: Page, send: string, where: string) {
   await expect(foot.locator(".sendw"), `${where}: no send while recording`).toHaveCount(0);
   await expect(foot.locator(".mic2:not(.hid)"), `${where}: no mic icon while recording`).toHaveCount(0);
   await expect(foot.locator(".attach-btn"), `${where}: no '+' while recording`).toHaveCount(0);
-  const [f, s, l] = [(await foot.boundingBox())!, (await stop.boundingBox())!, (await line.boundingBox())!];
+  // The three boxes from one layout, so nothing can move between the reads (BLD-C288): Stop is the foot's `.vstop`
+  // and the line its `.cnt`, both found by name above.
+  const [f, s, l] = await foot.evaluate((el) => {
+    const box = (e: Element) => {
+      const r = e.getBoundingClientRect();
+      return { x: r.x, y: r.y, width: r.width, height: r.height };
+    };
+    return [box(el), box(el.querySelector(".vstop")!), box(el.querySelector(".cnt")!)];
+  });
   expect(s.x - f.x, `${where}: Stop on the left`).toBeLessThanOrEqual(32);
   expect(s.x + s.width, `${where}: the line after Stop`).toBeLessThanOrEqual(l.x);
   expect(Math.abs(s.y + s.height / 2 - (l.y + l.height / 2)), `${where}: on one line`).toBeLessThanOrEqual(4);
