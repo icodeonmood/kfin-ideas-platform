@@ -136,11 +136,11 @@ async function pickProblems(page: Page, phone: boolean) {
 }
 
 /**
- * BLD-D053: holds the Wall's answer for Problems' Kindling until the test lets it go, so a sort can be pressed while
- * the kind still loads. Added after mockWall, so it answers first (the newest route is tried first). With "fail" it
- * answers as a server that cannot load it.
+ * BLD-D053: holds the Wall's answer for a kind's Kindling (Problems unless named) until the test lets it go, so a
+ * sort can be pressed while the kind still loads. Added after mockWall, so it answers first (the newest route is
+ * tried first). With "fail" it answers as a server that cannot load it.
  */
-async function holdKindling(page: Page, answer: "ok" | "fail") {
+async function holdKindling(page: Page, answer: "ok" | "fail", kind = "problem", json = KINDLING) {
   let release!: () => void;
   const gate = new Promise<void>((done) => {
     release = () => done();
@@ -150,13 +150,13 @@ async function holdKindling(page: Page, answer: "ok" | "fail") {
     reached = () => done();
   });
   await page.route(
-    (url) => url.pathname === "/api/wall/kindling" && url.searchParams.get("kind") === "problem",
+    (url) => url.pathname === "/api/wall/kindling" && url.searchParams.get("kind") === kind,
     async (route: Route) => {
       reached();
       await gate;
       if (answer === "fail")
         return route.fulfill({ status: 503, json: { error: { code: "try_again", message: "" } } });
-      return route.fulfill({ json: KINDLING });
+      return route.fulfill({ json });
     },
   );
   return { asked, release };
@@ -180,6 +180,13 @@ const topRow = (page: Page) => page.locator(".wl-jt [data-row]").first();
 const failLine = (page: Page) =>
   page.getByRole("alert").filter({ hasText: "We can't load the Wall just now." }).first();
 const POPULAR = [...JUST_IN].sort((a, b) => b.opened_7d - a.opened_7d);
+
+/** BLD-D054: a second kind with twelve rows and a Kindling of its own, so the two kinds' rows can be told apart */
+const FIXES = JUST_IN.map((it, i) => ({ ...it, ...idea(300 + i, "fix") }));
+const FIX_KINDLING = KINDLING.map((s) => ({
+  ...s,
+  items: s.items.map((it) => ({ ...it, ...idea(Number(it.id.slice(-3)) + 100, "fix") })),
+}));
 
 test.describe("S-WALL", () => {
   test.describe.configure({ timeout: 60_000 });
@@ -661,6 +668,36 @@ test.describe("S-WALL", () => {
     await expect(page).toHaveURL(/\/wall\?kind=problem&sort=crew$/);
     await expect.poll(() => asked.filter((q) => q.get("sort") === "crew").length).toBe(1);
     expect(asked.map((q) => q.get("sort")), "Popular was never asked for").not.toContain("popular");
+  });
+
+  test("BLD-D054, V-ACC.browse/3: Show 5 more pressed while Fixes loads waits for it, then shows ten fixes; Kindling follows", async ({
+    page,
+  }, info) => {
+    test.skip(isPhone(info.project.name), "the desktop pages five at a time");
+    await openWall(page);
+    await mockWall(page, "twelve");
+    await page.route(
+      (url) => url.pathname === "/api/wall/just-in" && url.searchParams.get("kind") === "fix",
+      (route: Route) => {
+        const q = new URL(route.request().url()).searchParams;
+        const [offset, limit] = [Number(q.get("offset") ?? 0), Number(q.get("limit") ?? 5)];
+        return route.fulfill({ json: justIn(FIXES, q.get("sort") ?? "newest", offset, limit, "fix") });
+      },
+    );
+    await pickProblems(page, false);
+    const held = await holdKindling(page, "ok", "fix", FIX_KINDLING);
+    await pickKind(page, "Fixes");
+    await held.asked;
+    await page.getByRole("button", { name: "Show 5 more", exact: true }).click();
+    held.release();
+    const title = FIX_KINDLING[0]!.items[0]!.title;
+    await expect(firstKindling(page), "Kindling follows Fixes").toContainText(title);
+    await expect(page.locator('.wl-jt [data-row^="jin-IDEA-2026-9003"]'), "ten fixes").toHaveCount(10);
+    await expect(page.locator(".wl-jt [data-row]"), "and nothing else").toHaveCount(10);
+    await expect(topRow(page)).toHaveAttribute("data-row", `jin-${FIXES[0]!.id}`);
+    await expect(kindChip(page, "Fixes")).toHaveAttribute("aria-checked", "true");
+    await expect(page).toHaveURL(/kind=fix/);
+    await expect(page).toHaveURL(/more=1/);
   });
 });
 
