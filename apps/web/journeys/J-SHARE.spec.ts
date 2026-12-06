@@ -31,6 +31,7 @@ import {
   openPicker,
   PLUS,
   runSeconds,
+  signInAs,
   step,
   SWITCH_CACHE_WAIT,
   withSwitchOff,
@@ -444,6 +445,69 @@ step(
 );
 
 // --- J-SHARE.variants ------------------------------------------------------------------------------------------------
+
+/** v10 (BLD-B298): a link the row-4 sender adds to their idea on Edit it, as the review desk reads it. The address
+ * is made up (non-negotiable 11), and nothing asks its host for anything (non-negotiable 8). */
+const LINK_HOST = "dashboards.example.org";
+const LINK = `https://${LINK_HOST}/sip/failed-debits?view=branch`;
+
+step(
+  "J-SHARE/v10",
+  "S-R2",
+  "A link added on Edit it is a row on the review desk: its address as plain text, who added it, nothing to open",
+  { needs: ["S-06B", "S-R2", "BLD-B298"], after: ["J-SHARE/11", "J-SHARE/12"] },
+  async ({ browser, page }) => {
+    const idea = need("idea", "J-SHARE/11");
+    const ref = idea.split("/").pop() ?? "";
+    const asked: string[] = [];
+    const ask = (r: { url(): string }) => asked.push(new URL(r.url()).hostname);
+
+    // S-06B while the edit window is open: the desk opening the idea closes it (J-REVIEW/1), so the link goes in first.
+    await signInAsFresh(page, SENDER);
+    page.on("request", ask);
+    await page.goto(`${idea}/edit`);
+    const linkBox = page.getByRole("textbox", { name: "Or paste a link to a report, dashboard or ticket" });
+    await linkBox.fill(LINK);
+    await page
+      .locator(".ck-linkrow", { has: linkBox })
+      .getByRole("button", { name: "Add link", exact: true })
+      .click();
+    await expect(linkBox, "the link went in").toHaveValue("", { timeout: 30_000 });
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Saved. The review desk will see the latest version.")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expectNoSeriousAxeIssues(page);
+
+    // S-R2.left/2 and left/3: the review desk reads the link's row on Attachments and its name in the Attached part.
+    const desk = await browser.newContext();
+    try {
+      const d = await desk.newPage();
+      d.on("request", ask);
+      await signInAs(d, "lavanya");
+      await d.goto(`/desk/ideas/${ref}`);
+      const row = d.locator('section[aria-labelledby="arts-t"] li.ri-art', { hasText: LINK_HOST });
+      await expect(row).toHaveCount(1);
+      await expect(row.locator(".ri-art-ic")).toHaveText("Link");
+      await expect(row.locator("strong")).toContainText(`${LINK_HOST}/sip/failed-debits`);
+      await expect(row.locator("strong")).toContainText("view=branch");
+      await expect(row.locator(".meta")).toHaveText(`Attached by ${SENDER.first}. External link.`);
+      await expect(row.getByRole("link")).toHaveCount(0);
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await expect(row.locator(".pill")).toHaveCount(0);
+      await expect(
+        d.locator(".ri-part", { hasText: `One link: ${LINK_HOST}/sip/failed-debits.` }),
+      ).toHaveCount(1);
+      await expectNoSeriousAxeIssues(d);
+    } finally {
+      await desk.close();
+    }
+    expect(
+      asked.filter((h) => h === LINK_HOST),
+      "a link is never fetched",
+    ).toEqual([]);
+  },
+);
 
 step(
   "J-SHARE/v1",
