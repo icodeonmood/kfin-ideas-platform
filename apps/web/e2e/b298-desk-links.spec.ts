@@ -82,10 +82,12 @@ async function ideaWithFiles(code: string, title: string): Promise<string> {
 
 /** Lane D's pictures of the Attachments card, on a branch's CI run only: Playwright keeps them in
  * apps/web/test-results, which CI uploads as the run's `e2e-failed-tries` artifact. On main that artifact stays for
- * failed tries alone (BLD-A263). */
+ * failed tries alone (BLD-A263). On a phone the sticky panel and the tab bar would cover the card: they are hidden
+ * for the picture only. */
 async function picture(card: Locator, testInfo: TestInfo, label: string) {
   if (!process.env.CI || process.env.GITHUB_REF === "refs/heads/main") return;
-  await card.screenshot({ path: testInfo.outputPath(`b298-attachments-${label}.png`) });
+  const path = testInfo.outputPath(`b298-attachments-${label}.png`);
+  await card.screenshot({ path, style: ".ri-panel, .ptabs { visibility: hidden; }" });
 }
 
 /** Every label inside its tile, and neither the line nor a label under "Open". */

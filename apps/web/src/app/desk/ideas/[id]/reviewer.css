@@ -66,10 +66,13 @@
   row-gap: 4px;
   align-items: center;
 }
+/* A part's words too: a link's name in the Attached part ("One link: dashboards.example.org/refunds/today.") has
+   no place to break, and at 320 px pushed the page sideways (BLD-B298, WCAG 1.4.10) */
 .ri-art-b strong,
 .ri-art-b .meta,
 .ri-sim-t,
-.ri-a-files span {
+.ri-a-files span,
+.ri-part-t {
   overflow-wrap: anywhere;
 }
 .ri-art-b,
