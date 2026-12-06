@@ -1038,12 +1038,29 @@ def _hide_link(conn: Conn, idea_uuid: str, src: Sealed, start: int, end: int) ->
         details = [row if str(d["id"]) == str(row["id"]) else d for d in details]
         name_link(conn, att_id, src.owner_text, details)
         return row, links.decoded(src.owner_text[o_start:o_end])[0]
-    o_start, written = _selection(src.owner_text, o_start, o_end)
-    value = links.decoded(written)[0].strip()
-    kind = detect.classify(written, src.owner_text, o_start)  # read at its place: "folio=" names a folio
-    row = _new_detail(conn, idea_uuid, "file", src.id, o_start, o_start + len(written), kind, value)
+    o_start, o_end, value, kind = _link_words(src.owner_text, o_start, o_end)
+    row = _new_detail(conn, idea_uuid, "file", src.id, o_start, o_end, kind, value)
     name_link(conn, att_id, src.owner_text, [*details, row])
     return row, value
+
+
+def _link_words(address: str, start: int, end: int) -> tuple[int, int, str, str]:
+    """The words selected in an address as typed, read decoded, as the sweep masks them (BLD-B298, lane C's review):
+    the range takes whole escapes ("Kiran%2" is "Kiran%20") and drops the spaces around the words ("+a+" is "a"), and
+    what is left is refused as `_selection` refuses a selection, when it is shorter than three characters or has no
+    letter or digit (BLD-C066): "a" would be masked in every text on the idea. The kind is read in the decoded
+    address at its place ("folio=" names a folio, "%40" is an email's "@"). Returns the range in `address`, the
+    value and its kind."""
+    text, at = links.decoded(address)
+    picked = [i for i, (s, e) in enumerate(at) if s < end and e > start]
+    while picked and text[picked[0]].isspace():
+        picked.pop(0)
+    while picked and text[picked[-1]].isspace():
+        picked.pop()
+    value = text[picked[0] : picked[-1] + 1] if picked else ""
+    if len(value) < MIN_SELECTION or not any(ch.isalnum() for ch in value):
+        raise HideError(400, "range_invalid")
+    return at[picked[0]][0], at[picked[-1]][1], value, detect.classify(value, text, picked[0])
 
 
 def _hide_plain(

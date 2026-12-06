@@ -6,7 +6,7 @@
  * straight into this run's database, as b286-desk-file-rows.spec.ts does; the sharer adds the link through the API.
  * Synthetic data only.
  */
-import { expect, test, type Browser, type Locator } from "@playwright/test";
+import { expect, test, type Browser, type Locator, type TestInfo } from "@playwright/test";
 import { Client } from "pg";
 
 import { expectNoSeriousAxeIssues, PERSONAS, resizeTo, signIn } from "./helpers";
@@ -80,6 +80,14 @@ async function ideaWithFiles(code: string, title: string): Promise<string> {
   });
 }
 
+/** Lane D's pictures of the Attachments card, on a branch's CI run only: Playwright keeps them in
+ * apps/web/test-results, which CI uploads as the run's `e2e-failed-tries` artifact. On main that artifact stays for
+ * failed tries alone (BLD-A263). */
+async function picture(card: Locator, testInfo: TestInfo, label: string) {
+  if (!process.env.CI || process.env.GITHUB_REF === "refs/heads/main") return;
+  await card.screenshot({ path: testInfo.outputPath(`b298-attachments-${label}.png`) });
+}
+
 /** Every label inside its tile, and neither the line nor a label under "Open". */
 async function laidOut(row: Locator, label: string) {
   const tile = (await row.boundingBox())!;
@@ -140,7 +148,22 @@ test("BLD-B298 S-R2.left/2: a link is a row with its masked address and nothing 
     if (width !== page.viewportSize()!.width) await resizeTo(page, { width, height: 740 });
     await laidOut(row("branch-returns.pdf"), `checked at ${width}`);
     await laidOut(row("refund-slip-scan.pdf"), `customer detail at ${width}`);
+    await picture(card, testInfo, `${width}px`);
     await expectNoSeriousAxeIssues(page);
+  }
+  if (testInfo.project.name === "phone-360") {
+    // Lane D: the two-row look at its tightest, the list just over the container query's 360 px
+    await resizeTo(page, { width: 360, height: 740 });
+    const list = (await card.locator(".ri-arts-list").first().boundingBox())!;
+    const width = 360 + (360 - Math.floor(list.width)) + 2;
+    await resizeTo(page, { width, height: 740 });
+    for (const name of ["branch-returns.pdf", "refund-slip-scan.pdf"]) {
+      await laidOut(row(name), `${name}, two rows at ${width}`);
+      const badge = (await row(name).locator(".ri-art-ic").boundingBox())!;
+      const labels = (await row(name).locator(".ri-art-l").boundingBox())!;
+      expect(labels.x, `${name}: labels beside the badge at ${width}`).toBeGreaterThan(badge.x + badge.width);
+    }
+    await picture(card, testInfo, `two-rows-${width}px`);
   }
   expect(hosts).not.toContain(HOST);
 });
