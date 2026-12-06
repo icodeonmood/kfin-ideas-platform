@@ -214,3 +214,72 @@ def test_bld_c279_a_part_the_person_shows_is_hidden_when_the_desk_hides_that_sam
         saved = hide_message(db, iid, words, by=uid, source_id=mid, gatekeeper=False)
     assert pressed == saved.masked
     assert pressed_spans == _spans(db, iid, "message", mid)
+
+
+# ---- part 2: a message typed over -----------------------------------------------------------------------------------
+
+# Lane A's typed-over misses (next_mix.py, seed 10145, 6 Dec; made-up names from our tables and made-up words): the old
+# words, the new words, and the name r8 hid whole in the new words, which main left readable.
+TYPED_OVER = [
+    ("Nitin smita Syiemlieh Salma 8789483110", "Nitin", "Nitin"),
+    (
+        "Khedkar Nilesh Natwarlal Vikas Elumalai maity anurag Chopra Vikram Pervin Agarwal Ahmed 6923621659",
+        "Ahmed",
+        "Ahmed",
+    ),
+    (
+        "ABCPK8283L Sharmila Olvenu Mehmood Rathod Selin Branch Dsouza Shanthakumar Jinal Sahil, Nominee with.",
+        "We told Sahil to wait.",
+        "Sahil",
+    ),
+    (
+        "Bhagwat Parthapratim Thimqa 9770924330 Subhamoy Ramegowda Reshma Vrontka. Aarya Goel Subramanian Samareshlate "
+        "again.",
+        "Reshma Vrontka rang again about it.",
+        "Reshma Vrontka",
+    ),
+    (
+        "Abhay Dsouza folio 7461692/23 Mukesh ilqamba sudhanshu Pegu Raxqzv",
+        "We told Pegu Raxqzv to wait.",
+        "Pegu Raxqzv",
+    ),
+    (
+        "zulfiqar borse 7922664278 Moidu Parwez Meera Vrontka Simanta Agnes Surendran late again",
+        "The form of Meera Vrontka is late",
+        "Meera Vrontka",
+    ),
+]
+
+
+@pytest.mark.parametrize(("old", "new", "name"), TYPED_OVER, ids=[n for _, _, n in TYPED_OVER])
+def test_bld_c279_a_name_of_the_old_words_is_hidden_whole_in_the_words_typed_over_them(
+    hdb: Any, old: str, new: str, name: str
+) -> None:
+    """The customers typed in a row are one longer value now, and the first name or the name with a made-up word in it, said
+    alone in the new words, was not looked for. The old words are read again with the first tables, as r8 read them."""
+    db = hdb
+    uid, code = person(db)
+    iid = idea(db, code)
+    mid, out = message(db, iid, uid, old)
+    assert name.split()[0] not in out.masked
+
+    with db.transaction():
+        again = hide_message(db, iid, new, by=uid, source_id=mid, gatekeeper=False)
+    for word in name.split():
+        assert word not in again.masked
+
+
+def test_bld_c279_a_name_the_person_shows_in_the_old_words_stays_readable_in_the_new(hdb: Any) -> None:
+    """Only a name that meets a detail still hidden in the old words is looked for. A guard: true before BLD-C279."""
+    db = hdb
+    uid, code = person(db)
+    iid = idea(db, code)
+    old, new, name = TYPED_OVER[0]
+    mid, _ = message(db, iid, uid, old)
+    for d in details_for(db, iid, "message", mid):
+        if d["kind"] == "name":
+            show(db, iid, str(d["id"]), reason="made_up_example", by=uid)
+
+    with db.transaction():
+        again = hide_message(db, iid, new, by=uid, source_id=mid, gatekeeper=False)
+    assert again.masked == name
