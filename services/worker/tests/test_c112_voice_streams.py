@@ -326,6 +326,33 @@ def test_BLD_C286_DEC_169_L_DRAFT_voice_through_sarvam_a_drafts_note_is_heard_in
     assert PAN not in captured_logs.getvalue() and "typed twice" not in captured_logs.getvalue()
 
 
+def test_BLD_C286_DEC_169_P20_a_drafts_note_in_another_language_never_reaches_the_english_copy_or_mayura(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P20 (lane F, r9.1): the English copy sent a draft note's words to mayura masked by patterns, the tagger and
+    the leak check, but before the gatekeeper. Translate mode removes that path: `_finish` never calls `_english`,
+    and nothing calls `sarvam.translate`, even for a note heard in another language."""
+    calls = {"_english": 0, "translate": 0}
+
+    def english(*a: Any, **k: Any) -> Any:
+        calls["_english"] += 1
+        return None, None, None
+
+    def translate(*a: Any, **k: Any) -> Any:
+        calls["translate"] += 1
+        raise AssertionError("no text goes to mayura")
+
+    monkeypatch.setattr(drafts, "_english", english)
+    monkeypatch.setattr(sarvam, "translate", translate)
+    conn = env["conn"]
+    sid = started(conn)
+    drafts.chunk(conn, sid, idea_uuid=IDEA, by_code=ME, seq=0, data=say("Form do baar type hota hai"))
+    drafts._live[sid].stream._language = "hi-IN"  # heard as Hindi: the old path translated it
+    done = drafts.end(conn, sid, idea_uuid=IDEA, by_code=ME)
+    assert done["state"] == "done" and done["text"] == "Form do baar type hota hai"
+    assert calls == {"_english": 0, "translate": 0}
+
+
 def test_BLD_C286_DEC_169_an_answer_to_the_review_desk_keeps_codemix(
     env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
