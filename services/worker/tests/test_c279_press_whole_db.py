@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from hide import desk_hide, hide_message, hide_text
+from hide import desk_hide, detect, hide_message, hide_text, show
 from hide.core import details_for
 from hide.detect import mask
 from onepc.context import open_text, seal_text
@@ -26,6 +26,23 @@ pytestmark = pytest.mark.stack
 __all__ = ["hdb"]  # the fixture, used by name
 
 VALUE = "Pandey Dhruv"
+
+
+@pytest.fixture(autouse=True)
+def _the_assistant_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(detect, "gatekeeper_finds", lambda conn, text, scope: detect.Gate([]))
+
+
+def _quoting(quote: str) -> Any:
+    """The assistant, as it was when a text was saved: it quotes `quote` as a name."""
+
+    def finds(conn: Any, text: str, scope: str) -> detect.Gate:
+        places = detect.occurrences(text, quote)
+        return detect.Gate(
+            [detect.Found(s, e, "name", text[s:e], "gatekeeper") for s, e in places], checked=True
+        )
+
+    return finds
 
 
 def _texts() -> tuple[str, str, str]:
@@ -50,6 +67,25 @@ def _spans(db: Any, iid: str, source: str, source_id: str) -> list[tuple[int, in
         (int(d["span_start"]), int(d["span_end"]), d["kind"], d["found_by"], d["state"])
         for d in details_for(db, iid, source, source_id)
     )
+
+
+def _note(db: Any, iid: str, other: str, other_code: str, words: str) -> tuple[str, str]:
+    """A team-up note on the idea, as lane F's request stores it: its id and the copy the idea's people read."""
+    rid = str(uuid.uuid4())
+    masked, _ = hide_text(db, iid, words, by=other, source="teamup", source_id=rid)
+    db.execute(
+        "INSERT INTO teamup_requests (id, idea_uuid, from_code, note_encrypted, state, sent_at) "
+        "VALUES (%s, %s, %s, %s, 'sent', now())",
+        (rid, iid, other_code, seal_text("teamup_requests", "note_encrypted", rid, masked)),
+    )
+    return rid, masked
+
+
+def _note_now(db: Any, rid: str) -> str:
+    row = db.execute("SELECT note_encrypted FROM teamup_requests WHERE id = %s", (rid,)).fetchone()
+    text = open_text("teamup_requests", "note_encrypted", rid, row["note_encrypted"])
+    assert text is not None
+    return text
 
 
 def test_bld_c279_the_press_gives_a_message_what_its_next_save_gives(hdb: Any) -> None:
@@ -78,21 +114,103 @@ def test_bld_c279_the_press_gives_a_team_up_note_what_its_next_save_gives(hdb: A
     desk, _ = person(db)
     iid = idea(db, code, shared=True)
     words, before, after = _texts()
-    rid = str(uuid.uuid4())
-    masked, _ = hide_text(db, iid, words, by=other, source="teamup", source_id=rid)
+    rid, masked = _note(db, iid, other, other_code, words)
     assert masked == before
-    db.execute(
-        "INSERT INTO teamup_requests (id, idea_uuid, from_code, note_encrypted, state, sent_at) "
-        "VALUES (%s, %s, %s, %s, 'sent', now())",
-        (rid, iid, other_code, seal_text("teamup_requests", "note_encrypted", rid, masked)),
-    )
 
     _press(db, iid, uid, desk)
-    row = db.execute("SELECT note_encrypted FROM teamup_requests WHERE id = %s", (rid,)).fetchone()
-    pressed = open_text("teamup_requests", "note_encrypted", rid, row["note_encrypted"])
-    pressed_spans = _spans(db, iid, "teamup", rid)
-    assert pressed is not None and "dhruv" not in pressed
+    pressed, pressed_spans = _note_now(db, rid), _spans(db, iid, "teamup", rid)
+    assert "dhruv" not in pressed
 
     saved, _ = hide_text(db, iid, words, by=other, source="teamup", source_id=rid)
     assert pressed == saved == after
     assert pressed_spans == _spans(db, iid, "teamup", rid)
+
+
+# ---- what is in the way: the assistant's detail, a part the person shows ---------------------------------------------
+
+AIDED = "zorvex pandey dhruv folio {folio} is late."  # the rules find no name here; the assistant quotes "zorvex pandey"
+
+
+@pytest.mark.parametrize("text", ["a message", "a team-up note"])
+def test_bld_c279_the_press_gives_what_the_next_save_gives_with_the_assistant_s_detail_in_the_way(
+    hdb: Any, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    """The assistant was on when the text was saved, and off at the press and at the next save, as at launch."""
+    db = hdb
+    uid, code = person(db)
+    other, other_code = person(db)
+    desk, _ = person(db)
+    iid = idea(db, code, shared=True)
+    folio = made_up()[0]
+    words = AIDED.format(folio=folio)
+    with monkeypatch.context() as then:
+        then.setattr(detect, "gatekeeper_finds", _quoting("zorvex pandey"))
+        if text == "a message":
+            source, sid = "message", message(db, iid, uid, words, seq=2, gatekeeper=True)[0]
+            stored = masked_message(db, sid)
+        else:
+            source, (sid, stored) = "teamup", _note(db, iid, other, other_code, words)
+    assert stored == f"{mask('name', 'zorvex pandey')} dhruv folio {mask('folio', folio)} is late."
+
+    _press(db, iid, uid, desk)
+    pressed = masked_message(db, sid) if source == "message" else _note_now(db, sid)
+    pressed_spans = _spans(db, iid, source, sid)
+    assert "dhruv" not in pressed
+
+    if source == "message":
+        with db.transaction():
+            saved = hide_message(db, iid, words, by=uid, source_id=sid, gatekeeper=False).masked
+    else:
+        saved, _ = hide_text(db, iid, words, by=other, source="teamup", source_id=sid)
+    assert pressed == saved
+    assert pressed_spans == _spans(db, iid, source, sid)
+
+
+def test_bld_c279_a_part_the_person_shows_stays_shown_and_the_rest_of_the_desk_s_name_is_hidden(
+    hdb: Any,
+) -> None:
+    """Lane E, 5 Dec: where the desk's value meets a part that the person chose to show, the shown part stays and the rest
+    of the name is hidden, at the press and at the next save."""
+    db = hdb
+    uid, code = person(db)
+    desk, _ = person(db)
+    iid = idea(db, code, shared=True)
+    words, before, _ = _texts()
+    folio = words.split()[4]
+    mid, out = message(db, iid, uid, words, seq=2)
+    assert out.masked == before
+    (theirs,) = [d for d in details_for(db, iid, "message", mid) if d["kind"] == "name"]
+    show(db, iid, str(theirs["id"]), reason="made_up_example", by=uid)
+
+    _press(db, iid, uid, desk)
+    rest = f"Gomathi pandey {mask('name', 'dhruv')} folio {mask('folio', folio)} is late."
+    pressed, pressed_spans = masked_message(db, mid), _spans(db, iid, "message", mid)
+    assert pressed == rest
+    assert (0, 14, "name", "patterns", "shown") in pressed_spans
+
+    with db.transaction():
+        saved = hide_message(db, iid, words, by=uid, source_id=mid, gatekeeper=False)
+    assert saved.masked == rest
+    assert pressed_spans == _spans(db, iid, "message", mid)
+
+
+def test_bld_c279_a_part_the_person_shows_is_hidden_when_the_desk_hides_that_same_value(hdb: Any) -> None:
+    """The rule for a shown part is the one we have: the desk hiding that same value hides it again. A guard: true before
+    BLD-C279, and it stays so."""
+    db = hdb
+    uid, code = person(db)
+    desk, _ = person(db)
+    iid = idea(db, code, shared=True)
+    words, before, _ = _texts()
+    mid, _ = message(db, iid, uid, words, seq=2)
+    (theirs,) = [d for d in details_for(db, iid, "message", mid) if d["kind"] == "name"]
+    show(db, iid, str(theirs["id"]), reason="made_up_example", by=uid)
+    assert masked_message(db, mid).startswith("Gomathi pandey dhruv")
+    desk_hide(db, iid, source_kind="message", source_id=mid, start=0, end=14, by=desk)
+
+    pressed, pressed_spans = masked_message(db, mid), _spans(db, iid, "message", mid)
+    assert pressed == before
+    with db.transaction():
+        saved = hide_message(db, iid, words, by=uid, source_id=mid, gatekeeper=False)
+    assert pressed == saved.masked
+    assert pressed_spans == _spans(db, iid, "message", mid)
