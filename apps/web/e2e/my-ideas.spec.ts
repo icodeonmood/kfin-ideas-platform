@@ -7,6 +7,8 @@
  */
 import { expect, test, type Page } from "@playwright/test";
 
+import { firstFramePresses } from "./glide";
+
 import { CLUB, clubLoaded, esc, IDEAS, NO_SEED, removePerson, seededIdea } from "./club";
 import { expectNoSeriousAxeIssues, signIn } from "./helpers";
 import { carrying, storageCarries, storageNames, watchRequestUrls } from "./search-words";
@@ -231,6 +233,13 @@ test.describe("S-07 on the 1% Club seed", () => {
     await expect
       .poll(() => link.evaluate((el) => Math.round(el.getBoundingClientRect().top)))
       .toBeLessThan(top + 40);
+  });
+
+  test("BLD-D045 measure: presses in the glide's first frames", async ({ page }) => {
+    test.setTimeout(400_000);
+    await open(page);
+    await page.locator(".mi-list li").first().scrollIntoViewIfNeeded();
+    await firstFramePresses(page, ".mi-list");
   });
 
   test("V-ACC.browse/2: a new sort re-orders the rows and is in the URL", async ({ page }, info) => {

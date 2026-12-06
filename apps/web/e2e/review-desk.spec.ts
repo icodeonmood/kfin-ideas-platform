@@ -17,7 +17,7 @@ import {
   signIn,
 } from "./helpers";
 import { esc } from "./club";
-import { expectHeld, expectNoGlideRunning, glidingRow, slowGlides } from "./glide";
+import { expectHeld, expectNoGlideRunning, firstFramePresses, glidingRow, slowGlides } from "./glide";
 import { carrying, storageCarries, storageNames, watchRequestUrls } from "./search-words";
 import { uniqueWord } from "./unique-word";
 
@@ -1037,6 +1037,12 @@ test("BLD-D038, F-MOTION.rules/5 (J-BROWSE/4): a press holds the gliding row; th
   await expectHeld(r, DESK_ROWS, row);
   await r.mouse.up();
   await r.waitForURL(new RegExp(`/desk/ideas/${esc(row.id)}$`), { timeout: 10_000 });
+});
+
+test("BLD-D045 measure: presses in the glide's first frames", async ({ browser }, testInfo) => {
+  test.setTimeout(400_000);
+  const r = await deskByArea(browser, `Accounts slips ask for the folio twice (${testInfo.project.name} ${uniqueWord()})`);
+  await firstFramePresses(r, DESK_ROWS, ["Decide by", "Area"]);
 });
 
 test("BLD-D044, F-MOTION.rules/5 (J-BROWSE/4): a press at full speed holds the row; the click opens it", async ({

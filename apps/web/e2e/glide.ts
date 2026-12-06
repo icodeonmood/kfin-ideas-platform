@@ -147,3 +147,192 @@ export async function expectNoGlideRunning(page: Page, list: string): Promise<vo
   }, list);
   expect(running, "a key or the wheel ends the glide at once").toBe(0);
 }
+
+/**
+ * Throwaway (BLD-D045 measurement, never lands): presses in a glide's first frames at a person's speed. Nothing is
+ * slowed, stopped or aimed, and the page's press is main's. The probe reads no box before the page's own listener
+ * has held the glide. After the release, with the hold in place, it seeks the held glides through the times around
+ * the hold, notes which put the pressed link under the pointer, and puts them back where they were held.
+ */
+export async function firstFramePresses(page: Page, list: string, labels: string[] = [], tries = 90) {
+  await page.evaluate((list) => {
+    const w = window as any;
+    const isGlide = (x: Animation) =>
+      !(x instanceof CSSTransition) &&
+      !(x instanceof CSSAnimation) &&
+      "transform" in ((x.effect as KeyframeEffect | null)?.getKeyframes()[0] ?? {});
+    w.__glides = (row: Element) => row.getAnimations().filter(isGlide);
+    const num = (v: unknown) => (v === null || v === undefined ? null : Math.round(Number(v) * 100) / 100);
+    // Every animation the page starts carries the time it was made; while one runs, each frame notes its time
+    const made: any[] = [];
+    w.__made = made;
+    const animate = Element.prototype.animate;
+    let loop = false;
+    const tick = () => {
+      let live = false;
+      for (const a of made) {
+        if (a.playState !== "running") continue;
+        a.__frames += 1;
+        a.__raf = { cur: num(a.currentTime), t: num(performance.now()), pending: a.pending, tl: num(document.timeline.currentTime) };
+        live = true;
+      }
+      loop = live;
+      if (live) requestAnimationFrame(tick);
+    };
+    Element.prototype.animate = function (this: Element, ...args: any[]) {
+      const a = (animate as any).apply(this, args);
+      a.__born = performance.now();
+      a.__frames = 0;
+      a.__raf = null;
+      made.push(a);
+      if (!loop) {
+        loop = true;
+        requestAnimationFrame(tick);
+      }
+      return a;
+    } as any;
+    const linkAt = (t: EventTarget | null) => {
+      const a = t instanceof Element ? t.closest("a") : null;
+      return a?.closest(`${list} [data-flip]`) ? a : null;
+    };
+    const id = (a: Element | null) => a?.closest("[data-flip]")?.getAttribute("data-flip") ?? null;
+    const tag = (t: EventTarget | null) => (t instanceof Element ? `${t.tagName}.${t.className}` : "none");
+    window.addEventListener(
+      "pointerdown",
+      (e) => {
+        if (!e.isTrusted || !w.__on) return;
+        const a = linkAt(e.target);
+        w.__link = a;
+        // The glide's own times only: no box is read here, so the press is the page's as a person makes it
+        const g = a ? w.__glides(a.closest("[data-flip]"))[0] : null;
+        w.__g = g;
+        w.__log.down = {
+          id: id(a),
+          tag: tag(e.target),
+          glide: !!g,
+          state: g?.playState ?? null,
+          pending: g?.pending ?? null,
+          cur: num(g?.currentTime),
+          start: num(g?.startTime),
+          tl: num(document.timeline.currentTime),
+          now: num(performance.now()),
+          ts: num(e.timeStamp),
+          born: num(g?.__born),
+          frames: g?.__frames ?? null,
+          raf: g?.__raf ?? null,
+        };
+      },
+      { capture: true },
+    );
+    window.addEventListener(
+      "pointerup",
+      (e) => {
+        if (!e.isTrusted || !w.__on) return;
+        const g = w.__g;
+        const link: Element | null = w.__link;
+        const a = linkAt(e.target);
+        const up: any = { same: !!a && a === link, tag: tag(e.target), held: num(g?.currentTime), state: g?.playState ?? null };
+        if (g && link && g.playState === "paused") {
+          // The glides the same sort started, held together: seek them together, then put each back
+          const batch = made.filter((m) => m.playState === "paused" && Math.abs(m.__born - g.__born) < 50);
+          const kept = batch.map((m) => m.currentTime);
+          const h = Number(g.currentTime);
+          const on = (t: number) => {
+            for (const m of batch) m.currentTime = t;
+            const u = document.elementFromPoint(e.clientX, e.clientY);
+            return !!u && link.contains(u);
+          };
+          up.onHeld = on(h);
+          const runs: [number, number][] = [];
+          for (let t = Math.max(0, Math.floor(h) - 90); t <= Math.floor(h) + 40; t += 1) {
+            if (!on(t)) continue;
+            const last = runs[runs.length - 1];
+            if (last && last[1] === t - 1) last[1] = t;
+            else runs.push([t, t]);
+          }
+          up.on = runs;
+          batch.forEach((m, k) => (m.currentTime = kept[k]));
+          up.batch = batch.length;
+        }
+        w.__log.up = up;
+      },
+      { capture: true },
+    );
+    window.addEventListener(
+      "click",
+      (e) => {
+        if (!e.isTrusted || !w.__on) return;
+        const a = linkAt(e.target);
+        w.__log.click = { same: !!a && a === w.__link, tag: tag(e.target) };
+        e.preventDefault();
+        e.stopPropagation();
+      },
+      { capture: true },
+    );
+  }, list);
+
+  const waits = [0, 0, 1, 1, 2, 3];
+  for (let i = 0; i < tries; i += 1) {
+    const spot = await page.evaluate(
+      ({ list, i }) => {
+        const w = window as any;
+        w.__on = false;
+        w.__link = null;
+        w.__g = null;
+        w.__log = {};
+        const boxes = Array.from(document.querySelectorAll(`${list} [data-flip]`))
+          .map((r) => r.querySelector("a")?.getClientRects()[0])
+          .filter((b): b is DOMRect => !!b && b.top > 90 && b.bottom < innerHeight - 90);
+        const b = boxes[(i * 7) % Math.max(1, boxes.length)];
+        return b ? { x: b.left + Math.min(b.width / 2, 60), y: b.top + b.height / 2, n: boxes.length } : null;
+      },
+      { list, i },
+    );
+    if (!spot) {
+      console.log(`GLIDE-FIRST-SKIP ${list} no link in view`);
+      return;
+    }
+    await page.mouse.move(spot.x, spot.y);
+    const frames = waits[i % waits.length]!;
+    const extra = (i * 5) % 13;
+    // The sort, then the press as soon as its glides are made, or that many frames and milliseconds later
+    const made = await page.evaluate(
+      async ({ i, labels, frames, extra }) => {
+        const w = window as any;
+        const seen = (s: string) =>
+          Array.from(document.querySelectorAll<HTMLElement>(s)).filter((b) => b.getClientRects().length > 0);
+        const wide = seen(".sorts-wide button");
+        const off = wide.filter(
+          (b) =>
+            b.getAttribute("aria-pressed") === "false" &&
+            (labels.length === 0 || labels.includes(b.textContent!.trim())),
+        );
+        const n0 = w.__made.length;
+        w.__on = true;
+        (wide.length ? off[i % off.length] : seen(".sorts-cycle")[0])!.click();
+        const t0 = performance.now();
+        while (w.__made.length === n0) {
+          if (performance.now() - t0 > 3_000) return false;
+          await new Promise((r) => setTimeout(r, 0));
+        }
+        for (let k = 0; k < frames; k += 1) await new Promise((r) => requestAnimationFrame(r));
+        if (extra) await new Promise((r) => setTimeout(r, extra));
+        return true;
+      },
+      { i, labels, frames, extra },
+    );
+    if (!made) {
+      console.log(`GLIDE-FIRST-NONE ${JSON.stringify({ list, i })}`);
+      await page.waitForTimeout(700);
+      continue;
+    }
+    await page.mouse.down();
+    await page.waitForTimeout(80);
+    await page.mouse.up();
+    await page.waitForTimeout(700);
+    const log = await page.evaluate(() => (window as any).__log);
+    console.log(
+      `GLIDE-FIRST ${JSON.stringify({ list, width: page.viewportSize()!.width, i, frames, extra, links: spot.n, ...log })}`,
+    );
+  }
+}

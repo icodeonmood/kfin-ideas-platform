@@ -19,7 +19,7 @@ import {
   showNameOnWall,
   type IdeaKey,
 } from "./club";
-import { expectHeld, glidingRow, slowGlides } from "./glide";
+import { expectHeld, firstFramePresses, glidingRow, slowGlides } from "./glide";
 import { expectNoSeriousAxeIssues, PERSONAS, signIn } from "./helpers";
 
 type Kind = "problem" | "fix" | "business_idea";
@@ -482,6 +482,18 @@ test.describe("S-WALL", () => {
     await expectHeld(page, list, row);
     await page.mouse.up();
     await page.waitForURL(new RegExp(`/ideas/${esc(row.id)}\\?`), { timeout: 10_000 });
+  });
+
+  test("BLD-D045 measure: presses in the glide's first frames", async ({ page }, info) => {
+    test.setTimeout(400_000);
+    const phone = isPhone(info.project.name);
+    const list = phone ? ".wl-jp" : ".wl-jt";
+    await openWall(page);
+    await mockWall(page, "twelve");
+    await pickKind(page, "Problems");
+    await expect(page.locator(`${list} [data-row]`)).toHaveCount(phone ? 3 : 5);
+    await page.locator(".wl-jin").scrollIntoViewIfNeeded();
+    await firstFramePresses(page, list, ["Popular", "Newest"]);
   });
 
   test("BLD-D044, F-MOTION.rules/5 (J-BROWSE/4): a press at full speed holds the row; the click opens it", async ({
