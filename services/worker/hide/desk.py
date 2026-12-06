@@ -38,7 +38,7 @@ from typing import Any, NamedTuple
 from core.crypto import CryptoError, decrypt_json, encrypt_json
 from core.db import Conn
 from core.logging import get_logger
-from hide import detect, links
+from hide import detect, lines, links
 from hide.core import (
     BY_DESK,
     SHOW_REASONS,
@@ -1074,18 +1074,8 @@ def _rewrite(
         if address is not None:  # a file's name is kept only as its masked copy
             name_link(conn, att_id, address, details_after())
         return
-    if source in ("title", "part"):
-        value = _value_of(conn, idea_uuid, detail)
-        if value is None:
-            return
-        text, write = _plain_text(conn, idea_uuid, source, sid)
-        masked_form = str(detail["masked"])
-        if detail["state"] == "shown":
-            write(text.replace(masked_form, value, 1))
-        else:
-            at = text.find(value)
-            if at != -1:
-                write(text[:at] + masked_form + text[at + len(value) :])
+    # A line a person types ("edit", "title", "part", "fix"): "Show it" makes it again (`lines.show_line`), and "Hide it"
+    # masks the value in every line (`hide_again`'s sweep), so nothing is written here (BLD-C268).
 
 
 def _owned_detail(conn: Conn, idea_uuid: str, hid: str, by: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -1134,6 +1124,12 @@ def show(conn: Conn, idea_uuid: str, hid: str, *, reason: object, by: str) -> di
             raise HideError(403, "forbidden")
         if detail["state"] == "shown":
             return detail_view(detail)
+        if detail["source"] in lines.NOBODYS:
+            raise HideError(409, "cannot_show")  # a saved version, a receipt, a similar idea, a desk question
+        if detail["source"] in lines.LINE_SOURCES:
+            shown = lines.show_line(conn, idea_row(conn, idea_uuid), detail, reason=str(reason), by=by)
+            log.info("hide.shown", idea_id=idea_uuid, hidden_id=hid, reason_code=str(reason))
+            return shown
         # Marked the desk's, and it is not: the desk hid the value on another idea (BLD-C267). "Hide it" must work after.
         row = conn.execute(
             "UPDATE hidden_details SET state = 'shown', reason = %s, shown_by = %s, shown_at = %s, "

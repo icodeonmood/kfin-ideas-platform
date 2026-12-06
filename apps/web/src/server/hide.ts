@@ -31,6 +31,8 @@ export type HideErrorCode =
   | "stale"
   | "selection_too_long"
   | "reason_required"
+  | "line_changed"
+  | "cannot_show"
   | "hide_failed";
 
 export const HIDE_MESSAGES: Record<HideErrorCode, string> = {
@@ -41,6 +43,9 @@ export const HIDE_MESSAGES: Record<HideErrorCode, string> = {
   stale: "The page changed. Select again.",
   selection_too_long: "That’s too much to hide at once. Select only the words to hide.",
   reason_required: "Choose what it is first.",
+  // "Show it" on a line typed by hand (BLD-C268): lane E's words of 4 Dec, on the lead's list to confirm.
+  line_changed: "This line has changed since then, so this stays hidden.",
+  cannot_show: "We can’t show this one here, so it stays hidden.",
   hide_failed: "We couldn't do that just now. Please try again.",
 };
 
@@ -55,6 +60,8 @@ const STATUS: Record<HideErrorCode, number> = {
   stale: 409,
   selection_too_long: 422,
   reason_required: 400,
+  line_changed: 409,
+  cannot_show: 409,
   hide_failed: 502,
 };
 

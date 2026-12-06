@@ -1152,6 +1152,8 @@ export function Compose({
           shown.current += 1;
           hidAgain.current.delete(hid);
           setLive((l) => ({ ...l, hidden: l.hidden.map((x) => (x.id === d.id ? d : x)) }));
+          // The server put the value back in its line, which may be the title or a part (BLD-C268).
+          readAgain(draftId);
         },
         hide: async (hid: string) => {
           const d = await client.hideHidden(draftId, hid);
