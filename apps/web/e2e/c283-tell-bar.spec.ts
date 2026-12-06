@@ -56,8 +56,7 @@ function measure(page: Page) {
         width: dock.width,
         height: dock.height,
       },
-      // The bar's right edge is the page's, where a scroll bar starts (Windows shows one; `right: 0` stops at it)
-      screen: { width: html.clientWidth, height: window.innerHeight },
+      screen: { height: window.innerHeight },
       dockH: html.style.getPropertyValue("--dock-h"),
       flagged: html.hasAttribute("data-dock"),
       clear: rect(named("Clear")),
@@ -68,26 +67,38 @@ function measure(page: Page) {
   });
 }
 
+/**
+ * The bar spans main's slot: from the sidebar's edge (0 on a phone) to the page's right edge, where a scroll bar
+ * starts (`right: 0` stops at it; main stops there too). foundation.css sets `scrollbar-gutter: stable` on html, so
+ * CI's Chromium keeps a 15px gutter that `html.clientWidth` still counts; main's own edges are the measure. After a
+ * resize main slides into place, so the edges are waited for. The checks are soft: one run names every edge that is
+ * out.
+ */
 async function expectBarAtTheFoot(page: Page) {
   await expect
-    .poll(async () => {
-      const m = await measure(page);
-      return m.flagged && m.dockH === `${Math.ceil(m.dock.height)}px`;
-    })
-    .toBe(true);
+    .poll(
+      async () => {
+        const m = await measure(page);
+        return {
+          measured: m.flagged && m.dockH === `${Math.ceil(m.dock.height)}px`,
+          left: Math.abs(m.dock.left - m.main!.left) <= 1,
+          right: Math.abs(m.dock.right - m.main!.right) <= 1,
+        };
+      },
+      { timeout: 10_000 },
+    )
+    .toEqual({ measured: true, left: true, right: true });
   const m = await measure(page);
-  expect(Math.abs(m.dock.bottom - m.screen.height), "on the screen's foot").toBeLessThanOrEqual(1);
-  expect(Math.abs(m.dock.right - m.screen.width), "to the right edge").toBeLessThanOrEqual(1);
-  expect(Math.abs(m.dock.left - m.main!.left), "from the sidebar (0 on a phone)").toBeLessThanOrEqual(1);
-  expect(m.clear!.right, "Clear on the left").toBeLessThan(m.move!.left);
-  expect(m.clear!.height, "Clear's target is at least 44px tall").toBeGreaterThanOrEqual(44);
-  expect(m.move!.right, "Move to Review at the right").toBeGreaterThan(m.dock.left + m.dock.width * 0.5);
+  expect.soft(Math.abs(m.dock.bottom - m.screen.height), "on the screen's foot").toBeLessThanOrEqual(1);
+  expect.soft(m.clear!.right, "Clear on the left").toBeLessThan(m.move!.left);
+  expect.soft(m.clear!.height, "Clear's target is at least 44px tall").toBeGreaterThanOrEqual(44);
+  expect.soft(m.move!.right, "Move to Review at the right").toBeGreaterThan(m.dock.left + m.dock.width * 0.5);
   // Nothing of the box ends under the bar, before or after the page scrolls to its end.
-  expect(m.box!.bottom, "the box ends above the bar").toBeLessThanOrEqual(m.dock.top + 1);
+  expect.soft(m.box!.bottom, "the box ends above the bar").toBeLessThanOrEqual(m.dock.top + 1);
   await page.mouse.wheel(0, 4_000);
   const end = await measure(page);
-  expect(Math.abs(end.dock.bottom - end.screen.height)).toBeLessThanOrEqual(1);
-  expect(end.box!.bottom, "still above it at the page's end").toBeLessThanOrEqual(end.dock.top + 1);
+  expect.soft(Math.abs(end.dock.bottom - end.screen.height)).toBeLessThanOrEqual(1);
+  expect.soft(end.box!.bottom, "still above it at the page's end").toBeLessThanOrEqual(end.dock.top + 1);
 }
 
 test.describe("DEC-166 (BLD-C283): Move to Review only on Tell it, in a bar at the screen's foot", () => {

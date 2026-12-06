@@ -40,6 +40,11 @@ async function expectOneRow(page: Page, send: string, where: string) {
   const go = foot.getByRole("button", { name: send, exact: true });
   await expect(stop, `${where}: Stop`).toBeVisible({ timeout: 15_000 });
   await expect(stop).toHaveText(/^Stop(, \d+:\d\d)?$/);
+  // As shown, not only as written: no gap may land between the word and the comma (lane D's walk 7).
+  expect(
+    await stop.evaluate((el) => (el as HTMLElement).innerText.trim()),
+    `${where}: Stop's words as shown`,
+  ).toMatch(/^Stop(, \d+:\d\d)?$/);
   await expect(go, `${where}: ${send}`).toBeVisible();
   await expect(go).not.toHaveAttribute("aria-disabled", "true");
   await expect(foot.locator(".mic2"), `${where}: no mic icon while recording`).toHaveCount(0);
@@ -56,7 +61,10 @@ test("BLD-C284 Home: while recording, Stop on the left and Continue to Share a p
 }, info) => {
   await signInFresh(page, "C284H");
   await page.goto("/");
-  await page.getByRole("button", { name: "Tap to start speaking", exact: true }).click();
+  const tap = page.getByRole("button", { name: "Tap to start speaking", exact: true });
+  await expect(tap).toBeVisible({ timeout: 15_000 });
+  const home = page.url(); // Home's own address ("/" leads to /home)
+  await tap.click();
   const name = isPhone(info) ? "home-360" : "home-desk";
   await expectOneRow(page, "Continue to Share a problem", name);
   await expect(page.getByText("Listening. Up to 3 minutes.").first()).toBeVisible();
@@ -70,7 +78,8 @@ test("BLD-C284 Home: while recording, Stop on the left and Continue to Share a p
   }
   await page.locator(".prompt .cfoot").first().getByRole("button", { name: "Stop", exact: true }).click();
   await expect(page.locator(".prompt .cfoot .vstop")).toHaveCount(0, { timeout: 15_000 });
-  await expect(page).toHaveURL(/\/$/); // Stop sends nothing: Home stays
+  await page.waitForTimeout(500);
+  expect(page.url(), "Stop sends nothing: Home stays").toBe(home);
 });
 
 test("BLD-C284 S-04 at a desk: while recording, Stop on the left and Start my draft on the right", async ({

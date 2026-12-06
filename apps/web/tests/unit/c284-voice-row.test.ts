@@ -219,6 +219,19 @@ describe("BLD-C284 C-PROMPT.voice while recording: Stop on the left, the screen'
     expect(stop.hasAttribute("aria-label")).toBe(false); // the visible word is the name (WCAG 2.5.3)
   });
 
+  it("Stop's word and its time are one piece, so the row's gap never lands before the comma (lane D, walk 7)", () => {
+    prompt(RECORDING);
+    const stop = host.querySelector(".cfoot .vstop")!;
+    // The button lays its children out with a gap: the square, then one label holding "Stop" and ", 0:14".
+    const parts = [...stop.childNodes].filter(
+      (n) => n.nodeType !== Node.TEXT_NODE || (n.textContent ?? "").trim() !== "",
+    );
+    expect(parts).toHaveLength(2);
+    expect((parts[0] as Element).classList.contains("stopsq")).toBe(true);
+    expect(parts[1]!.nodeType).toBe(Node.ELEMENT_NODE);
+    expect(parts[1]!.textContent).toBe("Stop, 0:14");
+  });
+
   it("the send button is on, with the screen's own name and its arrow", () => {
     prompt(RECORDING);
     const send = host.querySelector(".cfoot .sendw .send")!;
