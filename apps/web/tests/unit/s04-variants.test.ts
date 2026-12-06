@@ -703,6 +703,24 @@ describe("S3 Voice first on a phone's S-04 (PhoneCompose.md simulatorS3=Voice fi
     // Exposed only on the phone's new S-04: never from the desktop, an offered draft or S-04B
     expect(events().filter((e) => e.event === "s3.exposure")).toEqual([]);
   });
+
+  it("BLD-C284: while listening, the dock's Stop is the only Stop on the page (the box has none of its own)", async () => {
+    phone = true;
+    micState = "granted";
+    await mount({ draftId: null, flags: VOICE_FIRST });
+    act(() =>
+      setVoice({ status: "recording", seconds: 14, maxSeconds: 180, text: "Investors call us", spans: [] }),
+    );
+    await settle();
+    const stops = [...host.querySelectorAll("button")].filter((b) =>
+      /^Stop\b/.test((b.getAttribute("aria-label") ?? b.textContent ?? "").trim()),
+    );
+    expect(stops.map((b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").trim())).toEqual([
+      "Stop, 0:14",
+    ]);
+    expect(stops[0]!.closest(".dock")).not.toBeNull();
+    expect(host.querySelector(".cfoot .mic2"), "no mic icon in the box while listening").toBeNull();
+  });
 });
 
 describe("S3's second metric: a voice note sent as heard or corrected (BLD-C175)", () => {

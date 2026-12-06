@@ -1552,4 +1552,80 @@ describe("S-03 C-PROMPT.voice: the round voice button in Home's empty box (WF-02
     expect(foundation).toMatch(/animation-delay: 0s !important;/);
     expect(reduce).toMatch(/\.cz \.vhint \{[^}]*animation-delay: 5\.9s !important;/);
   });
+
+  // ── BLD-C284 (the lead's ask of 6 Dec 2026): Stop leaves the words in the box; Home sends them when you do ─────────
+  const stopButton = () => host.querySelector(".hm-hero-in .cfoot .vstop") as HTMLButtonElement | null;
+
+  it("BLD-C284 V-ACC S-03: a finished note waits in the box, editable, the cursor at its end; nothing goes yet, the mic is back", async () => {
+    const d = draftRoutes();
+    await show(d.routes);
+    await tap("Tap to start speaking");
+    expect(d.created).toEqual([{ channel: "web" }]); // the tap still makes the draft at once
+    await hear({ status: "recording", seconds: 3, maxSeconds: 180, text: NOTE.text, spans: [] });
+    expect(stopButton(), "Stop on the left of the box's row").toBeTruthy();
+    expect(button("Continue to Share a problem")?.getAttribute("aria-disabled")).toBeNull();
+    expect(await axeSerious()).toEqual([]);
+    await act(async () => stopButton()!.click());
+    expect(voice.stop).toHaveBeenCalledTimes(1);
+    await hear({ status: "done", note: NOTE });
+    expect(d.messages, "nothing is sent on Stop").toEqual([]);
+    expect(push).not.toHaveBeenCalled();
+    expect(box().value).toBe(NOTE.text);
+    expect(box().readOnly).toBe(false);
+    expect(document.activeElement).toBe(box());
+    expect(box().selectionStart).toBe(NOTE.text.length);
+    expect(button("Speak instead")?.classList.contains("hid")).toBe(false); // the mic is there again
+    expect(link("Continue to Share a problem")).toBeDefined();
+    expect(text()).toContain(NOTE.textEn); // its English copy under the box, as on S-04 (DEC-108)
+  });
+
+  it("BLD-C284 V-ACC S-03, L-DRAFT.voice: typed words, a note, words added by hand; Continue sends them in order into the tap's draft, then Tell it", async () => {
+    const d = draftRoutes();
+    await show(d.routes);
+    type(TYPED);
+    await tap("Speak instead");
+    await hear({ status: "recording", seconds: 3, maxSeconds: 180, text: NOTE.text, spans: [] });
+    await act(async () => stopButton()!.click());
+    await hear({ status: "done", note: NOTE });
+    expect(box().value).toBe(`${TYPED} ${NOTE.text}`);
+    expect(d.messages).toEqual([]);
+    type(`${TYPED} ${NOTE.text} Har form mein das minute lagte hain.`);
+    await act(async () => link("Continue to Share a problem")!.click());
+    await settle();
+    expect(d.created).toHaveLength(1); // the draft the tap made, never a second one
+    expect(d.messages.map((m) => [m.via, m.text, m.stream_id])).toEqual([
+      ["typed", TYPED, undefined],
+      ["voice", `${NOTE.text} Har form mein das minute lagte hain.`, STREAM],
+    ]);
+    expect(d.keys).toEqual(d.messages.map((m) => m.client_id));
+    expect(d.keys[0]).not.toBe(d.keys[1]);
+    expect(push).toHaveBeenCalledWith(`/share/${NEW_DRAFT}`);
+    expect(push).toHaveBeenCalledTimes(1);
+  });
+
+  it("BLD-C284: Continue while recording stops, waits for the note, then sends it and opens Tell it", async () => {
+    const d = draftRoutes();
+    await show(d.routes);
+    await tap("Tap to start speaking");
+    await hear({ status: "recording", seconds: 9, maxSeconds: 180, text: NOTE.text, spans: [] });
+    await act(async () => button("Continue to Share a problem")!.click());
+    expect(voice.stop).toHaveBeenCalledTimes(1);
+    expect(d.messages, "nothing goes before the words are in").toEqual([]);
+    await hear({ status: "done", note: NOTE });
+    expect(d.messages.map((m) => [m.via, m.text, m.stream_id])).toEqual([["voice", NOTE.text, STREAM]]);
+    expect(push).toHaveBeenCalledWith(`/share/${NEW_DRAFT}`);
+  });
+
+  it("BLD-C284: Continue while recording, and the note fails: nothing is sent, every word stays in the box", async () => {
+    const d = draftRoutes();
+    await show(d.routes);
+    type(TYPED);
+    await tap("Speak instead");
+    await hear({ status: "recording", seconds: 9, maxSeconds: 180, text: NOTE.text, spans: [] });
+    await act(async () => button("Continue to Share a problem")!.click());
+    await hear({ status: "failed", reason: "stream_lost", text: NOTE.text, spans: [] });
+    expect(d.messages).toEqual([]);
+    expect(push).not.toHaveBeenCalled();
+    expect(box().value).toBe(`${TYPED} ${NOTE.text}`);
+  });
 });
