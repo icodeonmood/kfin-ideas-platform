@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 /**
  * BLD-C284, the lead's ask of Sun 6 Dec 2026: once you are speaking, the next step is clear. In C-PROMPT (Home, S-04
- * and S-04B) while recording, the tool row reads from the left: "Stop" (its time shown, not read), the listening line,
- * then the screen's own send button at the right, on. There is no mic icon and no "+" while recording, and no
- * pause-and-resume. Stop stops: the words wait in the box to change or add to, and the send button sends them. Send
- * while recording stops, waits for the words, then sends. If the note fails, the words stay in the box and nothing is
- * sent. With S3 listening on a phone, the dock's Stop is the only one (`stopInDock`).
+ * and S-04B) while recording, the tool row reads from the left: "Stop" (its time shown, not read), then the listening
+ * line. There is no mic icon and no "+" while recording, and no pause-and-resume. Stop stops: the words wait in the
+ * box to change or add to, and the send button sends them. With S3 listening on a phone, the dock's Stop is the only
+ * one (`stopInDock`).
+ *
+ * Changed on purpose by BLD-C286 (DEC-169, which reverses this part of DEC-167): no send button while recording, so
+ * send-while-recording is gone; after Stop the row says "Typing it up in English…" (c286-voice-english.test.ts).
  *
  * Home's own tests are in s03-home.test.ts, and S3's in s04-variants.test.ts. Synthetic words only.
  */
@@ -151,9 +153,9 @@ function toolRow(): string[] {
 
 // ── C-PROMPT while recording ─────────────────────────────────────────────────────────────────────────────────────
 
-type Calls = { send: number; start: number; stop: number; after: number };
+type Calls = { send: number; start: number; stop: number };
 
-/** Props this build adds (`onSendAfterStop`, `stopInDock`) pass as data, so the test compiles before them (red first). */
+/** A prop this build adds (`stopInDock`) passes as data, so the test compiled before it (red first). */
 type Over = Partial<PromptProps> & Record<string, unknown>;
 
 function promptEl(calls: Calls, voice: VoiceCaptureState, over: Over = {}): ReactElement {
@@ -161,7 +163,6 @@ function promptEl(calls: Calls, voice: VoiceCaptureState, over: Over = {}): Reac
     value: TYPED,
     onChange: () => undefined,
     onSend: () => (calls.send += 1),
-    onSendAfterStop: () => (calls.after += 1),
     sendLabel: "Add to your draft",
     label: PROMPT_COPY.moreLabel,
     placeholder: "",
@@ -183,7 +184,7 @@ function promptEl(calls: Calls, voice: VoiceCaptureState, over: Over = {}): Reac
 }
 
 function prompt(voice: VoiceCaptureState, over: Over = {}) {
-  const calls: Calls = { send: 0, start: 0, stop: 0, after: 0 };
+  const calls: Calls = { send: 0, start: 0, stop: 0 };
   act(() => root.render(promptEl(calls, voice, over)));
   return {
     calls,
@@ -192,10 +193,10 @@ function prompt(voice: VoiceCaptureState, over: Over = {}) {
   };
 }
 
-describe("BLD-C284 C-PROMPT.voice while recording: Stop on the left, the screen's send on the right", () => {
-  it("the row reads Stop, the listening line, then send; no mic and no '+' while recording", () => {
+describe("BLD-C284 C-PROMPT.voice while recording: Stop on the left, then the listening line", () => {
+  it("the row reads Stop, then the listening line; no mic, no '+' and (BLD-C286) no send while recording", () => {
     prompt(RECORDING);
-    expect(toolRow()).toEqual(["stop", "line", "send"]);
+    expect(toolRow()).toEqual(["stop", "line"]);
     expect(host.querySelector(".cfoot .cnt")!.textContent).toBe(VOICE_LISTENING);
     expect(host.querySelector(".mic2"), "no mic icon while recording").toBeNull();
     expect(host.querySelector(".attach-w"), "the '+' steps aside").toBeNull();
@@ -232,54 +233,25 @@ describe("BLD-C284 C-PROMPT.voice while recording: Stop on the left, the screen'
     expect(parts[1]!.textContent).toBe("Stop, 0:14");
   });
 
-  it("the send button is on, with the screen's own name and its arrow", () => {
-    prompt(RECORDING);
-    const send = host.querySelector(".cfoot .sendw .send")!;
-    expect(nameOf(send)).toBe("Add to your draft");
-    expect(send.classList.contains("on")).toBe(true);
-    expect(send.getAttribute("aria-disabled")).toBeNull();
-    expect(send.querySelector("svg.arrow")).toBeTruthy();
-    expect(named("Type or speak first")).toHaveLength(0);
-  });
-
   it("Stop stops, and nothing is sent", () => {
     const { calls } = prompt(RECORDING);
     act(() => (host.querySelector(".cfoot .vstop") as HTMLButtonElement).click());
-    expect(calls).toEqual({ send: 0, start: 0, stop: 1, after: 0 });
+    expect(calls).toEqual({ send: 0, start: 0, stop: 1 });
   });
 
-  it("send while recording stops it and asks the screen to send once the words are in", () => {
-    const { calls } = prompt(RECORDING);
-    act(() => (host.querySelector(".cfoot .sendw .send") as HTMLButtonElement).click());
-    expect(calls).toEqual({ send: 0, start: 0, stop: 1, after: 1 });
-  });
-
-  it("asking for the microphone: Stop with no time yet; the last words on their way: Stop is busy", () => {
+  it("asking for the microphone: Stop with no time yet; the last words on their way (BLD-C286): Stop goes", () => {
     const { again } = prompt({ status: "asking" });
-    expect(toolRow()).toEqual(["stop", "line", "send"]);
+    expect(toolRow()).toEqual(["stop", "line"]);
     const asking = host.querySelector(".cfoot .vstop")!;
     expect(asking.textContent!.trim()).toBe("Stop");
     again({ status: "sending", seconds: 21, text: HEARD, spans: [] });
-    const sending = host.querySelector(".cfoot .vstop")!;
-    expect(nameOf(sending)).toBe("Stop");
-    expect(sending.getAttribute("aria-busy")).toBe("true");
-  });
-
-  it("each screen keeps its own send name: Home's (a button while recording), S-04's", () => {
-    prompt(RECORDING, { sendLabel: "Continue to Share a problem", sendHref: "/share", value: "" });
-    expect(named("Continue to Share a problem")).toHaveLength(1);
-    expect(named("Continue to Share a problem")[0]!.tagName).toBe("BUTTON");
-    act(() => root.unmount());
-    root = createRoot(host);
-    prompt(RECORDING, { sendLabel: "Start my draft", value: "" });
-    expect(named("Start my draft")).toHaveLength(1);
-    expect(named("Start my draft")[0]!.getAttribute("aria-disabled")).toBeNull();
+    expect(host.querySelector(".cfoot .vstop"), "the typing-up line holds the row").toBeNull();
   });
 
   it("S3: with the dock's Stop on screen (`stopInDock`) the box has none of its own", () => {
     prompt(RECORDING, { stopInDock: true, device: "phone" });
     expect(host.querySelector(".cfoot .vstop")).toBeNull();
-    expect(toolRow()).toEqual(["line", "send"]);
+    expect(toolRow()).toEqual(["line"]);
   });
 
   it("once stopped: the words wait, editable; the mic and the '+' come back; Stop goes", () => {
@@ -367,7 +339,7 @@ describe("BLD-C284 C-PROMPT.voice: Stop's focus ring (WCAG 2.4.7)", () => {
   });
 });
 
-describe("BLD-C284 S-04B: send while recording, then the typed words and the note go, each its own message", () => {
+describe("BLD-C284 BLD-C286 S-04B: nothing goes while recording; once the note is in, the typed words and the note go", () => {
   let sent: Sent[];
 
   beforeEach(() => {
@@ -437,21 +409,20 @@ describe("BLD-C284 S-04B: send while recording, then the typed words and the not
   }
   const posts = () => sent.filter((s) => s.method === "POST");
 
-  it("Add to your draft while recording: it stops, waits for the note, then sends both, in order", async () => {
+  it("while recording there is no Add to your draft (DEC-169); once the note is in, both go, in order", async () => {
     await showTellIt();
     type(TYPED);
     act(() => setVoice(RECORDING));
     await settle();
-    const send = named("Add to your draft")[0]!;
-    expect(send.getAttribute("aria-disabled")).toBeNull();
-    await act(async () => send.click());
-    expect(v.stop).toHaveBeenCalledTimes(1);
-    expect(posts(), "nothing goes before the words are in").toHaveLength(0);
-
+    expect(named("Add to your draft"), "no send while recording").toHaveLength(0);
     act(() => setVoice({ status: "sending", seconds: 14, text: HEARD, spans: [] }));
     await settle();
-    expect(posts()).toHaveLength(0);
+    expect(named("Add to your draft"), "nor while it is typed up").toHaveLength(0);
+    expect(posts(), "nothing goes before the words are in").toHaveLength(0);
     act(() => setVoice({ status: "done", note: NOTE } as VoiceCaptureState));
+    await settle();
+    expect(posts(), "the words wait in the box").toHaveLength(0);
+    await act(async () => named("Add to your draft")[0]!.click());
     await settle();
     expect(posts().map((p) => [p.body.via, p.body.text, p.body.stream_id])).toEqual([
       ["typed", TYPED, undefined],
@@ -466,22 +437,12 @@ describe("BLD-C284 S-04B: send while recording, then the typed words and the not
     type(TYPED);
     act(() => setVoice(RECORDING));
     await settle();
-    await act(async () => named("Add to your draft")[0]!.click());
     act(() =>
       setVoice({ status: "failed", reason: "stream_lost", text: HEARD, spans: [] } as VoiceCaptureState),
     );
     await settle();
     expect(posts()).toHaveLength(0);
     expect(box().value).toBe(`${TYPED} ${HEARD}`);
-    // A later note is not sent by that old press: the person sends when ready.
-    act(() =>
-      setVoice({
-        status: "done",
-        note: { ...NOTE, streamId: "1b2c3d4e-5f60-4b7c-9d8e-0f1a2b3c4d5e" },
-      } as VoiceCaptureState),
-    );
-    await settle();
-    expect(posts()).toHaveLength(0);
   });
 
   it("Stop, then add words by hand, then send: the typed words, the note and the added words go", async () => {

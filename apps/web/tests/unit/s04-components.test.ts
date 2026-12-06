@@ -117,17 +117,18 @@ describe("C-PROMPT (S-04, S-04B; BLD-C124)", () => {
     expect(calls.mod).toBe(1); // C-PROMPT.keys/2
   });
 
-  it("C-PROMPT.voice listening: the words grow in the box, Stop on the left, the send on, and it is told once (BLD-C284)", () => {
+  it("C-PROMPT.voice listening: the recording bar only, Stop with its clock on the left, no send, and it is told once (BLD-C284, BLD-C286)", () => {
     const calls = prompt(
       { value: "" },
-      { status: "recording", seconds: 4, maxSeconds: 180, text: "Folio wale customers ko", spans: [] },
+      { status: "recording", seconds: 4, maxSeconds: 180, text: "Customers wait at the desk", spans: [] },
     );
-    expect(host.querySelector("textarea")!.value).toBe("Folio wale customers ko");
+    // BLD-C286 (DEC-169): the words land in the box after Stop, in English; none show while recording
+    expect(host.querySelector("textarea")!.value).toBe("");
     expect(host.querySelector("textarea")!.readOnly).toBe(true);
     const stop = host.querySelector(".cfoot .vstop") as HTMLButtonElement;
     expect(stop.textContent).toBe("Stop, 0:04"); // "Stop" is its name; the time is aria-hidden
     expect(stop.hasAttribute("aria-pressed")).toBe(false);
-    expect(button("Start my draft")?.getAttribute("aria-disabled")).toBeNull(); // BLD-C284: it sends once stopped
+    expect(button("Start my draft"), "BLD-C286: no send while recording").toBeUndefined();
     const told = host.querySelector('[role="status"]')!;
     expect(told.textContent).toBe(VOICE_LISTENING); // the state, never the seconds ticking
     expect(told.textContent).not.toContain("0:04"); // never the seconds ticking
