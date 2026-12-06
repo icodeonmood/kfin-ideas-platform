@@ -89,3 +89,24 @@ def test_L_HIDE_rules_7_BLD_B298_hide_this_on_a_link_refuses_what_the_desk_canno
             w.db, w.iid, source_kind="link", source_id=link, start=at, end=at + len(w.masked), by=w.reviewer
         )
     assert twice.value.status == 409
+
+
+def test_L_HIDE_rules_7_BLD_B298_hide_this_in_a_link_refuses_words_too_short_once_decoded(w: World) -> None:
+    """Lane C's review: "+a+" is three characters as typed, but "a" decoded, and the decoded words are what the sweep
+    masks in every text on the idea, so it is refused as a two-letter selection is (BLD-C066)."""
+    mid, _ = message(w.db, w.iid, w.uid, "Branch staff filed a note about a refund")
+    before = masked_message(w.db, mid)
+    link = w.link("https://forms.example.org/refunds/form?q=refund+a+note&web=1")
+
+    def details() -> int:
+        sql = "SELECT count(*) AS n FROM hidden_details WHERE idea_uuid = %s"
+        return int(w.db.execute(sql, (w.iid,)).fetchone()["n"])
+
+    held = details()
+    shown = str(w.reads(link, w.crew)["url"])
+    at = shown.index("+a+")
+    with pytest.raises(HideError) as short:
+        desk_hide(w.db, w.iid, source_kind="link", source_id=link, start=at, end=at + 3, by=w.reviewer)
+    assert (short.value.status, str(short.value)) == (400, "range_invalid")
+    assert details() == held
+    assert masked_message(w.db, mid) == before
