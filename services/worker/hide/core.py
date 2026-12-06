@@ -821,42 +821,37 @@ def _shown_places(text: str, before: list[dict[str, Any]], shown: dict[str, str]
 
 
 def _beside_shown(found: list[detect.Found], shown: list[_Shown]) -> list[detect.Found]:
-    """Where a value the desk hid meets a part the person shows here, the shown part stays and what is left of the value is
-    hidden beside it, word by word (lane E, 5 Dec; BLD-C279). What is left is stored as found by the rules: as the desk's, a
-    word of it would be hidden all over the idea. The desk hiding that same value hides the shown part again, as before
-    (`desk._sweep_places`). A find that runs into such a part keeps its words outside it, and the part is found whole, so it
-    keeps its row and stays shown. A part that holds the whole of a value the desk hid is hidden with it, as before."""
+    """Where a value the desk hid meets a part the person shows here, the shown part stays and the rest of the value is
+    hidden beside it (lane E, 5 Dec; BLD-C279). The desk's find stays whole, with its own row and value, and the copy
+    masks what is left of it after the shown part (`layout`, BLD-F121): no word of it becomes a value of its own, and it
+    stays the desk's, so "Show it" is refused on it. A desk's value that starts before the part is masked over it. Another
+    find that runs into such a part keeps its words outside it, and the part is found whole, so it keeps its row and stays
+    shown. The desk's value itself never shows (lane E, 6 Dec): a part that holds the whole of one, or that the desk hid
+    itself, is hidden with it, as before (`desk._sweep_places`)."""
 
     def meets(f: detect.Found, p: _Shown) -> bool:
         return f.start < p.end and p.start < f.end
 
     def desk_values(p: _Shown) -> list[detect.Found]:
-        return [
-            f
-            for f in found
-            if f.found_by == "reviewer" and meets(f, p) and not detect.same_value(p.value, f.value)
-        ]
+        return [f for f in found if f.found_by == "reviewer" and meets(f, p)]
 
-    # The desk's value itself never shows (lane E, 6 Dec): a part that holds the whole of one is not kept shown.
     held = [
-        p for p in shown if desk_values(p) and all(f.start < p.start or f.end > p.end for f in desk_values(p))
+        p
+        for p in shown
+        if (values := desk_values(p))
+        and all(f.start < p.start or f.end > p.end for f in values)
+        and not any(detect.same_value(p.value, f.value) for f in values)
     ]
     if not held:
         return found
     out: list[detect.Found] = [p.find for p in held]
     for f in found:
         over = [p for p in held if meets(f, p)]
-        if not over:
+        if not over or f.found_by == "reviewer":
             out.append(f)
             continue
         out += [
-            dataclasses.replace(
-                f,
-                start=f.start + m.start(),
-                end=f.start + m.end(),
-                value=m.group(),
-                found_by="patterns" if f.found_by == "reviewer" else f.found_by,
-            )
+            dataclasses.replace(f, start=f.start + m.start(), end=f.start + m.end(), value=m.group())
             for m in re.finditer(r"\S+", f.value)
             if all(f.start + m.end() <= p.start or f.start + m.start() >= p.end for p in over)
         ]

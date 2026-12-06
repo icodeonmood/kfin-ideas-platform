@@ -183,10 +183,12 @@ def test_bld_c279_a_part_the_person_shows_stays_shown_and_the_rest_of_the_desk_s
     show(db, iid, str(theirs["id"]), reason="made_up_example", by=uid)
 
     _press(db, iid, uid, desk)
-    rest = f"Gomathi pandey {mask('name', 'dhruv')} folio {mask('folio', folio)} is late."
+    # The desk's value keeps its row; the copy masks what is left of it after the shown part, as BLD-F121 does.
+    rest = f"Gomathi pandey{mask('name', 'pandey dhruv')} folio {mask('folio', folio)} is late."
     pressed, pressed_spans = masked_message(db, mid), _spans(db, iid, "message", mid)
     assert pressed == rest
     assert (0, 14, "name", "patterns", "shown") in pressed_spans
+    assert (8, 20, "name", "reviewer", "hidden") in pressed_spans
 
     with db.transaction():
         saved = hide_message(db, iid, words, by=uid, source_id=mid, gatekeeper=False)
