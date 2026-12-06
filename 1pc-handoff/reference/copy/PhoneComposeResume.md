@@ -13,7 +13,7 @@ The states below were generated from the v106 board. Where they disagree with th
 | The dock, after Clear | Clear this draft? You won’t be able to open it again. | text, labels the group |
 | The dock, after Clear | Keep it | button, focused when the question opens |
 | The dock, after Clear | Clear | a, href=PhoneHome.dc.html |
-| State Speaking (S3 Type first), the box's row | Stop, 0:14 (the button's name is "Stop"), then Listening. Up to 3 minutes.; no words as heard in the box, and no mic; the dock stays as it was: empty on the first screen, Clear and Move to Review once the draft has its first message (DEC-166). With S3 Voice first the dock still reads Type instead and Stop, 0:14 | button Stop |
+| State Speaking (S3 Type first), the box's row | Stop, 0:14 (the button's name is "Stop"), then Listening. Up to 3 minutes.; no words as heard in the box, and no mic; the dock stays as it was: empty on the first screen, Clear and Move to Review in the conversation (`S-04B.bar`, DEC-166). With S3 Voice first the dock still reads Type instead and Stop, 0:14 | button Stop |
 | After Stop (S3 Type first), the box's row | Typing it up in English… over a quiet moving bar (still under reduced motion), in Stop's and the count line's place. Then the words land in the box in English, editable | text; said once by the box's status (role=status, hidden) |
 | After Stop (S3 Voice first), the dock | Typing it up in English… over the quiet bar, in place of Type instead and Stop. Then the words land in the box in English, editable; the dock is empty, as on the first screen, and Start my draft sends them (DEC-166) | text; said once by the box's status (role=status, hidden) |
 
