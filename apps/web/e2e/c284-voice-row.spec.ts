@@ -39,16 +39,26 @@ async function expectOneRow(page: Page, send: string, where: string) {
   const stop = foot.getByRole("button", { name: "Stop", exact: true });
   const go = foot.getByRole("button", { name: send, exact: true });
   await expect(stop, `${where}: Stop`).toBeVisible({ timeout: 15_000 });
-  await expect(stop).toHaveText(/^Stop(, \d+:\d\d)?$/);
+  // The clock first: when it draws, Stop widens, the line beside it can wrap and the row grows, so both buttons move
+  // down together (lane D's read of run 47706577108, where Stop was measured before the clock and the send after it).
+  await expect(stop, `${where}: Stop's clock`).toHaveText(/^Stop, \d+:\d\d$/, { timeout: 15_000 });
   // As shown, not only as written: no gap may land between the word and the comma (lane D's walk 7).
   expect(
     await stop.evaluate((el) => (el as HTMLElement).innerText.trim()),
     `${where}: Stop's words as shown`,
-  ).toMatch(/^Stop(, \d+:\d\d)?$/);
+  ).toMatch(/^Stop, \d+:\d\d$/);
   await expect(go, `${where}: ${send}`).toBeVisible();
   await expect(go).not.toHaveAttribute("aria-disabled", "true");
   await expect(foot.locator(".mic2"), `${where}: no mic icon while recording`).toHaveCount(0);
-  const [s, g] = [(await stop.boundingBox())!, (await go.boundingBox())!];
+  // Both boxes from one layout, so nothing can move between the two reads.
+  const [s, g] = await page.evaluate(
+    (els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { x: r.x, y: r.y, width: r.width, height: r.height };
+      }),
+    [(await stop.elementHandle())!, (await go.elementHandle())!],
+  );
   expect(s.x + s.width, `${where}: Stop left of ${send}`).toBeLessThan(g.x);
   expect(Math.abs(s.y + s.height / 2 - (g.y + g.height / 2)), `${where}: on one line`).toBeLessThanOrEqual(4);
   expect(s.height, `${where}: Stop's target`).toBeGreaterThanOrEqual(44);
