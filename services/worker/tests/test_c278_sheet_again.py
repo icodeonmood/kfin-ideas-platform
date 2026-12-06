@@ -45,6 +45,8 @@ CASES = [
     ("call ९८७६५४३२१० now", "9876543210"),
     ("İsha ısha Isha isha", "Isha"),
     ("a-Rao Rao-b _Rao Rao_ Rao's d'Rao", "Rao"),
+    ("Rao9 9Rao A1Rao Rao 1 Rao\u2019s", "Rao"),
+    ("x9 x 9x x", "x"),
 ]
 
 
@@ -71,7 +73,7 @@ def test_bld_c278_the_places_are_those_found_before_in_made_up_texts() -> None:
         "İ",
         "ı",
     ]
-    gaps = [" ", "  ", "\n", "\t", "-", ", ", ""]
+    gaps = [" ", "  ", "\n", "\t", "-", ", ", "", "'", "\u2019", "'s "]
     for _ in range(3000):
         text = "".join(rnd.choice(words) + rnd.choice(gaps) for _ in range(rnd.randint(1, 12)))
         value = " ".join(rnd.choice(words) for _ in range(rnd.randint(1, 3)))
