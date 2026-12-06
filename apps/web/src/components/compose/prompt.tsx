@@ -247,12 +247,15 @@ export const Prompt = forwardRef<HTMLTextAreaElement, PromptProps>(function Prom
         onClick={() => voice.stop()}
       >
         <span className="stopsq" aria-hidden="true" />
-        {PROMPT_COPY.stop}
-        {seconds !== null ? (
-          <span className="vtime" aria-hidden="true">
-            , {clock(seconds)}
-          </span>
-        ) : null}
+        {/* One label: the button's gap sits after the square, never between "Stop" and its time (lane D, walk 7). */}
+        <span className="vlbl">
+          {PROMPT_COPY.stop}
+          {seconds !== null ? (
+            <span className="vtime" aria-hidden="true">
+              , {clock(seconds)}
+            </span>
+          ) : null}
+        </span>
       </button>
     ) : null;
 
