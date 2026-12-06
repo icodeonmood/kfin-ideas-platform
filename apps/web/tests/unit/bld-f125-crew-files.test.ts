@@ -3,7 +3,8 @@
  * (after checking)" are for the sharer, crew, desk and committee), drawn with S-06's C-FILE tile. Files only: links
  * wait for the lead (P18). DEC-107 holds: a file with a customer detail found never reaches the crew. The web app's
  * guard lets `page.files` out only to the crew, and only checked files with the tile's fields, whatever the worker
- * sends (defence in depth, non-negotiable 7). Synthetic people and files only.
+ * sends (defence in depth, non-negotiable 7). C-FILE.row: a file with details hidden says what was hidden ("Checked ·
+ * Folio hidden"), on S-06 and S-09 alike, since both draw the one tile. Synthetic people and files only.
  */
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -27,8 +28,10 @@ vi.mock("@/components/teamup/teamup-sheet", async (actual) => ({
 
 const { ColleagueScreen } = await import("@/app/ideas/[id]/colleague-screen");
 const { guardView } = await import("@/server/idea-page");
+const { FileTile } = await import("@/app/ideas/[id]/sharer-screen");
 type View = Parameters<typeof ColleagueScreen>[0]["view"];
 type Me = Parameters<typeof guardView>[1];
+type Tile = Parameters<typeof FileTile>[0]["f"];
 
 const IDEA = "IDEA-2026-004410";
 const ME = { id: "u-arjun", name: "Arjun Menon", contributorCode: "CTR-a1b2c3" } as unknown as Me;
@@ -211,6 +214,7 @@ describe("BLD-F125 S-09: Attached, with S-06's file tiles", () => {
     expect(out.match(/<li class="ip-file"/g)).toHaveLength(2);
     expect(out).toContain('href="/api/files/ATT-2026-004101/view"');
     expect(out).toContain('aria-label="View rejection-codes-week-46.pdf"');
+    expect(out).toContain('<span class="ip-file-m">21 KB · Checked · Folio hidden</span>');
   });
 
   it("no extra line: the heading, then the list", () => {
@@ -221,5 +225,28 @@ describe("BLD-F125 S-09: Attached, with S-06's file tiles", () => {
 
   it.each([[undefined], [[]]])("no files (%j): no Attached", (files) => {
     expect(html(files as unknown[] | undefined)).not.toContain("Attached");
+  });
+});
+
+const tile = (f: unknown) => renderToStaticMarkup(createElement(FileTile, { f: f as Tile }));
+
+describe("BLD-F125 C-FILE.row: a file with details hidden says what was hidden, on S-06 and S-09", () => {
+  it('"Hidden after check" reads "Checked", with what was hidden', () => {
+    expect(tile(HIDDEN)).toContain('<span class="ip-file-m">21 KB · Checked · Folio hidden</span>');
+  });
+
+  it("a checked file reads Checked alone", () => {
+    expect(tile(CHECKED)).toContain('<span class="ip-file-m">3 pages, 48 KB · Checked</span>');
+  });
+
+  it("a hidden-checked file with no note reads Checked alone", () => {
+    expect(tile({ ...HIDDEN, hidden_note: undefined })).toContain(
+      '<span class="ip-file-m">21 KB · Checked</span>',
+    );
+  });
+
+  it("only a file with details hidden shows the note, whatever else carries one", () => {
+    expect(tile({ ...CHECKED, hidden_note: "Folio hidden" })).not.toContain("Folio hidden");
+    expect(tile({ ...FOUND, hidden_note: "Folio hidden" })).not.toContain("Folio hidden");
   });
 });
