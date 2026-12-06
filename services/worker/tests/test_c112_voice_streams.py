@@ -291,9 +291,12 @@ def test_BLD_C286_DEC_169_L_DRAFT_voice_through_sarvam_a_drafts_note_is_heard_in
 ) -> None:
     configure(monkeypatch, SPEECH_MODE="sarvam")
     sent: list[httpx.Request] = []
-    monkeypatch.setattr(
-        sarvam, "_transport", httpx.MockTransport(lambda r: sent.append(r) or httpx.Response(500))
-    )
+
+    def refuse(request: httpx.Request) -> httpx.Response:  # any HTTP call (translate) is seen and refused
+        sent.append(request)
+        return httpx.Response(500)
+
+    monkeypatch.setattr(sarvam, "_transport", httpx.MockTransport(refuse))
     conn = env["conn"]
     english = f"The investor PAN {PAN} is typed twice."  # what translate mode hands back (synthetic)
     with ws_server(monkeypatch, FakeSarvamWs(heard=english)) as fake:
