@@ -1012,6 +1012,11 @@ export function FileArtefact({ a }: { a: ReviewerArtefact }) {
   );
 }
 
+/** BLD-B298, red step only: a link goes through the file row, as a merged idea's link does on main today. */
+export function LinkArtefact({ a }: { a: ReviewerArtefact }) {
+  return <FileArtefact a={a} />;
+}
+
 function OwnWords({
   words,
   open,
