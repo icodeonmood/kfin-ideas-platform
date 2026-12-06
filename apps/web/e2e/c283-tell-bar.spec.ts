@@ -56,7 +56,8 @@ function measure(page: Page) {
         width: dock.width,
         height: dock.height,
       },
-      screen: { width: window.innerWidth, height: window.innerHeight },
+      // The bar's right edge is the page's, where a scroll bar starts (Windows shows one; `right: 0` stops at it)
+      screen: { width: html.clientWidth, height: window.innerHeight },
       dockH: html.style.getPropertyValue("--dock-h"),
       flagged: html.hasAttribute("data-dock"),
       clear: rect(named("Clear")),
@@ -194,18 +195,28 @@ test.describe("DEC-166 (BLD-C283): Move to Review only on Tell it, in a bar at t
       expect(m.box!.bottom, `${size.width}: the focused box ends above the bar`).toBeLessThanOrEqual(
         m.dock.top + 1,
       );
-      // The thread scrolls inside its own box; at its end the last message is all above the bar.
-      const last = await page.evaluate(() => {
+      // On a wide desk the thread scrolls inside its own box; at its end the last message is all above the bar.
+      // Under 1,100px the page scrolls as one column (compose.css), so the page is scrolled until the conversation's
+      // end meets the bar, as a person reading the last message would; the page must reach that far.
+      const last = await page.evaluate((oneColumn) => {
         const thread = document.querySelector(".cz .thread")!;
         thread.scrollTop = thread.scrollHeight;
+        const bar = () => document.querySelector(".dock.cbar")!.getBoundingClientRect().top;
+        const convo = () => document.querySelector(".cz .convo")!.getBoundingClientRect().bottom;
+        if (oneColumn && convo() > bar()) window.scrollBy({ top: convo() - bar(), behavior: "instant" });
         const msgs = thread.querySelectorAll(".msg");
         return {
+          bar: bar(),
+          convo: convo(),
           thread: thread.getBoundingClientRect().bottom,
           message: msgs[msgs.length - 1]!.getBoundingClientRect().bottom,
         };
-      });
-      expect(last.thread, `${size.width}: the thread ends above the bar`).toBeLessThanOrEqual(m.dock.top + 1);
-      expect(last.message, `${size.width}: and so does its last message`).toBeLessThanOrEqual(m.dock.top + 1);
+      }, size.width <= 1100);
+      expect(last.convo, `${size.width}: the conversation's end reaches the bar's top`).toBeLessThanOrEqual(
+        last.bar + 1,
+      );
+      expect(last.thread, `${size.width}: the thread ends above the bar`).toBeLessThanOrEqual(last.bar + 1);
+      expect(last.message, `${size.width}: and so does its last message`).toBeLessThanOrEqual(last.bar + 1);
       await page.screenshot({ path: info.outputPath(`c283-field-above-bar-${size.width}.png`) });
     }
   });
