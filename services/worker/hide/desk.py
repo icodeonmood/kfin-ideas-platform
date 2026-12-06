@@ -56,8 +56,11 @@ from hide.core import (
     layout,
     lock,
     own_words,
+    read_again,
     scope_for,
+    sealed_key,
     spans_of,
+    try_lock,
 )
 from hide.files import NAME_SUFFIX
 from onepc.context import open_text, seal_text, sealed_context
@@ -390,9 +393,12 @@ def _sweep_places(
     *,
     again: bool,
     read: ModuleType = detect,
+    typer: str | None = None,
 ) -> list[dict[str, Any]] | None:
     """A detail for each new place of `value` in what a person typed. Returns the text's details to make its masked copy from,
-    None when nothing changed. `read`: `links` for an address."""
+    None when nothing changed. `read`: `links` for an address. `typer`: who typed the words, when they are kept: where a
+    place of a value the desk hid meets a detail already there, the text is read again as its next save reads it
+    (`_meets`, BLD-C279)."""
     details = details_for(conn, idea_uuid, source, source_id)
     flipped = False
 
@@ -412,11 +418,33 @@ def _sweep_places(
         conn.execute("DELETE FROM hidden_details WHERE id = ANY(%s::uuid[])", (list(marks),))
         details = [d for d in details if str(d["id"]) not in marks]
     taken = [(int(d["span_start"]), int(d["span_end"])) for d in details if d.get("span_start") is not None]
-    new = [(s, e) for s, e in read.value_places(words, value) if all(e <= a or s >= b for a, b in taken)]
-    for s, e in new:
+    places = read.value_places(words, value)
+    new = [(s, e) for s, e in places if all(e <= a or s >= b for a, b in taken)]
+    met = _meets(details, places) if read is detect and typer and found_by == "reviewer" else []
+    for s, e in new + met:
         written = words[s:e] if read is detect else value  # an address writes it "Kiran%20Rao"
         details.append(_new_detail(conn, idea_uuid, source, source_id, s, e, kind, written, found_by))
+    if met and typer:
+        return read_again(conn, idea_uuid, words, by=typer, source=source, source_id=source_id)
     return details if new or flipped else None
+
+
+def _meets(details: list[dict[str, Any]], places: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The places of a value that meet a detail of the text, other than its own place and one inside a hidden detail, where
+    nothing of it can be read (BLD-C279). The press used to leave them alone: "Gomathi pandey dhruv", where the rules hid
+    "Gomathi pandey", kept "dhruv" readable when the desk hid "Pandey Dhruv", until the text was saved again. Each gets a
+    detail of the desk's value, then the text is read again as its next save reads it, which settles the two."""
+    spans = [
+        (int(d["span_start"]), int(d["span_end"]), d["state"])
+        for d in details
+        if d.get("span_start") is not None
+    ]
+    return [
+        (s, e)
+        for s, e in places
+        if any(e > a and s < b for a, b, _ in spans)
+        and not any((a, b) == (s, e) or (state == "hidden" and a <= s and e <= b) for a, b, state in spans)
+    ]
 
 
 def _sweep_files(
@@ -586,17 +614,32 @@ def _sweep_teamup(conn: Conn, idea_uuid: str, value: str, kind: str, found_by: s
         taken = [
             (int(d["span_start"]), int(d["span_end"])) for d in details if d.get("span_start") is not None
         ]
-        new = [
-            (s, e) for s, e in detect.value_places(words, value) if all(e <= a or s >= b for a, b in taken)
-        ]
-        if not new:
+        places = detect.value_places(words, value)
+        new = [(s, e) for s, e in places if all(e <= a or s >= b for a, b in taken)]
+        # As in `_sweep_places` (BLD-C279). A draft's ask is kept under the draft, whose lock is taken only if it is free.
+        met = _meets(details, places) if found_by == "reviewer" else []
+        typer = _typer(conn, kept_under, source_id) if met else None
+        if typer is None or (kept_under != idea_uuid and not try_lock(conn, kept_under)):
+            met = []
+        if not new and not met:
             continue
-        for s, e in new:
+        for s, e in new + met:
             details.append(_new_detail(conn, kept_under, TEAMUP, source_id, s, e, kind, words[s:e], found_by))
+        if met and typer:
+            details = read_again(conn, kept_under, words, by=typer, source=TEAMUP, source_id=source_id)
         masked, _ = layout(words, details)
         if write_masked(conn, source_id, masked):
             changed += 1
     return changed
+
+
+def _typer(conn: Conn, kept_under: str, source_id: str) -> str | None:
+    """Who typed a team-up text: the owner of its sealed words."""
+    row = conn.execute(
+        "SELECT owner_user_id FROM idea_words_sealed WHERE idea_uuid = %s AND source = %s AND source_id = %s",
+        (kept_under, TEAMUP, sealed_key(kept_under, source_id)),
+    ).fetchone()
+    return str(row["owner_user_id"]) if row and row["owner_user_id"] else None
 
 
 def _sweep(
@@ -648,8 +691,9 @@ def _sweep(
                     plain(source, src.id)
             else:
                 details = _sweep_places(
-                    conn, idea_uuid, source, src.id, src.owner_text, value, kind, found_by, out, again=again
-                )
+                    conn, idea_uuid, source, src.id, src.owner_text, value, kind, found_by, out, again=again,
+                    typer=src.owner_user if src.has_words else None,
+                )  # fmt: skip
                 if details is not None:
                     _write_sealed(conn, idea_uuid, src, details)
                     out.copies += 1
