@@ -1068,7 +1068,9 @@ def throwaway_database() -> Iterator[str]:
         compose = ["docker", "compose", "-f", "infra/docker-compose.yml", "--project-directory", "."]
         url = f"DATABASE_URL={_db_url(name, 'postgres')}"
         migrate = subprocess.run(
-            [*compose, "--env-file", ".env", "run", "--rm", "-T", "-e", url, "dbmate", "up"],
+            # --no-deps: dbmate joins the stack's network and reaches the Postgres that is running; compose never
+            # creates, starts or recreates it (lane A's read, BLD-C286).
+            [*compose, "--env-file", ".env", "run", "--rm", "-T", "--no-deps", "-e", url, "dbmate", "up"],
             cwd=REPO_ROOT,
             env=_child_env(),
             capture_output=True,  # never printed: compose may echo settings
