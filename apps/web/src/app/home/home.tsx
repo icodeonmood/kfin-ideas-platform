@@ -18,8 +18,9 @@
  * first file makes, so a file and a note always share one draft. A finished note waits in the box after any typed
  * words, held with its stream as S-04 holds one, editable, the cursor at its end (BLD-C284, the lead's ask of 6 Dec
  * 2026); "Continue to Share a problem" then sends the typed words and each note as its own message into that draft
- * and opens Tell it. Send while recording stops, waits for the note, then sends; a failed note sends nothing. The
- * microphone is allowed for this site on every page (DEC-128).
+ * and opens Tell it. While recording there is no send: Stop, then "Typing it up in English…", then the words land in
+ * the box (BLD-C286, DEC-169); a failed note sends nothing. The microphone is allowed for this site on every page
+ * (DEC-128).
  */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -433,7 +434,8 @@ export function HomeScreen({
   // Home starts with no draft: the hook asks for one inside the tap (`draftForFiles`), as Share's S-04 does.
   const voice = useVoiceCapture("", voiceOptions);
   /** A finished note waits in the box after the typed words, editable, held with its stream (BLD-C284): the
-   * person changes or adds to it, then sends. A second note joins after it with its own stream. */
+   * person changes or adds to it, then sends. A second note joins after it with its own stream. Since DEC-169 the
+   * note is typed up in English after Stop (BLD-C286), so it has no English copy. */
   const takeNote = useCallback(
     (note: VoiceNote) => {
       const words = note.text;
@@ -453,9 +455,6 @@ export function HomeScreen({
 
   const handledVoice = useRef<VoiceCaptureState | null>(null);
   const { state: voiceState, reset: voiceReset } = voice;
-  /** BLD-C284: Continue was pressed while recording; the words go once the note is in, never if it fails. */
-  const sendAfterNote = useRef(false);
-  const [noteSends, setNoteSends] = useState(0);
   useEffect(() => {
     const s = voiceState;
     if (handledVoice.current === s) return;
@@ -464,7 +463,6 @@ export function HomeScreen({
     const t = setTimeout(() => {
       if (handledVoice.current === s) return;
       handledVoice.current = s;
-      const andSend = sendAfterNote.current;
       if (s.status === "done") {
         takeNote(s.note);
         voiceReset();
@@ -476,25 +474,10 @@ export function HomeScreen({
         createKey.current = "";
         messageKeys.current = [];
       }
-      if (!andSend || ["asking", "recording", "sending"].includes(s.status)) return; // still coming
-      sendAfterNote.current = false;
-      if (s.status === "done" || s.status === "idle") setNoteSends((n) => n + 1); // with the same render's words
     }, 0);
     return () => clearTimeout(t);
   }, [voiceState, voiceReset, takeNote]);
 
-  // The send the note asked for, a tick after the render that put its words in the box (as Share does).
-  const sendNow = useRef(send);
-  useEffect(() => {
-    sendNow.current = send;
-  });
-  const sentNotes = useRef(0);
-  useEffect(() => {
-    if (noteSends === sentNotes.current) return;
-    sentNotes.current = noteSends;
-    const t = setTimeout(() => void sendNow.current(), 0);
-    return () => clearTimeout(t);
-  }, [noteSends]);
   // A note that could not get a draft ends "unavailable": the draft's own error is already said, so the voice-off line
   // is not drawn over it (BLD-C232, review nit 3).
   const failedVoice =
@@ -706,9 +689,6 @@ export function HomeScreen({
               },
               stop: voice.stop,
               noticeShown: voice.noticeShown,
-            }}
-            onSendAfterStop={() => {
-              sendAfterNote.current = true;
             }}
             english={englishFor(box, voiceNotes)}
             micFirst
