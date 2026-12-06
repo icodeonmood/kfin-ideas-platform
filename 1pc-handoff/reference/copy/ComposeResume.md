@@ -17,7 +17,7 @@ The states below were generated from the v106 board. Where they disagree with th
 | Tell it's bar, after Clear | Clear | a, href=Home.dc.html |
 | Follow-ups queued, the bar's line | Finishing your last detail first. (was "Adding your last detail.") | text |
 | The conversation's box while listening | Stop, 0:14, then Listening. Up to 3 minutes. Nothing else: no words as heard, no Add to your draft, no mic, no Cancel (was Stop, 0:14, the words as heard, then Add to your draft, on) | button Stop |
-| The conversation's box after Stop | Typing it up in English… over the quiet bar, in Stop's place. Then the words land in the box in English, after any words already there, editable; Add to your draft sends them | text, role=status |
+| The conversation's box after Stop | Typing it up in English… over the quiet bar, in Stop's place. Then the words land in the box in English, after any words already there, editable; Add to your draft sends them | text; said once by the box's status (role=status, hidden) |
 
 ## Default state
 
