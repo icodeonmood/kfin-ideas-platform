@@ -279,7 +279,8 @@
   max-width: 72ch;
   font-size: 15.5px;
   line-height: 1.55;
-  color: #b4b4be;
+  /* the board's #b4b4be is 2.9:1 where the words reach the orange corner (F-COLOR.contrast/1, BLD-D050) */
+  color: #e2e2e8;
 }
 
 .ip-lead {
@@ -404,6 +405,8 @@
 }
 
 .ip-card .qcard {
+  /* not the shell's 78% white: over the dark card that is a flat grey, 4:1 under the small words (BLD-D050) */
+  background: rgba(255, 255, 255, 0.97);
   color: var(--ink);
 }
 
@@ -481,7 +484,7 @@
 
 .ip-merged-n {
   margin: 6px 0 12px;
-  color: #b4b4be;
+  color: #e2e2e8;
 }
 
 /* ---------- Where it is, and the window line hanging from it (S-06.layout/3-4) ---------- */

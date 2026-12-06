@@ -29,6 +29,7 @@ from tests.test_hide_store import (
     masked_in,
     masked_message,
     message,
+    pass_counts,
     person,
 )
 
@@ -163,7 +164,7 @@ def test_bld_f119_the_pass_hides_a_number_r8_left_in_every_copy_once(
     assert own_words(db, "message", first, idea_uuid=iid) == text
     assert calls(db, iid) == 0 and helpers.tables_containing(db, value) == []
 
-    assert backfill.run(db, {"ideas": [iid]}) == {"texts": 1, "details": 0, "other_copies": 0}
+    assert backfill.run(db, {"ideas": [iid]}) == pass_counts(texts=1)
     assert masked_message(db, first) == text.replace(value, mask)
 
 
@@ -183,7 +184,7 @@ def test_bld_f119_the_pass_leaves_a_number_the_person_chose_to_show(off: Any, r8
     assert masked_message(db, mid) == f"Folio {folio} is an example. {text.replace(phone, mask)}"
     row = db.execute("SELECT state, reason FROM hidden_details WHERE id = %s", (shown["id"],)).fetchone()
     assert (row["state"], row["reason"]) == ("shown", "made_up_example")
-    assert backfill.run(db, {"ideas": [iid]}) == {"texts": 1, "details": 0, "other_copies": 0}
+    assert backfill.run(db, {"ideas": [iid]}) == pass_counts(texts=1)
 
 
 # ---- "Hide it" and "Hide this" ------------------------------------------------------------------------------------

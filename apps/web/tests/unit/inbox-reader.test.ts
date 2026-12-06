@@ -52,6 +52,18 @@ const REQUEST: InboxEntry = {
   ],
 } as InboxEntry;
 
+/** What can arrive at the top while the Inbox is open. */
+const MENTION: InboxEntry = {
+  ...REQUEST,
+  id: "42",
+  kind: "mention",
+  line: "mentioned you",
+  unread: true,
+  needs_you: false,
+  body: { heading: "", note: "", sender: "Kavya Menon" },
+  actions: [],
+} as InboxEntry;
+
 const BEFORE: InboxCounts = { all: 1, needs_you: 1, unread: 0, archived: 0 };
 const AFTER: InboxCounts = { all: 1, needs_you: 0, unread: 0, archived: 0 };
 
@@ -74,6 +86,7 @@ let root: Root;
 let calls: string[];
 let heard: InboxCounts[];
 let counts: InboxCounts;
+let items: InboxEntry[];
 const onCounts = (e: Event) => heard.push((e as CustomEvent<InboxCounts>).detail);
 
 function stubWidth(desktop: boolean) {
@@ -92,6 +105,7 @@ beforeEach(() => {
   calls = [];
   heard = [];
   counts = BEFORE;
+  items = [REQUEST];
   stubWidth(true);
   window.addEventListener(COUNTS_EVENT, onCounts);
   vi.stubGlobal(
@@ -106,7 +120,7 @@ beforeEach(() => {
       }
       if (url === "/api/inbox/counts") return json(200, counts);
       if (url.startsWith("/api/inbox?tab=")) {
-        const list: InboxList = { items: [REQUEST], total: 1, counts, unread: 0 };
+        const list: InboxList = { items, total: items.length, counts, unread: 0 };
         return json(200, list);
       }
       return json(404, { error: { code: "not_found", message: "We couldn’t find that." } });
@@ -187,17 +201,7 @@ describe("C-INBOX-READER with a request open", () => {
 
   it("S-H5.rules/6: on a phone, hydrating the server's desktop render marks nothing read until an item is opened", async () => {
     stubWidth(false);
-    const unread: InboxEntry = {
-      ...REQUEST,
-      id: "42",
-      kind: "mention",
-      line: "mentioned you",
-      unread: true,
-      needs_you: false,
-      body: { heading: "", note: "", sender: "Kavya Menon" },
-      actions: [],
-    } as InboxEntry;
-    const initial: InboxList = { items: [unread], total: 1, counts: { ...BEFORE, unread: 1 }, unread: 1 };
+    const initial: InboxList = { items: [MENTION], total: 1, counts: { ...BEFORE, unread: 1 }, unread: 1 };
     const el = createElement(InboxReader, { initial, initialTab: "all", initialItem: null });
     const server = document.createElement("div");
     server.innerHTML = renderToString(el); // the server's layout: a desktop with the first item open
@@ -211,5 +215,86 @@ describe("C-INBOX-READER with a request open", () => {
     expect(server.querySelector(".ibx-reading")).toBeNull();
     act(() => hydrated!.unmount());
     server.remove();
+  });
+});
+
+describe("C-INBOX-READER when the window crosses 759 px (BLD-D047)", () => {
+  // On a desk the first item opens by itself; narrower, nothing is open until the person chooses it.
+  let desktop: boolean;
+  let tellWidth: Set<() => void>;
+  const reason = () => host.querySelector<HTMLTextAreaElement>("#ibx-reason");
+  async function turn(to: "phone" | "desk") {
+    desktop = to === "desk";
+    await act(async () => tellWidth.forEach((tell) => tell()));
+    await settle();
+  }
+
+  beforeEach(() => {
+    desktop = true;
+    tellWidth = new Set();
+    window.matchMedia = ((q: string) => ({
+      get matches() {
+        return desktop;
+      },
+      media: q,
+      addEventListener: (_: string, tell: () => void) => tellWidth.add(tell),
+      removeEventListener: (_: string, tell: () => void) => tellWidth.delete(tell),
+    })) as unknown as typeof window.matchMedia;
+  });
+
+  it("S-H2B.rules/1: Decline chooses the item that opened by itself, so the reason being typed stays", async () => {
+    await open(null);
+    expect(host.querySelector(".ibx-reading")).toBeNull(); // open by itself, not chosen
+    await act(async () => button("Decline")!.click());
+    await settle();
+    const words = "We have someone from your branch already.";
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(reason()!, words);
+      reason()!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const box = reason();
+    for (const to of ["phone", "desk"] as const) {
+      await turn(to);
+      expect(reason()).toBe(box); // the same box, never closed
+      expect(reason()!.value).toBe(words);
+      expect(document.activeElement).toBe(box);
+      expect(host.querySelector(".ibx-reading")).not.toBeNull();
+    }
+    expect(calls.filter((c) => c.includes("/answer"))).toEqual([]);
+  });
+
+  it("S-H5.rules/5: what arrives at the top while a reason is being typed does not take the request's place", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await open(null);
+    await act(async () => button("Decline")!.click());
+    await settle();
+    const words = "We have someone from your branch already.";
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(reason()!, words);
+      reason()!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const box = reason();
+    items = [MENTION, REQUEST];
+    await act(async () => {
+      vi.advanceTimersByTime(30_000);
+    });
+    await settle();
+    expect(host.textContent).toContain("mentioned you"); // it is in the list
+    expect(reason()).toBe(box);
+    expect(reason()!.value).toBe(words);
+  });
+
+  it("S-H2B.rules/2: an answer chooses it too, so its result is still there on a phone", async () => {
+    await open(null);
+    await act(async () => button("Merge it")!.click());
+    await settle();
+    await turn("phone");
+    expect(host.querySelector(".ibx-result")?.textContent).toBe("Kavya withdrew this request.");
+  });
+
+  it("an item that opened by itself and was not used still closes on a phone, as before", async () => {
+    await open(null);
+    await turn("phone");
+    expect(host.querySelector("#ibx-title")).toBeNull();
   });
 });

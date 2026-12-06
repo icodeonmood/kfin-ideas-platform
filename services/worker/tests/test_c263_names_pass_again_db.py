@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 import pytest
@@ -19,13 +19,28 @@ from psycopg.types.json import Jsonb
 from hide import backfill, show
 from hide import detect as hide_detect
 from hide.core import scope_for
-from tests.test_hide_store import count, hdb, idea, made_up, masked_message, message, person, sealed_done
+from tests.test_hide_store import (
+    count,
+    hdb,
+    idea,
+    made_up,
+    masked_message,
+    message,
+    pass_counts,
+    person,
+    sealed_done,
+)
 
 __all__ = ["hdb"]  # the fixture, used by name
 
 NAME = "Ramesh Verma"
 R7_ENTITY = "job:hide.names_backfill"  # what r7's full run wrote, as it is on a server that ran it
 NO_LEAD = re.compile(r"(?!)")  # r7's rule: no title or initial before a name reaches back
+
+
+def whole_or_not_at_all(_text: str, people: Iterable[Any], finds: list[Any]) -> list[Any]:
+    """r7's rule, and r8's: a name that runs into another find is dropped whole (BLD-C270 hides its rest)."""
+    return [p for p in people if all(f.end <= p.start or f.start >= p.end for f in finds)]
 
 
 def test_bld_c263_the_audit_name_carries_the_rule_set_and_the_job_keeps_its_name() -> None:
@@ -73,7 +88,7 @@ def test_bld_c263_a_name_r7_left_visible_after_a_title_hides_in_every_copy(
     assert audit["after"] == out and all(isinstance(n, int) for n in out.values())
 
     masked = masked_message(db, first), masked_message(db, second)
-    assert backfill.run(db, {"ideas": [iid]}) == {"texts": 2, "details": 0, "other_copies": 0}
+    assert backfill.run(db, {"ideas": [iid]}) == pass_counts(texts=2)
     assert (masked_message(db, first), masked_message(db, second)) == masked
 
 
@@ -131,6 +146,7 @@ def test_bld_c263_a_shown_gatekeeper_find_over_the_same_name_as_it_is_today(
     with monkeypatch.context() as r7:
         r7.setattr(hide_detect, "_LEAD", NO_LEAD)
         r7.setattr(hide_detect, "gatekeeper_finds", lambda *_a, **_k: hide_detect.Gate([found], checked=True))
+        r7.setattr(hide_detect, "_outside", whole_or_not_at_all)
         mid, _ = message(db, iid, uid, text, gatekeeper=True)
         row = db.execute(
             "SELECT id FROM hidden_details WHERE idea_uuid = %s AND source_id = %s AND found_by = 'gatekeeper'",
@@ -150,7 +166,7 @@ def test_bld_c263_a_shown_gatekeeper_find_over_the_same_name_as_it_is_today(
     assert folio not in masked_message(db, mid)
     assert NAME not in masked_message(db, other)
     masked = masked_message(db, mid)
-    assert backfill.run(db, {"ideas": [iid]}) == {"texts": 2, "details": 0, "other_copies": 0}
+    assert backfill.run(db, {"ideas": [iid]}) == pass_counts(texts=2)
     assert masked_message(db, mid) == masked
 
 
@@ -168,7 +184,7 @@ def fresh(hdb: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     entity = f"{R7_ENTITY}:test-{uuid.uuid4().hex[:8]}"
     monkeypatch.setattr(backfill, "ENTITY", entity)
     monkeypatch.setattr(backfill, "SOME", f"{entity}:ideas")
-    monkeypatch.setattr(backfill, "_one", lambda *_a, **_k: None)
+    monkeypatch.setattr(backfill, "_tried", lambda *_a, **_k: None)
     clear()
     try:
         yield hdb

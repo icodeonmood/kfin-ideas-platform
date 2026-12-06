@@ -13,7 +13,8 @@ export const dynamic = "force-dynamic";
  * the @mention picker in a real browser at phone width with axe, without a seeded idea. The e2e spec answers the
  * screen's calls itself. Dev and test only, like the kit; it does not exist in UAT or production. `?view=questions`
  * shows the sharer's own idea with the review desk's open questions, as lane B's card (BLD-B249); `?view=long` a
- * conversation long enough to open past the fold (BLD-F081).
+ * conversation long enough to open past the fold (BLD-F081); `?view=files` every state a file's row can be in, as the
+ * review desk reads them (BLD-B297).
  */
 export default async function ConversationKit({
   searchParams,
@@ -22,6 +23,6 @@ export default async function ConversationKit({
 }) {
   if (isProductionLike()) notFound();
   const asked = (await searchParams).view;
-  const view = asked === "questions" || asked === "long" ? asked : "crew";
+  const view = asked === "questions" || asked === "long" || asked === "files" ? asked : "crew";
   return <ConversationDemo view={view} />;
 }

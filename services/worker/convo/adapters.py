@@ -128,7 +128,7 @@ def forget(conn: Conn, idea_uuid: str, entry_id: str) -> None:
 def pattern_mask(text: str) -> tuple[str, int]:
     """The shared patterns only: the fallback until lane C's L-HIDE is importable, and the idempotency check's
     stable form of the words (a model's finds may differ between two tries of one request)."""
-    matches = sorted(scan(text, kfin_domains=get_settings().kfin_domains), key=lambda m: m.start)
+    matches = sorted(scan(text, kfin_domains=get_settings().kfin_domains), key=lambda m: (m.start, -m.end))
     out, last, n = [], 0, 0
     for m in matches:
         if m.start < last:

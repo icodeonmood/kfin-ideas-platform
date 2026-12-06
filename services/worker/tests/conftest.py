@@ -22,6 +22,9 @@ _CAPTURE = io.StringIO()
 def pytest_configure(config: pytest.Config) -> None:
     from core import logging as klog
 
+    # Without the policy's filter, and added before the worker's own handler (`core.logging.configure`), on purpose: it
+    # gets a refused record before that handler raises, so a refusal that some `except` swallowed still fails the run
+    # (BLD-A261).
     handler = logging.StreamHandler(_CAPTURE)
     handler.setFormatter(klog._JsonFormatter())
     logging.getLogger().addHandler(handler)
@@ -53,6 +56,13 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
             for v in violations[:20]:
                 reporter.write_line(f"  line {v.line_no}: {v.kind} {v.where}")
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+@pytest.fixture(autouse=True)
+def the_same_numbers_in_every_run(request: pytest.FixtureRequest) -> None:
+    from tests import chance
+
+    chance.rng.seed(request.node.nodeid)
 
 
 @pytest.fixture

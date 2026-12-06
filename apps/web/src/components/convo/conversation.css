@@ -272,14 +272,24 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+/* A file's status sits beside its name, or under it where the two don't fit: the found line is a sentence (BLD-B297) */
 .cv-afiles li {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 2px 8px;
+  box-sizing: border-box;
   min-height: 32px;
-  padding: 0 10px;
+  max-width: 100%;
+  padding: 5px 10px;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.1);
   font-size: 13px;
+  overflow-wrap: anywhere;
+}
+/* As `.cv-qp` on the same dark ground: `.meta`'s own grey is 2.3:1 here, under the 4.5:1 small words need */
+.cv-afiles .meta {
+  color: #afc0ff;
 }
 .cv-afiles a {
   color: #ffffff;

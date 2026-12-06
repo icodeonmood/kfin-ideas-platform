@@ -56,7 +56,7 @@ def test_bld_c265_a_given_name_and_a_surname_in_our_tables_is_a_persons_name(nam
     "words",
     [
         "Sunita", "Joshi", "", "Groww", "R07", "Vizag", "Vizag branch", "Bajaj Finserv", "Aditya Birla", "Angel One",
-        "Transaction Slip", "Flexi Cap Fund", "Anand Rathi", "Max Life", "Karol Bagh", "Thangaraj Muthusamy",
+        "Transaction Slip", "Flexi Cap Fund", "Anand Rathi", "Max Life", "Karol Bagh", "Vabbureni Muthusamy",
         "Sunita Joshi Associates", "Sunita Meera", "Joshi Sharma", "रवि", "शर्मा",
     ],
 )  # fmt: skip
@@ -186,13 +186,14 @@ def test_bld_c265_a_carried_name_the_rules_find_a_piece_of_is_hidden_whole() -> 
 @pytest.mark.parametrize("found_by", ["gatekeeper", "reviewer"])
 def test_bld_c265_the_rest_of_a_carried_name_is_hidden_beside_a_piece_found_already(found_by: str) -> None:
     """Lane A's case. The piece stays as the assistant or the desk found it: that one is hidden for everyone."""
-    text = "We told Kiran Rao to wait."
-    piece = detect.Found(8, 13, "name", "Kiran", found_by)
+    text = "kiran raxqzv waits."  # nothing the rules read as a name here
+    assert detect.people_in(None, text, PEOPLE) == []
+    piece = detect.Found(0, 5, "name", "kiran", found_by)
     found = detect.find(
-        None, text, gatekeeper=False, directory=PEOPLE, gate=[piece], carried={"Kiran Rao": FOUND}
+        None, text, gatekeeper=False, directory=PEOPLE, gate=[piece], carried={"Kiran Raxqzv": FOUND}
     )
     assert [(f.value, f.found_by, f.carried) for f in found] == [
-        ("Kiran", found_by, False), ("Rao", "patterns", True),
+        ("kiran", found_by, False), ("raxqzv", "patterns", True),
     ]  # fmt: skip
 
 
@@ -217,10 +218,13 @@ def test_bld_c265_only_the_carried_names_the_text_can_hold_are_looked_for(
 
     monkeypatch.setattr(detect, "value_places", counted)
     others = [f"{a}{b}aro Raxqzv" for a in "BCDFGHJKLM" for b in "aeiou"]
-    numbers = {"1234567/89": ("folio", "patterns")}  # can be typed with other gaps, so always looked for
+    numbers = {"1234567890123456": ("account", "patterns")}
     carried = {name: FOUND for name in others} | {NAME: FOUND} | numbers
     assert _names(f"We told {NAME} to wait a week.", carried=carried) == [NAME]
-    assert looked == [NAME, "1234567/89"]
+    assert looked == [NAME]
+    looked.clear()  # a number typed with other gaps is looked for too (BLD-C275)
+    detect.carried_finds("Account 1234 5678-9012 3456 is late.", carried)
+    assert looked == ["1234567890123456"]
 
 
 # ---- a copy that is masked already ---------------------------------------------------------------------------------
@@ -299,6 +303,66 @@ def test_bld_c265_the_word_typed_before_a_number_stays_in_a_copy(
     has no words behind it and no "Show it", so nobody could put the word back (lane B)."""
     text = sentence.format(it=f"{typed} {label} ••••{tail}", name=NAME)
     assert _names(text, masked=True) == [NAME]
+
+
+@pytest.mark.parametrize(
+    ("number", "left"), [("3344 5566 7788", "3344 5566"), ("३३४४ ५५६६ ७७८८", "३३४४ ५५६६")]
+)
+def test_bld_c265_the_rest_of_a_carried_number_is_hidden_beside_what_the_assistant_found(
+    number: str, left: str
+) -> None:
+    """As for every other find that runs into a better one (BLD-F119)."""
+    text = f"The number is {number} Asha today."
+    quote = text[text.index(left) + len(left) + 1 : text.index(" today")]
+    at = text.index(quote)
+    found = detect.find(
+        None,
+        text,
+        gatekeeper=False,
+        directory=PEOPLE,
+        gate=[detect.Found(at, at + len(quote), "name", quote, "gatekeeper")],
+        carried={"334455667788": ("account", "reviewer")},
+    )
+    assert [(f.value, f.kind, f.carried) for f in found] == [(left, "account", True), (quote, "name", False)]
+
+
+@pytest.mark.parametrize(
+    ("quote", "hidden"),
+    [
+        ("is 4125557", ["is 4125557"]),
+        ("557/89 and", ["4125", "557/89 and"]),
+        ("number", ["number", "4125557/89"]),
+    ],
+)
+def test_bld_c265_one_or_two_digits_left_of_a_carried_number_are_no_detail(
+    quote: str, hidden: list[str]
+) -> None:
+    """They would be hidden wherever they stand in the text (lane A)."""
+    text = "The number is 4125557/89 and 89 forms wait."
+    at = text.index(quote)
+    found = detect.find(
+        None,
+        text,
+        gatekeeper=False,
+        directory=PEOPLE,
+        gate=[detect.Found(at, at + len(quote), "name", quote, "gatekeeper")],
+        carried={"4125557/89": ("folio", "reviewer")},
+    )
+    assert [f.value for f in found] == hidden
+
+
+@pytest.mark.parametrize("word", ["Customer", "का"])
+def test_bld_c265_a_word_people_say_beside_a_number_is_no_name_in_a_copy(word: str) -> None:
+    """The one list of such words is BLD-F119's, `pii/names/ordinary.txt` (lane A)."""
+    assert _names(f"PAN ••••4F {word} Email ••••om called.", masked=True) == []
+    assert _names(f"{word} Folio ••••89 belongs to {NAME}.", masked=True) == [NAME]
+
+
+@pytest.mark.parametrize("digits", ["12", "4/7", "2026", "४/७"])
+def test_bld_f121_digits_beside_a_mask_are_no_name_in_a_copy(digits: str) -> None:
+    """The name model reads "Kiran PAN ••••4F 4/7" as one person. A copy has no "Show it" to put the "4/7" back (lane A)."""
+    assert _names(f"Kiran PAN ••••4F {digits} closed is late", masked=True) == ["Kiran"]
+    assert "344859" in _names("Kiran PAN ••••4F 344859 is late", masked=True)  # it may be a customer's
 
 
 def test_bld_c265_nothing_changes_in_a_text_with_no_mask_in_it() -> None:

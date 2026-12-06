@@ -221,12 +221,12 @@ def cast(db: Conn, repo: Path) -> Iterator[dict[str, Any]]:
                 store.delete(s.s3_bucket_quarantine, key)
                 store.delete(s.s3_bucket_clean, key)
     ids = [str(r["id"]) for r in rows]
-    # Every check job this test queued, its file removed or not: another module's `run_one` must never pick one up
+    # Every check and look this test queued, its file removed or not: another module's `run_one` must never pick one up
     # (test_b3_04_drafts_purge runs the next due job of any type).
     db.execute(
-        "DELETE FROM jobs WHERE type = %s AND (payload->>'attachment_id' = ANY(%s) OR (created_at >= %s AND NOT "
+        "DELETE FROM jobs WHERE type = ANY(%s) AND (payload->>'attachment_id' = ANY(%s) OR (created_at >= %s AND NOT "
         "EXISTS (SELECT 1 FROM attachments a WHERE a.id = jobs.payload->>'attachment_id')))",
-        (F.JOB, ids, started),
+        ([F.JOB, F.LOOK_JOB], ids, started),
     )
     for i in ideas:
         vault.purge_scope(db, scope_for(i))
@@ -590,14 +590,17 @@ def test_A_API_files_links_are_classed_stored_sealed_and_never_opened(
     bad = _refused(F.accept_link, db, user_id=kavya["id"], url="not a link", idea_id=idea["idea_id"])
     assert (bad.status, bad.code) == (422, "not_a_link")
 
-    pan = _pan()
-    masked = F.accept_link(
-        db, user_id=kavya["id"], url=f"https://example.org/lookup?pan={pan}", idea_id=idea["idea_id"]
-    )
-    assert pan in masked["url"]  # the person who added it gets the address as typed
-    desk = F.get_item(db, masked["id"], cast["meera"]["id"])["url"]
-    assert pan not in desk and desk.startswith("https://example.org/lookup?pan=")  # the whole address, masked
-    assert _row(db, masked["id"])["name"] == "example.org/lookup"
+    # The English name model reads the address whole as a person's name with the first twelve of these PANs in it, and not
+    # with the last two (BLD-F119). Either way the PAN alone is hidden.
+    for n in (103, 149, 228, 288, 357, 458, 518, 608, 658, 778, 879, 934, 100, 555):
+        pan = f"ABCPK{n}4F"
+        masked = F.accept_link(
+            db, user_id=kavya["id"], url=f"https://example.org/lookup?pan={pan}", idea_id=idea["idea_id"]
+        )
+        assert pan in masked["url"]  # the person who added it gets the address as typed
+        desk = F.get_item(db, masked["id"], cast["meera"]["id"])["url"]
+        assert pan not in desk and desk.startswith("https://example.org/lookup?pan=")
+        assert _row(db, masked["id"])["name"] == "example.org/lookup"
 
 
 def test_A_API_files_part_2_try_again_remove_and_hide_it_for_me(db: Conn, cast: dict[str, Any]) -> None:

@@ -55,6 +55,7 @@ import { FileList, FileRow, fileKind } from "@/components/ui/file";
 import { PICKER_COPY } from "@/components/ui/file-picker";
 import { IDEA_STATUS, Pill } from "@/components/ui/pill";
 import type { ConversationEntryView, ConversationView, FileItem, PersonRef } from "@/lib/contracts";
+import { spokenFileName } from "@/lib/desk/files";
 import { ONES_COMMITTEE, ONES_COMMITTEE_START, REVIEW_DESK, REVIEW_DESK_START } from "@/lib/review-desk";
 
 import { ConvoFileRows, ConvoPicker, NO_LINK, useConvoFiles, type LinkDraft } from "./attach";
@@ -162,6 +163,8 @@ function Files({ files, label }: { files: FileItem[]; label: string }) {
     <FileList label={label}>
       {files.map((f) => {
         const st = fileStatus(f);
+        // C-FILE.row draws what was found as a warning under the row, as Check it does (BLD-B297)
+        const found = st.status === "found";
         return (
           <FileRow
             key={f.id}
@@ -169,10 +172,15 @@ function Files({ files, label }: { files: FileItem[]; label: string }) {
             kind={fileKind(f.name)}
             size={fileSize(f.size)}
             status={st.status}
-            statusText={st.text}
+            statusText={found ? "" : st.text}
+            message={found ? { kind: "warn", text: st.text, quiet: true } : undefined}
           >
             {f.view_url ? (
-              <a className={buttonClass("text", "sm")} href={f.view_url} aria-label={`${C.view} ${f.name}`}>
+              <a
+                className={buttonClass("text", "sm")}
+                href={f.view_url}
+                aria-label={`${C.view} ${spokenFileName(f.name, found)}`}
+              >
                 {C.view}
               </a>
             ) : null}
@@ -625,9 +633,21 @@ export function Conversation({ initial, ideaId, now = Date.now, paused = false }
                   <ul className="cv-afiles" aria-label={`Files with this answer`}>
                     {a.files.map((f) => (
                       <li key={f.id}>
-                        {f.view_url ? <a href={f.view_url}>{f.name}</a> : f.name}
-                        {/* DEC-144 (2), BLD-B286: the desk and the committee read where its checks stand */}
-                        {f.check ? <span className="meta"> {fileStatus(f).text}</span> : null}
+                        {f.view_url ? (
+                          <a
+                            href={f.view_url}
+                            aria-label={f.customer_detail ? spokenFileName(f.name, true) : undefined}
+                          >
+                            {f.name}
+                          </a>
+                        ) : (
+                          f.name
+                        )}
+                        {/* DEC-144 (2), BLD-B286: the desk and the committee read where its checks stand; BLD-B297:
+                         * they and the person who added it read that it has a customer detail */}
+                        {f.check || f.customer_detail ? (
+                          <span className="meta"> {fileStatus(f).text}</span>
+                        ) : null}
                       </li>
                     ))}
                   </ul>

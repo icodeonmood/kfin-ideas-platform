@@ -271,3 +271,140 @@ test("S-05.phone V-ACC: on a phone Check it is one page with the same parts, and
   await expect(page.getByRole("button", { name: "Submit" })).toBeVisible();
   await expectNoSeriousAxeIssues(page);
 });
+
+test("S-05.phone L-SUBMIT.pre: at 360 px “Ready to send?” follows each saved change, with no reload (BLD-C280)", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name === "desktop", "a desk reads the last look when its part opens");
+  await signIn(page, PERSONAS.contributor);
+  await serveDraft(page);
+  // What is saved, and the list as the server words it when it is asked (submit/ready.py).
+  const how = "Say the reason in the SMS, in the investor’s own language.";
+  let confirmed = false;
+  let fix: string | null = null;
+  await page.route(`**/api/drafts/${DRAFT}/sorting`, (route) => {
+    if (route.request().method() === "PATCH") confirmed = true;
+    return route.fulfill({
+      json: confirmed
+        ? { ...SORTING, confirmed, rail: "Confirmed by you", summary: "A problem to fix", note: null }
+        : SORTING,
+    });
+  });
+  await page.route(`**/api/drafts/${DRAFT}/fix`, (route) => {
+    if (route.request().method() === "DELETE") {
+      fix = null;
+      return route.fulfill({ json: { removed: true } });
+    }
+    fix = (route.request().postDataJSON() as { how: string }).how;
+    return route.fulfill({
+      json: {
+        fix: { how: fix, included: true, ready_count: 1 },
+        part: { rail: "Added", line: "Included, 1 of 5 ready", fix_line: fix, size_line: null },
+        readiness: { count: 1 },
+      },
+    });
+  });
+  await page.route(`**/api/drafts/${DRAFT}/send`, (route) => {
+    const now: Record<string, { value: string; ok: boolean }> = {
+      sorting: { value: confirmed ? "A problem to fix" : "Not confirmed yet", ok: confirmed },
+      fix: { value: fix ?? "None added", ok: true },
+    };
+    return route.fulfill({
+      json: {
+        ...SEND,
+        rows: SEND.rows.map((r) => ({ ...r, ...now[r.key] })),
+        button: fix ? "Submit with my fix" : "Submit",
+      },
+    });
+  });
+
+  await page.goto(`/share/${DRAFT}/check`);
+  const rows = page.locator(".ck-row");
+  const sorting = rows.filter({ hasText: "Sorting" });
+  const yourFix = rows.filter({ hasText: "Your fix" });
+  await expect(sorting).toContainText("Not confirmed yet");
+  await expect(page.getByRole("button", { name: "Submit", exact: true })).toBeVisible();
+  await page.evaluate(() => void ((window as unknown as { same: boolean }).same = true));
+
+  await page.getByRole("button", { name: "Add your fix" }).click();
+  const sheet = page.getByRole("dialog", { name: "Your fix" });
+  await sheet.getByRole("textbox", { name: /^How would you solve it\?/ }).fill(how);
+  await sheet.getByRole("button", { name: "Add my fix" }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(yourFix).toContainText(how);
+  await expect(page.getByRole("button", { name: "Submit with my fix", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Yes, that’s right" }).click();
+  await expect(sorting).toContainText("A problem to fix");
+  await expect(sorting.locator(".ck-mark")).toHaveClass(/\bok\b/);
+  await expect(rows).toHaveCount(SEND.rows.length);
+  await expectNoSeriousAxeIssues(page);
+
+  await page.getByRole("button", { name: "Remove your fix" }).click();
+  await expect(yourFix).toContainText("None added");
+  await expect(page.getByRole("button", { name: "Submit", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { same?: boolean }).same), "no reload").toBe(true);
+});
+
+test("S-04B L-DRAFT.autosave/5: “Continue that draft” fits its card on a phone and on a desk (BLD-C280)", async ({
+  page,
+}) => {
+  await signIn(page, PERSONAS.contributor);
+  const words = "Investors call the branch to ask why a redemption did not go through.";
+  const told = {
+    ...DRAFT_BODY,
+    messages: [
+      {
+        id: "m1",
+        text: words,
+        at: "2026-11-17T08:00:00Z",
+        at_label: "Just now",
+        device: "phone",
+        via: "typed",
+        files: [],
+        spans: [],
+      },
+    ],
+    files: [],
+    hidden: [],
+    step: "tell",
+    saved_at: new Date().toISOString(),
+    saved_labels: null,
+    receipt: [],
+    suggestions: [],
+    run: null,
+  };
+  await page.route(`**/api/drafts/${DRAFT}**`, (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ json: told })
+      : route.fulfill({
+          status: 409,
+          json: {
+            error: { code: "open_elsewhere", message: "This draft is open on your laptop. Carry on here?" },
+          },
+        }),
+  );
+  await page.goto(`/share/${DRAFT}`);
+  const box = page.getByRole("textbox", {
+    name: "Add a detail, like how often it happens or what you tried",
+  });
+  await box.fill("It is worst on the first working day of the month.");
+  await box.press("Enter");
+
+  const card = page.locator(".ban").filter({ hasText: "This draft is open on your laptop. Carry on here?" });
+  const button = card.getByRole("button", { name: "Continue that draft" });
+  await expect(button).toBeVisible();
+  const [outer, inner, line] = [
+    (await card.boundingBox())!,
+    (await button.boundingBox())!,
+    (await card.getByText("Carry on here?").boundingBox())!,
+  ];
+  expect(inner.x, "inside the card, on the left").toBeGreaterThanOrEqual(outer.x);
+  expect(inner.x + inner.width, "inside the card, on the right").toBeLessThanOrEqual(outer.x + outer.width);
+  expect(inner.height, "its words on one line").toBeLessThanOrEqual(50);
+  expect(inner.y, "under the sentence, as in the other cards").toBeGreaterThanOrEqual(line.y + line.height);
+  expect(inner.x, "in line with the sentence").toBeCloseTo(line.x, 0);
+  await expectNoSeriousAxeIssues(page);
+  await button.click();
+  await expect(card).toHaveCount(0);
+});

@@ -38,7 +38,7 @@ from psycopg.types.json import Jsonb
 
 from core.db import Conn
 from core.logging import get_logger
-from hide import desk
+from hide import desk, keys
 from hide.core import audit, is_uuid
 
 log = get_logger("hide")
@@ -68,8 +68,10 @@ def queue_once(conn: Conn) -> int | None:
 def run(conn: Conn, payload: dict[str, Any]) -> dict[str, int]:
     """Every idea where something was hidden again or by the desk, every idea with a hidden detail in a stored list, and
     every stored list; `payload["ideas"]`, when given, limits it to those (the worker queues `{}`: all of them). Returns
-    the counts it audits. Raises a LookupError when an idea or a list failed, after all the others are done."""
+    the counts it audits. Raises a LookupError when the stored texts do not open with this server's keys (`keys.check`,
+    BLD-F121), before anything is read, and when an idea or a list failed, after all the others are done."""
     only = [str(i) for i in payload.get("ideas") or [] if is_uuid(str(i))]
+    keys.check(conn, only)
     rows = conn.execute(
         "SELECT DISTINCT i.id FROM audit_log a JOIN ideas i ON a.entity = 'idea:' || i.id::text "
         "WHERE a.action IN ('hide.rehidden', 'hide.desk_hidden') "

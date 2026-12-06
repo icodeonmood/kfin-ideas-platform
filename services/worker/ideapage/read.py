@@ -339,7 +339,8 @@ def hidden(conn: Conn, idea_uuid: str) -> list[dict[str, Any]]:
         dict(r)
         for r in conn.execute(
             "SELECT h.id, h.kind, h.masked, h.state, h.reason, h.shown_at, h.source, a.name AS file_name "
-            "FROM hidden_details h LEFT JOIN attachments a ON h.source = 'file' AND a.id = h.source_id "
+            "FROM hidden_details h LEFT JOIN attachments a ON h.source = 'file' "
+            "AND a.id = split_part(h.source_id, ':', 1) "  # one in the file's name is in the file too (BLD-F122)
             "WHERE h.idea_uuid = %s AND h.source <> 'teamup' "
             "AND NOT (h.source = 'file' AND EXISTS (SELECT 1 FROM attachments c "
             "WHERE c.id::text = split_part(h.source_id, ':', 1) "
