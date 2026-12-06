@@ -63,9 +63,9 @@ Rules:
 ## `L-DRAFT.voice` Voice
 
 1. Recording starts only on the person's action (except flag S3 "Voice first" on phone). Maximum 3 minutes per clip; the count is shown.
-2. Words appear in the box as recognised. The final transcript replaces the interim text and is editable before sending.
+2. Nothing shows in the box while recording. After Stop the whole note is typed up in English in one pass and put in the box, editable before sending (DEC-169).
 3. Audio is used for transcription and then deleted; only the text is kept (`P-DECISIONS.open/11`).
-4. A voice note in another language is kept as transcribed in that language as "your words", and the draft is in English. Other channels say so: "Voice message, 1 minute 12 seconds, in Telugu. Typed up in English."
+4. A draft's voice note in any language comes back in English, and that English is "your words"; no transcript in the spoken language and no English copy are kept, and there is no fallback (DEC-169). An answer to the review desk keeps its spoken language. Other channels say so: "Voice message, 1 minute 12 seconds, in Telugu. Typed up in English."
 5. Microphone permission denied → the blocked state in `C-PROMPT.voice`; typing always works.
 
 ## `L-DRAFT.channels` Other ways in

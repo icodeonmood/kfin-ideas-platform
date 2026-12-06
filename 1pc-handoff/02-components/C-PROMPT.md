@@ -32,8 +32,9 @@ A frosted glass box (radius 28px on Home, 720px wide; full width in the Tell it 
 | State | What shows |
 |---|---|
 | Idle | Mic button. On the empty phone screen with S3 "Voice first": a large mic with "Tap to start speaking" and "Not recording until you do" |
-| Listening | The mic pulses; words appear in the box as they are recognised; "Listening. Up to 3 minutes." A stop control replaces send |
-| Stopped | The transcript stays in the box, editable; the draft updates as if typed |
+| Listening | The recording bar only (DEC-169): Stop with its clock from 0:00 on the left ("Stop, 0:14"; the time is shown, not read), then "Listening. Up to 3 minutes." No send, no mic, no "+", and no words in the box while recording |
+| Typing it up | After Stop (DEC-169): "Typing it up in English…" in the row, said once, over a quiet moving bar that stands still under reduced motion; no Stop and no send while it works |
+| Stopped | The words, in English, land in the box, editable, the cursor at their end; they go when the person sends, as typed words do (DEC-167, DEC-169) |
 | Blocked (desktop) | Warning under the box: "Your browser has blocked the microphone. Allow it from the lock icon in the address bar, then try again. Or just type in the box above." |
 | Blocked (phone) | "The microphone is off for this app. Turn it on in your phone's settings, or type above. Your words save as you go." |
 
