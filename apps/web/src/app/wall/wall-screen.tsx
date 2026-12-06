@@ -86,6 +86,12 @@ export function WallScreen({ state, data }: { state: WallState; data: WallData }
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const asked = useRef(0);
+  // BLD-D053: the latest kind press's load and the view it ended on (the new view when it loaded, the view before when
+  // it could not, null when a newer press took over). A sort pressed meanwhile waits for it, then sorts that view.
+  type Landed = { view: typeof st; ok: boolean };
+  const kindLoad = useRef<Promise<Landed | null> | null>(null);
+  // Every kind and sort press: a sort that waited goes on only if no newer press came meanwhile
+  const pressed = useRef(0);
 
   // The state lives in the URL (P-ROUTES.state): every change replaces the address, so Back leaves the Wall
   // instead of stepping through sorts, and a shared link reproduces the view.
@@ -127,27 +133,34 @@ export function WallScreen({ state, data }: { state: WallState; data: WallData }
     if (kind === st.kind) return;
     const was = st;
     const next = { ...st, kind, more: 0 };
+    ++pressed.current;
     setSt(next);
     const n = ++asked.current;
     setBusy(true);
-    try {
-      const kq = kind === "all" ? "" : `?kind=${kind}`;
-      const [k, j] = await Promise.all([
-        getJson<KindlingResponse>(`/api/wall/kindling${kq}`),
-        getJson<JustInResponse>(justInUrl(next, 0, DESK_STEP)),
-      ]);
-      if (n !== asked.current) return;
-      setKin({ ok: true, data: k });
-      setJin({ ok: true, data: j });
-      setFailed(false);
-    } catch {
-      if (n === asked.current) {
+    const load = (async (): Promise<Landed | null> => {
+      try {
+        const kq = kind === "all" ? "" : `?kind=${kind}`;
+        const [k, j] = await Promise.all([
+          getJson<KindlingResponse>(`/api/wall/kindling${kq}`),
+          getJson<JustInResponse>(justInUrl(next, 0, DESK_STEP)),
+        ]);
+        if (n !== asked.current) return null;
+        setKin({ ok: true, data: k });
+        setJin({ ok: true, data: j });
+        setFailed(false);
+        return { view: next, ok: true };
+      } catch {
+        if (n !== asked.current) return null;
         setSt(was);
         setFailed(true);
+        return { view: was, ok: false };
+      } finally {
+        if (n === asked.current) setBusy(false);
       }
-    } finally {
-      if (n === asked.current) setBusy(false);
-    }
+    })();
+    kindLoad.current = load;
+    await load;
+    if (kindLoad.current === load) kindLoad.current = null;
   };
 
   // Only the rows on screen: the other width's copy of each row is laid out nowhere, and would glide in from the
@@ -160,8 +173,21 @@ export function WallScreen({ state, data }: { state: WallState; data: WallData }
   const pickSort = async (value: string) => {
     const sort = value as WallSort;
     if (sort === st.sort) return;
-    const was = st;
-    const next = { ...st, sort };
+    const p = ++pressed.current;
+    // A kind still loading lands first, then the sort sorts the view it left (BLD-D053); the chip shows the press
+    // at once. Each newer kind is waited for too.
+    let landed: Landed | null = null;
+    if (kindLoad.current) {
+      setSt({ ...st, sort });
+      let load: Promise<Landed | null> | null = kindLoad.current;
+      while (load) {
+        landed = (await load) ?? landed;
+        load = kindLoad.current === load ? null : kindLoad.current;
+      }
+      if (p !== pressed.current) return;
+    }
+    const was = landed?.view ?? st;
+    const next = { ...was, sort };
     setSt(next);
     const n = ++asked.current;
     setBusy(true);
@@ -172,7 +198,8 @@ export function WallScreen({ state, data }: { state: WallState; data: WallData }
       await flip(rows, () => {
         flushSync(() => {
           setJin({ ok: true, data: j });
-          setFailed(false);
+          // A kind that could not load while the sort waited stays said (BLD-D053)
+          if (landed?.ok !== false) setFailed(false);
         });
       });
     } catch {
