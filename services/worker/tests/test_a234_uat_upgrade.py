@@ -241,6 +241,9 @@ def test_a234_upgrade_runs_build_preflight_backup_dbmate_restart_smoke_in_that_o
     assert _first(calls, f"image tag sha256:img-worker {PROJECT}-worker:rollback-{FROM_SHA[:8]}") < order[0]
     restart = calls[order[6]]
     assert "--no-deps" in restart and "--no-build" in restart and restart.endswith("worker web")
+    # BLD-A268: both restart even when the build left an image as it was (r9 to r9.1 changes only the web app),
+    # so the new worker's start sweep always runs and step 6 never waits for it in vain.
+    assert "--force-recreate" in restart
     assert "postgres" not in restart
     assert "--no-deps" in calls[order[4]]
     smoke = calls[order[7]]
