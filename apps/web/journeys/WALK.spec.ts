@@ -1,5 +1,6 @@
 /**
- * Throwaway, never lands: the scripted walk of Tell it for the r9 tag (DEC-160). It goes through the real screens on the CI
+ * Throwaway, never lands: the scripted walk of Tell it for the r9 tag (DEC-160), and for r9.1 with walk 7 (Tell it's bar,
+ * BLD-C283; the recording row, BLD-C284; the earlier draft's card, BLD-C285). It goes through the real screens on the CI
  * stack as a person would and takes a picture after every step; lane D then reads every picture. A step that fails writes
  * its picture and what a screen reader hears, and the walk goes on. Made-up people, names and numbers only.
  */
@@ -7,7 +8,16 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { devices, expect, test, type Browser, type BrowserContext, type Locator, type Page } from "@playwright/test";
+import {
+  devices,
+  expect,
+  test,
+  type Browser,
+  type BrowserContext,
+  type BrowserContextOptions,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 
 import { resizeTo, setSwitch, signIn } from "../e2e/helpers";
 import { personWithFlag } from "../e2e/variants-lib";
@@ -75,10 +85,10 @@ class Walk {
   }
 }
 
-function context(browser: Browser, form: Form): Promise<BrowserContext> {
+function context(browser: Browser, form: Form, extra: BrowserContextOptions = {}): Promise<BrowserContext> {
   return form === "phone"
-    ? browser.newContext({ ...devices["Pixel 7"], viewport: SIZE.phone, deviceScaleFactor: 2 })
-    : browser.newContext({ viewport: SIZE.desk });
+    ? browser.newContext({ ...devices["Pixel 7"], viewport: SIZE.phone, deviceScaleFactor: 2, ...extra })
+    : browser.newContext({ viewport: SIZE.desk, ...extra });
 }
 
 let made = 0;
@@ -528,6 +538,328 @@ async function sharerReads(w: Walk, page: Page, words: string, when: string) {
   w.ok(`${when}: the sharer reads their own words as typed`, bubbles.includes(words), bubbles.join(" // "));
 }
 
+// --- Walk 7 (r9.1): Tell it's bar (BLD-C283), the recording row (BLD-C284), the earlier draft's card (BLD-C285) ---------
+
+const ASK = "Clear this draft? You won’t be able to open it again.";
+const BAR_WORDS =
+  "Synthetic: the branch prints the SIP mandate form twice because the scanner rejects the first copy, every Monday morning.";
+
+const isFocused = (l: Locator) => l.evaluate((el) => el === document.activeElement).catch(() => false);
+
+/** No dock on the page and no room kept for one. */
+const noDock = (page: Page) =>
+  page.evaluate(() => ({
+    docks: document.querySelectorAll(".dock").length,
+    flagged: document.documentElement.hasAttribute("data-dock"),
+  }));
+
+/** Where Tell it's bar is, what the page measured for it, and where the box and the buttons are. */
+const barSizes = (page: Page) =>
+  page.evaluate(() => {
+    const r = (el: Element | null | undefined) => {
+      if (!el) return null;
+      const b = el.getBoundingClientRect();
+      return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, width: b.width, height: b.height };
+    };
+    const named = (name: string) =>
+      Array.from(document.querySelectorAll(".dock.cbar a, .dock.cbar button")).find(
+        (b) => (b.textContent ?? "").trim() === name,
+      );
+    const html = document.documentElement;
+    return {
+      bar: r(document.querySelector(".dock.cbar")),
+      win: { width: html.clientWidth, height: window.innerHeight, scroll: html.scrollWidth },
+      dockH: html.style.getPropertyValue("--dock-h"),
+      flagged: html.hasAttribute("data-dock"),
+      clear: r(named("Clear")),
+      move: r(named("Move to Review")),
+      line: (document.querySelector(".dock.cbar .cbar-l")?.textContent ?? "").trim(),
+      box: r(document.querySelector(".cz .cdock .prompt")),
+      main: r(document.querySelector("main#main")),
+      capture: Boolean(document.querySelector(".cz.capture")),
+    };
+  });
+
+/** The bar on the screen's foot from the sidebar's edge to the right edge, Clear on the left, Move to Review on the right,
+ * the box above it before and after the page scrolls to its end, and nothing sideways. */
+async function barAt(w: Walk, page: Page, desk: boolean, where: string) {
+  await expect
+    .poll(
+      async () => {
+        const m = await barSizes(page);
+        return Boolean(m.bar) && m.flagged && m.dockH === `${Math.ceil(m.bar!.height)}px`;
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+  for (const when of ["", " at the page's end"]) {
+    if (when) {
+      await page.mouse.wheel(0, 4_000);
+      await page.waitForTimeout(400);
+    }
+    const m = await barSizes(page);
+    const b = m.bar!;
+    const seen = JSON.stringify(m);
+    w.ok(`${where}${when}: the bar on the screen's foot`, Math.abs(b.bottom - m.win.height) <= 1, seen);
+    w.ok(
+      `${where}${when}: the bar from the sidebar's edge to the right edge`,
+      Math.abs(b.right - m.win.width) <= 1 && !!m.main && Math.abs(b.left - m.main.left) <= 1,
+      seen,
+    );
+    w.ok(
+      `${where}${when}: Clear on the left, Move to Review on the right`,
+      !!m.clear && !!m.move && m.clear.right < m.move.left && m.move.right > b.left + b.width / 2,
+      seen,
+    );
+    w.ok(`${where}${when}: Clear's target is 44px tall`, !!m.clear && m.clear.height >= 44, seen);
+    w.ok(`${where}${when}: the box ends above the bar`, !!m.box && m.box.bottom <= b.top + 1, seen);
+    w.ok(`${where}${when}: nothing sideways`, m.win.scroll <= m.win.width, seen);
+  }
+  const m = await barSizes(page);
+  w.ok(
+    `${where}: the readiness line ${desk ? "beside Move to Review" : "not on a phone"}`,
+    desk ? m.line.length > 0 : m.line === "",
+    m.line,
+  );
+  w.ok(
+    `${where}: Move to Review only in the bar, never in the box's row or the panel`,
+    (await page.locator(".cz").getByText("Move to Review", { exact: true }).count()) === 0,
+  );
+}
+
+/** At the page's end the thread's last message sits above the box and the bar; a focused box sits above the bar. */
+async function boxAbove(w: Walk, page: Page, where: string) {
+  await page.evaluate(() => {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    const c = document.querySelector(".cz .convo");
+    if (c) c.scrollTop = c.scrollHeight;
+  });
+  await page.waitForTimeout(400);
+  const end = await page.evaluate(() => {
+    const msgs = document.querySelectorAll(".cz .msg");
+    const last = msgs[msgs.length - 1];
+    return {
+      last: last ? last.getBoundingClientRect().bottom : null,
+      box: document.querySelector(".cz .cdock .prompt")?.getBoundingClientRect().top ?? null,
+      bar: document.querySelector(".dock.cbar")?.getBoundingClientRect().top ?? null,
+    };
+  });
+  w.ok(
+    `${where}: at the end, the thread's last message sits above the box and the bar`,
+    end.last !== null && end.box !== null && end.bar !== null && end.last <= end.box + 1 && end.last <= end.bar + 1,
+    JSON.stringify(end),
+  );
+  await addBox(page).focus();
+  await page.waitForTimeout(500);
+  const t = await addBox(page).boundingBox();
+  const bar = (await barSizes(page)).bar;
+  w.ok(
+    `${where}: the focused box sits above the bar`,
+    !!t && !!bar && t.y + t.height <= bar.top + 1,
+    JSON.stringify({ box: t, bar }),
+  );
+}
+
+/** Clear asks in place with Keep it focused; Escape keeps the draft and gives Clear the focus back; Clear goes Home and
+ * the draft is not offered again. By keyboard, as a person without a mouse would. */
+async function clearFlow(w: Walk, page: Page) {
+  const bar = page.locator(".dock.cbar");
+  const clear = bar.getByRole("button", { name: "Clear", exact: true });
+  const ask = bar.getByRole("group", { name: ASK });
+  await clear.focus();
+  await page.keyboard.press("Enter");
+  await expect(ask).toBeVisible();
+  w.ok("the question opens with Keep it focused", await isFocused(ask.getByRole("button", { name: "Keep it" })), await ask.innerText());
+  await w.shot(page, "clear-asks");
+  await page.keyboard.press("Escape");
+  await expect(ask).toHaveCount(0);
+  w.ok("Escape keeps the draft and Clear has the focus again", await isFocused(clear));
+  await w.shot(page, "kept");
+  await page.keyboard.press("Enter");
+  await expect(ask).toBeVisible();
+  await ask.getByRole("button", { name: "Clear", exact: true }).click();
+  await page.waitForURL((u) => u.pathname === "/" || u.pathname === "/home", { timeout: 20_000 });
+  await page.waitForTimeout(800);
+  const gone = await noDock(page);
+  w.ok("Home has no bar and keeps no room for one", gone.docks === 0 && !gone.flagged, JSON.stringify(gone));
+  w.note(
+    "where the focus is on Home after Clear",
+    await page.evaluate(() => {
+      const a = document.activeElement;
+      return `${a?.tagName ?? "none"} ${(a?.getAttribute("aria-label") ?? a?.textContent ?? "").trim().slice(0, 60)}`;
+    }),
+  );
+  await w.shot(page, "home-after-clear");
+  await page.goto("/share");
+  await expect(firstBox(page)).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(2_000);
+  w.ok(
+    "the cleared draft is not offered again",
+    (await page.getByRole("region", { name: "Your earlier draft" }).count()) === 0,
+  );
+  await w.shot(page, "share-after-clear");
+}
+
+/** BLD-C285: the earlier draft's card under the box, after it in the DOM, on its edges, saying "start a new one above";
+ * at a desk's 1440 and 1100 (Capture first's layout when the assistant is off) and a phone's 360 and 320. */
+async function cardOnBox(w: Walk, page: Page, form: Form, assistant: "on" | "off") {
+  const sizes: Array<[string, { width: number; height: number }]> =
+    form === "desk"
+      ? [
+          ["1440", SIZE.desk],
+          ["1100", { width: 1100, height: 900 }],
+        ]
+      : [
+          ["360", SIZE.phone],
+          ["320", { width: 320, height: 640 }],
+        ];
+  for (const [name, size] of sizes) {
+    await resizeTo(page, size);
+    await page.waitForTimeout(400);
+    const m = await page.evaluate(() => {
+      const card = document.querySelector('.cz .stage2 > .ban[aria-label="Your earlier draft"]');
+      const box = document.querySelector(".cz .stage2 > .prompt");
+      if (!card || !box) return null;
+      const c = card.getBoundingClientRect();
+      const b = box.getBoundingClientRect();
+      return {
+        card: { left: c.left, top: c.top, right: c.right },
+        box: { left: b.left, bottom: b.bottom, right: b.right },
+        after: Boolean(box.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING),
+        capture: Boolean(document.querySelector(".cz.capture")),
+        line: card.textContent ?? "",
+        sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    });
+    const seen = JSON.stringify(m);
+    w.ok(`${name}: the earlier draft's card comes after the box, under it`, !!m && m.after && m.card.top >= m.box.bottom, seen);
+    w.ok(
+      `${name}: the card's edges on the box's`,
+      !!m && Math.abs(m.card.left - m.box.left) <= 1 && Math.abs(m.card.right - m.box.right) <= 1,
+      seen,
+    );
+    w.ok(`${name}: the card says "start a new one above"`, !!m && /start a new one above\./.test(m.line), seen);
+    w.ok(`${name}: nothing sideways`, !!m && !m.sideways, seen);
+    if (form === "desk")
+      w.ok(
+        `${name}: ${assistant === "off" ? "Capture first's layout, the assistant off" : "the assistant's layout"}`,
+        !!m && m.capture === (assistant === "off"),
+        seen,
+      );
+    await w.shot(page, `card-${name}`);
+  }
+  await resizeTo(page, SIZE[form]);
+  await page.waitForTimeout(400);
+}
+
+/** BLD-C284: while recording, Stop leads the box's row and the screen's send button keeps the right, on one line, both 44px
+ * targets, the send button on, no mic and no "+"; Stop is named "Stop" (found by that exact name), its time seen. */
+async function recordingRow(w: Walk, page: Page, send: string, where: string): Promise<Locator> {
+  const foot = page.locator(".prompt .cfoot").first();
+  const stop = foot.getByRole("button", { name: "Stop", exact: true });
+  const go = foot.getByRole("button", { name: send, exact: true });
+  await expect(stop).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(1_200); // the clock has counted
+  const s = (await stop.boundingBox())!;
+  const g = (await go.boundingBox())!;
+  const seen = JSON.stringify({ stop: s, send: g, says: one(await stop.innerText()) });
+  w.ok(
+    `${where}: Stop leads the row and the send button keeps the right, on one line`,
+    s.x + s.width < g.x && Math.abs(s.y + s.height / 2 - (g.y + g.height / 2)) <= 4,
+    seen,
+  );
+  w.ok(`${where}: Stop and the send button are 44px targets`, s.width >= 44 && s.height >= 44 && g.width >= 44 && g.height >= 44, seen);
+  w.ok(`${where}: Stop shows its time`, /^Stop, \d+:\d\d$/.test(one(await stop.innerText())), seen);
+  w.ok(`${where}: the send button is on while recording`, (await go.getAttribute("aria-disabled")) !== "true", seen);
+  w.ok(`${where}: no mic and no "+" while recording`, (await foot.locator(".mic2, .attach-btn").count()) === 0, seen);
+  w.ok(
+    `${where}: nothing sideways`,
+    await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
+  );
+  return stop;
+}
+
+/** Stop by keyboard when it has the focus (by a press when it has not, after the fault is written), then the box. */
+async function stopAndType(w: Walk, page: Page, stop: Locator, where: string) {
+  if (await isFocused(stop)) await page.keyboard.press("Enter");
+  else await stop.click();
+  await expect(page.locator(".prompt .cfoot .vstop")).toHaveCount(0, { timeout: 30_000 });
+  await page.waitForTimeout(600);
+  const box = page.locator(".prompt textarea").first();
+  w.ok(
+    `${where}: after Stop the box has the focus`,
+    await isFocused(box),
+    await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 160) ?? "none"),
+  );
+  w.note(`${where}: the box after Stop`, await box.inputValue());
+  await w.shot(page, `${where.toLowerCase()}-after-stop`);
+  await box.press("End");
+  await page.keyboard.type(" Synthetic: typed after Stop.");
+  w.ok(`${where}: the box takes words after Stop`, (await box.inputValue()).endsWith("Synthetic: typed after Stop."), await box.inputValue());
+}
+
+/** Walk 7's bar, with the assistant as the walk's switch has it: S-04 has none; S-04B has it at every size; Clear. */
+async function barWalk(w: Walk, browser: Browser, form: Form, assistant: "on" | "off") {
+  const ctx = await context(browser, form);
+  const page = await ctx.newPage();
+  const p = person();
+  await signIn(page, p.id, p.claims);
+  const began = await w.step(page, "S-04: no Move to Review and no bar", async () => {
+    await page.goto("/share?new=1");
+    await expect(firstBox(page)).toBeVisible({ timeout: 15_000 });
+    await firstBox(page).fill(BAR_WORDS);
+    await page.waitForTimeout(1_000);
+    const moves =
+      (await page.getByRole("link", { name: "Move to Review" }).count()) +
+      (await page.getByRole("button", { name: "Move to Review" }).count());
+    w.ok("S-04 has no Move to Review, with words in the box", moves === 0);
+    const s = await noDock(page);
+    w.ok("S-04 has no bar and keeps no room for one", s.docks === 0 && !s.flagged, JSON.stringify(s));
+    await w.shot(page, "s04-no-bar");
+    await page.getByRole("button", { name: "Start my draft" }).click();
+    await page.waitForURL(/\/share\/[0-9a-f-]{36}$/);
+    await expect(addBox(page)).toBeVisible({ timeout: 30_000 });
+  });
+  if (began) {
+    await w.step(page, "S-04B: the bar", async () => {
+      await page.waitForTimeout(1_500);
+      await barAt(w, page, form === "desk", "S-04B");
+      if (form === "desk")
+        w.ok(
+          assistant === "off" ? "the assistant off: Capture first's layout" : "the assistant on: the panel's layout",
+          (await barSizes(page)).capture === (assistant === "off"),
+        );
+      await w.shot(page, "bar");
+      await boxAbove(w, page, "S-04B");
+      await w.shot(page, "box-focused");
+    });
+    await w.step(page, "the bar at other sizes", async () => {
+      const sizes: Array<[string, { width: number; height: number }]> =
+        form === "desk"
+          ? [
+              ["zoom-200", { width: 720, height: 450 }],
+              ["1024", { width: 1024, height: 600 }],
+            ]
+          : [["320", { width: 320, height: 640 }]];
+      for (const [name, size] of sizes) {
+        await resizeTo(page, size);
+        await page.waitForTimeout(600);
+        await barAt(w, page, size.width > 640, name);
+        await w.shot(page, `bar-${name}`);
+        await boxAbove(w, page, name);
+        await w.shot(page, `box-focused-${name}`);
+      }
+      await resizeTo(page, SIZE[form]);
+      await page.waitForTimeout(400);
+    });
+    await w.step(page, "Clear", async () => {
+      await clearFlow(w, page);
+    });
+  }
+  await ctx.close();
+  say(`END   ${w.id} pictures=${w.n} faults=${w.faults}`);
+}
+
 // --- The switch ----------------------------------------------------------------------------------------------------------
 
 test("SWITCH OFF", async ({ browser }) => {
@@ -601,10 +933,13 @@ for (const form of FORMS)
         await page.waitForURL((u) => !u.pathname.startsWith("/share"));
         await page.waitForTimeout(1_500);
         await w.shot(page, "saved-and-closed");
+        const left = await noDock(page);
+        w.ok("walk 7: Tell it's bar leaves with Tell it", left.docks === 0 && !left.flagged, JSON.stringify(left));
         await page.goto("/share");
         const back = page.getByRole("button", { name: form === "phone" ? "Continue it" : "Continue that draft" });
         await expect(back).toBeVisible();
         await w.shot(page, "you-have-a-draft");
+        await cardOnBox(w, page, form, "off");
         await back.click();
         await page.waitForURL((u) => u.pathname === draft);
         await expect(page.locator(".msg.me").first()).toBeVisible();
@@ -843,12 +1178,15 @@ for (const form of FORMS)
         await page.waitForURL((u) => !u.pathname.startsWith("/share"));
         await page.waitForTimeout(1_500);
         await w.shot(page, "saved-and-closed");
+        const left = await noDock(page);
+        w.ok("walk 7: Tell it's bar leaves with Tell it", left.docks === 0 && !left.flagged, JSON.stringify(left));
         await page.goto("/share");
         const back = page.getByRole("button", { name: form === "phone" ? "Continue it" : "Continue that draft" });
         await expect(back).toBeVisible();
         const offer = await page.locator(".ban").innerText();
         w.ok("the offer names the draft by its masked title", offer.includes(masked(c)) && !offer.includes(c.name), offer);
         await w.shot(page, "you-have-a-draft");
+        await cardOnBox(w, page, form, "on");
         await back.click();
         await page.waitForURL((u) => u.pathname === draft);
         await expect(page.locator(".msg.me").first()).toBeVisible();
@@ -1064,6 +1402,63 @@ for (const form of FORMS)
       await expect(move(page)).toBeVisible();
       w.ok('"Move to Review" is still on after the team-up', true);
     });
+    await ctx.close();
+    say(`END   ${w.id} pictures=${w.n} faults=${w.faults}`);
+  });
+
+// --- Walk 7 (r9.1): the bar with the assistant off and on, and the recording row -------------------------------------------
+
+for (const form of FORMS)
+  test(`OFF bar ${form}`, async ({ browser }) => {
+    await barWalk(new Walk("7bar-off", form), browser, form, "off");
+  });
+
+for (const form of FORMS)
+  test(`ON bar ${form}`, async ({ browser }) => {
+    await barWalk(new Walk("7bar-on", form), browser, form, "on");
+  });
+
+for (const form of FORMS)
+  test(`ON voice ${form}`, async ({ browser }) => {
+    const w = new Walk("7voice", form);
+    // Chromium's fake microphone (walk.config.ts), granted for this person's browser only
+    const ctx = await context(browser, form, { permissions: ["microphone"] });
+    const page = await ctx.newPage();
+    const p = person();
+    await signIn(page, p.id, p.claims);
+    const recorded = await w.step(page, "Home: speaking", async () => {
+      await page.goto("/");
+      await page.getByRole("button", { name: "Tap to start speaking", exact: true }).click();
+      const stop = await recordingRow(w, page, "Continue to Share a problem", "Home");
+      w.ok("Home: Stop has the focus once recording starts", await isFocused(stop));
+      await w.shot(page, "home-recording");
+      if (form === "phone") {
+        await resizeTo(page, { width: 320, height: 640 });
+        await page.waitForTimeout(500);
+        await recordingRow(w, page, "Continue to Share a problem", "Home at 320");
+        await w.shot(page, "home-recording-320");
+        await resizeTo(page, SIZE.phone);
+        await page.waitForTimeout(500);
+      }
+    });
+    if (recorded)
+      await w.step(page, "Home: Stop, and the words wait in the box", async () => {
+        const stop = page.locator(".prompt .cfoot").first().getByRole("button", { name: "Stop", exact: true });
+        await stopAndType(w, page, stop, "Home");
+        w.ok("Home: Stop sends nothing", new URL(page.url()).pathname === "/", page.url());
+        await w.shot(page, "home-typed-after-stop");
+      });
+    if (form === "desk")
+      await w.step(page, "S-04: speaking", async () => {
+        await page.goto("/share?new=1");
+        await page.getByRole("button", { name: "Tap to start speaking", exact: true }).click();
+        const stop = await recordingRow(w, page, "Start my draft", "S-04");
+        w.ok("S-04: Stop has the focus once recording starts", await isFocused(stop));
+        await w.shot(page, "s04-recording");
+        await stopAndType(w, page, stop, "S-04");
+        w.note("S-04: where the page is after Stop", page.url());
+        await w.shot(page, "s04-typed-after-stop");
+      });
     await ctx.close();
     say(`END   ${w.id} pictures=${w.n} faults=${w.faults}`);
   });

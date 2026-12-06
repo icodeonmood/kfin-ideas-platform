@@ -1,4 +1,4 @@
-// Throwaway, never lands: the scripted walk of Tell it for the r9 tag (WALK.spec.ts).
+// Throwaway, never lands: the scripted walk of Tell it for the r9 tag and r9.1 (WALK.spec.ts).
 import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
@@ -16,6 +16,10 @@ export default defineConfig({
     locale: "en-IN",
     actionTimeout: 15_000,
     navigationTimeout: 30_000,
+    // Walk 7's recording row (BLD-C284): Chromium's fake microphone; the test grants it per person
+    launchOptions: {
+      args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required"],
+    },
   },
   projects: [{ name: "walk", use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 900 } } }],
 });
