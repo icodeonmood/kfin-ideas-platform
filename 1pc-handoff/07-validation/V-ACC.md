@@ -52,7 +52,7 @@ Each line is one test: given, when, then. Write them as end-to-end tests (the re
 | 15 | Flag S1 "Interview" on | They send the first message | Up to three skippable questions follow, then the draft builds once | |
 | 16 | The first Tell it screen, words typed | They look for "Move to Review", then press Ctrl or ⌘ + Enter | There is no "Move to Review", and the keys do nothing | |
 | 17 | A draft in the conversation | They press "Clear", then "Keep it"; then "Clear", then Escape; then "Clear" twice | The bar asks "Clear this draft? You won’t be able to open it again." with focus on "Keep it"; "Keep it" and Escape each close it with focus back on "Clear"; the last "Clear" archives the draft and lands on Home | |
-| 18 | Recording in the box | They look at the row, press "Stop", change a word and send | The row reads "Stop" with its time (for example "Stop, 0:14"; the button's name is "Stop"), "Listening. Up to 3 minutes." and the send button, on, with no mic and no "+"; after Stop the words wait in the box with the cursor at their end; send sends the changed words | |
+| 18 | Recording in the box | They look at the row, press "Stop", change a word and send | While recording the row reads "Stop" with its time (for example "Stop, 0:14"; the button's name is "Stop") and "Listening. Up to 3 minutes.", with no send, no mic and no "+"; after Stop it reads "Typing it up in English…", then the English words wait in the box with the cursor at their end; send sends the changed words (DEC-169) | |
 | 19 | Recording on Home after typing a line | They press "Stop", then "Continue" | The note waits in the box after the typed line; "Continue" sends the line and the note as two messages and opens Tell it | |
 
 ## `V-ACC.resume` Resuming (`J-RESUME`)
