@@ -765,6 +765,36 @@ def _in_a_shown_name(rows: list[dict[str, Any]], f: detect.Found) -> bool:
     )
 
 
+def _old_names(
+    conn: Conn, idea_uuid: str, text: str, *, source: str, source_id: str, before: list[dict[str, Any]]
+) -> list[str]:
+    """At a save that replaces a text: the names in its old words as r8 read them (`detect.first_names`) that meet a detail
+    still hidden there and no part the person shows, to look for in the new words, for this save alone (BLD-C279). The
+    customers typed in a row are one longer value now, and "Nitin" of "Nitin smita Syiemlieh Salma", said alone in the new
+    words, was not looked for. Nothing new is stored, and the old words are read only when a name was hidden in them."""
+    spans = [
+        (int(d["span_start"]), int(d["span_end"]), d["state"]) for d in before if d["span_start"] is not None
+    ]
+    if not any(
+        d["kind"] == "name" and d["state"] == "hidden" and d["span_start"] is not None for d in before
+    ):
+        return []
+    old = own_words(conn, source, source_id, idea_uuid=idea_uuid)
+    if not old or old == text:
+        return []
+
+    def meets(s: int, e: int, state: str) -> bool:
+        return any(e > a and s < b for a, b, st in spans if st == state)
+
+    return list(
+        dict.fromkeys(
+            old[s:e]
+            for s, e in detect.first_names(conn, old)
+            if meets(s, e, "hidden") and not meets(s, e, "shown")
+        )
+    )
+
+
 @dataclass(frozen=True)
 class _Shown:
     """A part the person shows in a text, where it stands in the words saved now (`_shown_places`)."""
@@ -881,6 +911,9 @@ def _hide(
             _hidden_by_a_text(conn, idea_uuid, found_here),
             others_agreed(agreed, by, shown_here),
         )
+        if read is detect:
+            for value in _old_names(conn, idea_uuid, text, source=source, source_id=source_id, before=before):
+                known.setdefault(value, ("name", "patterns"))
         found = read.find(
             conn, text, scope=scope, known=known, gatekeeper=False, gate=gate.finds, carried=carried.values
         )
