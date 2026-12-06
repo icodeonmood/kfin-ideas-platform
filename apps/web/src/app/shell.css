@@ -1257,6 +1257,14 @@
   }
 }
 
+/* A desk with a fixed dock (Dock `fixed`; Tell it's bar, DEC-166, BLD-C283): the browser scrolls a focused or
+   scrolled-to target clear of the dock's measured height below, and of the sticky task bar above */
+@media (min-width: 640.02px) {
+  html[data-dock] {
+    scroll-padding-block: calc(var(--taskbar-h) + 12px) var(--dock-h);
+  }
+}
+
 /* ---------- The dock (C-PHONE-TABS.dock; F-SPACE.cta): the forward action ---------- */
 /* The shell's slot for a phone's dock, last in main (BLD-D028): no box of its own, so nothing on it can move the dock */
 .dock-root {

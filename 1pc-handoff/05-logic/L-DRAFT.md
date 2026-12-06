@@ -55,7 +55,7 @@ Rules:
 3. A draft is private to its owner. Nothing in a draft is visible to anyone else, including reviewers.
 4. A draft can be opened on any device. It records where it was last saved ("on your phone", "on this laptop": device class plus whether it is the current device) and when.
 5. One active editor at a time: opening a draft on a second device takes over; the first shows "This draft is open on your phone. Carry on here?" `NOT DRAWN:` wording is the default.
-6. Starting "Share a problem" while a recent draft exists offers: "You have a draft from Friday: … Last saved on your phone, 8:42 pm. Continue it here, or start a new one below." with "Continue that draft" and "Start a new one".
+6. Starting "Share a problem" while a recent draft exists offers: "You have a draft from Friday: … Last saved on your phone, 8:42 pm. Continue it here, or start a new one above." with "Continue that draft" and "Start a new one".
 7. Offline: typing continues and is kept on the device; the status reads "Unsaved, you're offline"; on reconnect the device copy is sent and the status returns to "Saved at …". If the server copy changed meanwhile, the newer message set wins and nothing typed is discarded (both sets of messages are kept, in time order).
 8. Retention: drafts untouched for 30 days are archived (not deleted) and can be restored from My ideas → Drafts. `P-DECISIONS.signoff/1`.
 9. "Save and close" returns to Home; the draft shows under "Drafts" in the sidebar and in My ideas.

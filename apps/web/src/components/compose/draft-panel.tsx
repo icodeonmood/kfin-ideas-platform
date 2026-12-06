@@ -2,8 +2,9 @@
 /**
  * C-DRAFT-PANEL: the draft as a live document beside the conversation (BLD-C125). Fixed slots so nothing jumps:
  * the title and summary, the four facts as tiles (How often, Who it affects, What it's worth, Area), the hidden
- * details bar (C-HIDDEN), the similar-ideas line (C-PREVIEW on demand), and "Move to Review" pinned to the bottom
- * with its readiness line. The loader (C-DRAFT-LOADER) sits at the top while parts build; each part shows its own
+ * details bar (C-HIDDEN) and the similar-ideas line (C-PREVIEW on demand). "Move to Review" and its readiness line
+ * are not the panel's: Tell it's bar at the screen's foot holds them (DEC-166, BLD-C283), and the first telling has
+ * none. The loader (C-DRAFT-LOADER) sits at the top while parts build; each part shows its own
  * skeleton. "Change" opens a part in place; the person's own value is pinned and reads "Your call" (L-DRAFT.pins).
  * On a phone the panel is a bottom sheet that peeks with the title and the loader's tube (C-DRAFT-PANEL.behaviour/6);
  * while parts build the peek reads "Building your draft" and the loader's line (PhoneComposeResume.md, loader=Held for
@@ -20,7 +21,6 @@ import {
   useRef,
   useState,
   type Dispatch,
-  type MouseEvent,
   type ReactNode,
   type RefObject,
   type SetStateAction,
@@ -31,7 +31,7 @@ import { INTERVIEW_COPY, InterviewIntro } from "@/components/compose/interview";
 import { DraftLoader, useLoaderClock } from "@/components/compose/draft-loader";
 import { IdeaPreviewDialog } from "@/components/preview/idea-preview";
 import { IconTick } from "@/components/shell/icons";
-import { Button, ButtonLink } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { MultiChips } from "@/components/ui/chips";
 import { Field } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -157,12 +157,6 @@ function partPicks(live: Live): string[] {
 
 export type PanelProps = {
   live: Live;
-  /** The words have reached the point where parts form (L-DRAFT.parts/3); before that, slots wait. */
-  readiness: Readiness;
-  /** "Move to Review": where it goes once ready. */
-  moveHref: string | null;
-  /** Called on "Move to Review" before it goes; `preventDefault()` keeps it here (S1 builds the draft first). */
-  onMove?(e: MouseEvent<HTMLAnchorElement>): void;
   /** Set and pin a part (PATCH /api/drafts/:id/parts/:part). Rejects with the refusal's words, if any. */
   onChangePart?(part: DraftPartKey | "summary", value: unknown): Promise<void>;
   /** The part being changed by hand, kept by the screen; without it the panel keeps it itself. */
@@ -175,8 +169,6 @@ export type PanelProps = {
   quiet?: boolean;
   phone?: boolean;
   offline?: boolean;
-  /** Focus the box when "Move to Review" is pressed while it cannot go yet (C-BUTTON.states/4). */
-  onBlocked?(): void;
   /** Team up from a similar idea's preview (lane F's sheet, C-SHEET-TEAMUP): `open` is C-PREVIEW's `onPrimary`;
    * `waiting` holds, per idea, the line to show once a request is sent ("" when the sheet gave none). */
   teamUp?: {
@@ -228,7 +220,7 @@ export function panelStatus(live: Live): string {
 }
 
 export const DraftPanel = forwardRef<PanelHandle, PanelProps>(function DraftPanel(props, ref) {
-  const { live, readiness, moveHref, onMove, offline, onChangePart } = props;
+  const { live, offline, onChangePart } = props;
   const phone = Boolean(props.phone);
   const own = useState<PartEdit | null>(null);
   const [edit, setEdit] = props.partEdit ?? own;
@@ -245,7 +237,6 @@ export const DraftPanel = forwardRef<PanelHandle, PanelProps>(function DraftPane
   const peekRef = useRef<HTMLButtonElement>(null);
   const bodyId = useId();
   const status = panelStatus(live);
-  const ready = readiness === "ready" && Boolean(moveHref);
   const title = live.parts.title;
   const now = useLoaderClock(live.loader, !live.running);
   const iv = props.interview ?? null;
@@ -278,17 +269,6 @@ export const DraftPanel = forwardRef<PanelHandle, PanelProps>(function DraftPane
     }),
     [onChangePart, openBox],
   );
-
-  const move =
-    ready && moveHref ? (
-      <ButtonLink href={moveHref} size="full" className="cvgo" onClick={onMove}>
-        {PANEL_COPY.move}
-      </ButtonLink>
-    ) : (
-      <Button size="full" className="cvgo" disabled onDisabledClick={props.onBlocked}>
-        {PANEL_COPY.move}
-      </Button>
-    );
 
   const slots = { ...props, edit, setEdit, openBox, pressed };
   const questions = iv ? (
@@ -414,10 +394,6 @@ export const DraftPanel = forwardRef<PanelHandle, PanelProps>(function DraftPane
       </header>
       {landed}
       {body}
-      <footer className="cvf">
-        <p className="cvfn">{READINESS[readiness]}</p>
-        {move}
-      </footer>
     </section>
   );
 });

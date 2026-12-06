@@ -15,9 +15,11 @@
  * Speaking (C-PROMPT.voice, walk item WF-02, BLD-C220): while the box is empty its round button is the microphone,
  * with "Tap to start speaking" and "Not recording until you do" beside it (Home.dc.html, PhoneHome.dc.html). It is
  * Share's own capture (`useVoiceCapture`), which asks for the draft inside the tap from the same create-once draft the
- * first file makes, so a file and a note always share one draft. A finished note goes into that draft at once, after
- * any typed words, and the person lands on S-04B on it, as after typing. The microphone is allowed for this site on
- * every page (DEC-128).
+ * first file makes, so a file and a note always share one draft. A finished note waits in the box after any typed
+ * words, held with its stream as S-04 holds one, editable, the cursor at its end (BLD-C284, the lead's ask of 6 Dec
+ * 2026); "Continue to Share a problem" then sends the typed words and each note as its own message into that draft
+ * and opens Tell it. Send while recording stops, waits for the note, then sends; a failed note sends nothing. The
+ * microphone is allowed for this site on every page (DEC-128).
  */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -32,7 +34,15 @@ import { FieldMsg } from "@/components/ui/field";
 import { OnesFan, OnesNext, OnesPost } from "@/components/ui/ones-fan";
 import { Pill, type PillVariant } from "@/components/ui/pill";
 import { SkeletonRows } from "@/components/ui/skeleton";
-import { DraftClient, DraftError, newClientId } from "@/lib/compose/client";
+import {
+  DraftClient,
+  DraftError,
+  backInBox,
+  englishFor,
+  messagesFor,
+  newClientId,
+  type HeldNote,
+} from "@/lib/compose/client";
 import type { CrewCard, MyIdeaRow } from "@/lib/contracts";
 import { COUNTS_EVENT } from "@/lib/inbox-events";
 import { useVoiceCapture } from "@/lib/use-voice-capture";
@@ -357,34 +367,54 @@ export function HomeScreen({
   }, [client, refused]);
   const files = useBoxFiles({ draftId, resolveDraft: draftForFiles });
   const settleFiles = files.settle;
-  /** The words' message key when they go into the file's draft: one message however often the send is retried. */
-  const messageKey = useRef<string>("");
+  /** The words' message keys when they go into the file's (or the tap's) draft, one per message: each goes once
+   * however often the send is retried. Cleared when the words change. */
+  const messageKeys = useRef<string[]>([]);
+  /** BLD-C284: each finished note waits in the box, after the typed words, with its own stream (as S-04 holds one). */
+  const [voiceNotes, setVoiceNotes] = useState<HeldNote[]>([]);
 
   const send = useCallback(async () => {
     const text = box.trim();
     if (!text || sending) return;
-    if (text.length > MAX_MESSAGE) {
+    const out = messagesFor(box, voiceNotes);
+    if (out.some((m) => m.text.length > MAX_MESSAGE)) {
       setProblem({ text: HOME_COPY.tooLong, kind: "error" });
       return;
     }
     setProblem(null);
     setSending(true);
     let id: string;
-    try {
-      const made = fileDraft.current ? await fileDraft.current : null;
-      if (made) {
-        // A file made the draft: the words go into THAT draft as its first message, never a new draft.
-        if (!messageKey.current) messageKey.current = newClientId();
-        await client.addMessage(made, { clientId: messageKey.current, text: box, via: "typed" });
-        id = made;
-      } else {
+    const made = fileDraft.current ? await fileDraft.current : null;
+    if (made) {
+      // A file or the mic made the draft: the typed words, then each note, go into THAT draft, never a new one.
+      const keys = messageKeys.current;
+      while (keys.length < out.length) keys.push(newClientId());
+      for (let i = 0; i < out.length; i += 1) {
+        try {
+          await client.addMessage(made, { ...out[i]!, clientId: keys[i]! });
+        } catch (err) {
+          if (i > 0) {
+            // What went stays sent; the rest comes back to the box, each note still held with its stream.
+            const back = backInBox("", out.slice(i), voiceNotes);
+            setBox(back.box);
+            setVoiceNotes(back.notes);
+          }
+          messageKeys.current = keys.slice(i); // the same keys on the next try
+          setSending(false);
+          refused(err);
+          return;
+        }
+      }
+      id = made;
+    } else {
+      try {
         if (!createKey.current) createKey.current = newClientId(); // one draft per send, however often it is retried
         id = (await client.create(createKey.current, box)).draft.id;
+      } catch (err) {
+        setSending(false);
+        refused(err);
+        return;
       }
-    } catch (err) {
-      setSending(false);
-      refused(err);
-      return;
     }
     await settleFiles(); // every file in the box is on the draft before Tell it reads it
     try {
@@ -393,7 +423,7 @@ export function HomeScreen({
       // The draft is made; the box is free again, and sending once more opens the same draft (same key).
       setSending(false);
     }
-  }, [box, sending, client, router, refused, settleFiles]);
+  }, [box, voiceNotes, sending, client, router, refused, settleFiles]);
 
   // ── speaking (C-PROMPT.voice, WF-02, BLD-C220): Share's capture with Home's create-once draft ─────────────────────
   const voiceOptions = useMemo(
@@ -402,68 +432,30 @@ export function HomeScreen({
   );
   // Home starts with no draft: the hook asks for one inside the tap (`draftForFiles`), as Share's S-04 does.
   const voice = useVoiceCapture("", voiceOptions);
-  /** One message key per note, so a note is never added twice however it is retried. */
-  // One take at a time (BLD-C220 review fix): set while a note goes in, cleared when it fails back into the box, kept
-  // once the page moves on.
-  const taking = useRef(false);
-
-  /** A finished note: into the draft at once, after the typed words if any, then on to S-04B, as after typing. A
-   * failure keeps the words in the box and says why, as `send()` does. */
+  /** A finished note waits in the box after the typed words, editable, held with its stream (BLD-C284): the
+   * person changes or adds to it, then sends. A second note joins after it with its own stream. */
   const takeNote = useCallback(
-    async (note: VoiceNote) => {
+    (note: VoiceNote) => {
       const words = note.text;
-      if (!words.trim() || taking.current) return; // a second note while one goes in adds nothing
-      taking.current = true;
-      const typed = box.trim() ? box : "";
-      const both = typed ? `${typed.replace(/\s+$/, "")} ${words}` : words;
-      const keep = (rest: string, err: unknown) => {
-        taking.current = false;
-        setBox(rest);
-        createKey.current = "";
-        messageKey.current = "";
-        setSending(false);
-        refused(err);
-      };
+      if (!words.trim() || voiceNotes.some((n) => n.streamId === note.streamId)) return;
+      const prefix = box.trim() ? box.replace(/\s+$/, "") : "";
+      setVoiceNotes((held) => [
+        ...held,
+        { streamId: note.streamId, text: words, textEn: note.textEn, prefix },
+      ]);
+      setBox(prefix ? `${prefix} ${words}` : words);
       setProblem(null);
-      setSending(true);
-      setBox(both); // what goes, while it goes
-      const id = await draftForFiles(); // the draft the tap asked for (or a file made); it has said why if none
-      if (!id) {
-        keep(both, null);
-        return;
-      }
-      if (typed) {
-        // The typed words first, as their own message, with send()'s key: one message however often it is retried.
-        if (!messageKey.current) messageKey.current = newClientId();
-        try {
-          await client.addMessage(id, { clientId: messageKey.current, text: typed, via: "typed" });
-        } catch (err) {
-          keep(both, err);
-          return;
-        }
-      }
-      // One key per take: a note is taken once (`taking`), and a failed one comes back to the box as words, so there
-      // is no retry of the same note to dedupe (BLD-C232, review nit 5).
-      const key = newClientId();
-      try {
-        await client.addMessage(id, { clientId: key, text: words, via: "voice", streamId: note.streamId });
-      } catch (err) {
-        keep(words, err); // any typed words are on the draft already; the note's words come back to the box
-        return;
-      }
-      await settleFiles(); // every file in the box is on the draft before Tell it reads it
-      try {
-        router.push(`/share/${id}`);
-      } catch {
-        taking.current = false;
-        setSending(false);
-      }
+      createKey.current = "";
+      messageKeys.current = [];
     },
-    [box, client, draftForFiles, refused, router, settleFiles],
+    [box, voiceNotes],
   );
 
   const handledVoice = useRef<VoiceCaptureState | null>(null);
   const { state: voiceState, reset: voiceReset } = voice;
+  /** BLD-C284: Continue was pressed while recording; the words go once the note is in, never if it fails. */
+  const sendAfterNote = useRef(false);
+  const [noteSends, setNoteSends] = useState(0);
   useEffect(() => {
     const s = voiceState;
     if (handledVoice.current === s) return;
@@ -472,20 +464,37 @@ export function HomeScreen({
     const t = setTimeout(() => {
       if (handledVoice.current === s) return;
       handledVoice.current = s;
+      const andSend = sendAfterNote.current;
       if (s.status === "done") {
-        void takeNote(s.note);
+        takeNote(s.note);
         voiceReset();
       } else if (s.status === "paused" && s.note) {
-        void takeNote(s.note);
+        takeNote(s.note);
       } else if (s.status === "failed" && s.text.trim()) {
         const heard = s.text;
         setBox((b) => (b.trim() ? `${b.replace(/\s+$/, "")} ${heard}` : heard)); // nothing heard is lost
         createKey.current = "";
-        messageKey.current = "";
+        messageKeys.current = [];
       }
+      if (!andSend || ["asking", "recording", "sending"].includes(s.status)) return; // still coming
+      sendAfterNote.current = false;
+      if (s.status === "done" || s.status === "idle") setNoteSends((n) => n + 1); // with the same render's words
     }, 0);
     return () => clearTimeout(t);
   }, [voiceState, voiceReset, takeNote]);
+
+  // The send the note asked for, a tick after the render that put its words in the box (as Share does).
+  const sendNow = useRef(send);
+  useEffect(() => {
+    sendNow.current = send;
+  });
+  const sentNotes = useRef(0);
+  useEffect(() => {
+    if (noteSends === sentNotes.current) return;
+    sentNotes.current = noteSends;
+    const t = setTimeout(() => void sendNow.current(), 0);
+    return () => clearTimeout(t);
+  }, [noteSends]);
   // A note that could not get a draft ends "unavailable": the draft's own error is already said, so the voice-off line
   // is not drawn over it (BLD-C232, review nit 3).
   const failedVoice =
@@ -497,7 +506,8 @@ export function HomeScreen({
     setBox(opener);
     setProblem(null);
     createKey.current = "";
-    messageKey.current = "";
+    messageKeys.current = [];
+    setVoiceNotes([]);
     requestAnimationFrame(() => {
       const el = boxRef.current;
       if (!el) return;
@@ -673,7 +683,8 @@ export function HomeScreen({
               setBox(v);
               if (problem) setProblem(null);
               createKey.current = "";
-              messageKey.current = "";
+              messageKeys.current = [];
+              if (!v.trim()) setVoiceNotes([]); // an emptied box holds no note any more
             }}
             onSend={() => void send()}
             sendLabel={HOME_COPY.send}
@@ -689,13 +700,17 @@ export function HomeScreen({
             picker={files.picker}
             voice={{
               state: voice.state,
-              // No new note while one goes in or the words are sending (BLD-C220 review fix); called in the click.
+              // No new note while the words are sending (BLD-C220 review fix); called in the click.
               start: () => {
-                if (!sending && !taking.current) void voice.start();
+                if (!sending) void voice.start();
               },
               stop: voice.stop,
               noticeShown: voice.noticeShown,
             }}
+            onSendAfterStop={() => {
+              sendAfterNote.current = true;
+            }}
+            english={englishFor(box, voiceNotes)}
             micFirst
           >
             {problem ? <FieldMsg kind={problem.kind}>{problem.text}</FieldMsg> : null}

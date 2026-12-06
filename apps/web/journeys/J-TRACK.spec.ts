@@ -480,11 +480,13 @@ step(
     const t9 = await seeded("T9");
     await signInAs(page, "tanvi");
     await page.goto(ideaUrl(t7));
+    // The seed's window ends 25 days after the run; in late December that is next year, which the page writes
+    // ("Friday 1 January 2027", desk/when.py day()).
     await expect(
       page
         .getByText(
           new RegExp(
-            `^The Ones Committee can review this decision until ${DAY}\\. If they change it, their note comes to your Inbox\\. After that, it stands\\.$`,
+            `^The Ones Committee can review this decision until ${DAY_Y}\\. If they change it, their note comes to your Inbox\\. After that, it stands\\.$`,
           ),
         )
         .first(),

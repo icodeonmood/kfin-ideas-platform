@@ -24,7 +24,12 @@
  * Attach (C-PROMPT.attach, DEC-124, BLD-C213, C214): the "+" first in the box's tool row; files are the draft's rows
  * in the box (`useBoxFiles`), made on the first file when S-04 has no draft yet, put back in the box on S-04B.
  * Capture first (DEC-125, BLD-C212): with `ai.all` or `agent.draft-part` off (DEC-143 (g)), a desk shows no draft
- * panel, the full width, and Move to Review with its readiness line after the "+"; the phone is unchanged.
+ * panel and the full width; the phone is unchanged.
+ * The bar (DEC-166, BLD-C283, the lead's ask of 6 Dec 2026): "Move to Review" is never on the first telling (S-04);
+ * "Start my draft" is the way on. On S-04B, at every width and in both modes, the one "Move to Review" sits at the
+ * right of a bar fixed to the screen's foot (the Dock with `fixed`), its readiness line beside it on a desk, and
+ * "Clear" at its left, a text button. Clear asks in place first; Clear archives the draft (L-DRAFT.autosave/8) and
+ * goes Home, Keep it or Escape puts the bar back.
  */
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from "react";
@@ -41,7 +46,7 @@ import {
   type Readiness,
 } from "@/components/compose/draft-panel";
 import { InterviewCard, NO_WORDS, soFarLine, type InterviewWords } from "@/components/compose/interview";
-import { Prompt, PROMPT_COPY, Starters } from "@/components/compose/prompt";
+import { clock, Prompt, PROMPT_COPY, Starters } from "@/components/compose/prompt";
 import { Dock } from "@/components/shell/phone";
 import { Taskbar, type SaveState } from "@/components/shell/taskbar";
 import { teamUpOpener, useTeamUpSheet } from "@/components/teamup/teamup-sheet";
@@ -114,7 +119,8 @@ export const COMPOSE_COPY = {
   edit: "Edit",
   done: "Done",
   existing: (day: string, title: string) => `You have a draft from ${day}: ${title}.`,
-  existingLine: (line: string) => `${line} Continue it here, or start a new one below.`,
+  // The card sits under the box since BLD-C285, so "below" (Compose.md) became "above"; lane E's word to confirm
+  existingLine: (line: string) => `${line} Continue it here, or start a new one above.`,
   continueDraft: "Continue that draft",
   continuePhone: "Continue it",
   startNew: "Start a new one",
@@ -134,11 +140,15 @@ export const COMPOSE_COPY = {
   stopAt: (seconds: number) => `Stop, ${clock(seconds)}`,
 } as const;
 
-/** "0:14": minutes and seconds of a voice note so far. */
-export function clock(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
+/** Tell it's bar (DEC-166): "Clear" is the lead's word; the question and "Keep it" are lane E's (To confirm later). */
+export const TELL_BAR_COPY = {
+  clear: "Clear",
+  ask: "Clear this draft? You won’t be able to open it again.",
+  keep: "Keep it",
+} as const;
+
+/** "0:14": minutes and seconds of a voice note so far (C-PROMPT's, BLD-C284; S3's dock uses it too). */
+export { clock };
 
 /** S3: whether the browser already allows the microphone. Never asks: with no answer, or "prompt", it is no. */
 export async function micAllowed(): Promise<boolean> {
@@ -777,6 +787,10 @@ export function Compose({
 
   const handled = useRef<VoiceCaptureState | null>(null);
   const { state: voiceState, reset: voiceReset } = voice;
+  /** BLD-C284: the send button was pressed while recording; the words go once the note is in, never if it fails. */
+  const sendAfterNote = useRef(false);
+  /** Counts each send the note asked for; the effect after `send` sends once per count, with the words in. */
+  const [noteSends, setNoteSends] = useState(0);
   useEffect(() => {
     const s = voiceState;
     if (handled.current === s) return;
@@ -784,6 +798,7 @@ export function Compose({
     const t = setTimeout(() => {
       if (handled.current === s) return;
       handled.current = s;
+      const andSend = sendAfterNote.current;
       if (s.status === "done") {
         takeNote(s.note);
         voiceReset();
@@ -793,6 +808,9 @@ export function Compose({
         const heard = s.text;
         setBox((b) => (b.trim() ? `${b.replace(/\s+$/, "")} ${heard}` : heard)); // nothing heard is lost
       }
+      if (!andSend || ["asking", "recording", "sending"].includes(s.status)) return; // still coming
+      sendAfterNote.current = false;
+      if (s.status === "done" || s.status === "idle") setNoteSends((n) => n + 1); // with the same render's words
     }, 0);
     return () => clearTimeout(t);
   }, [voiceState, voiceReset, takeNote]);
@@ -977,6 +995,20 @@ export function Compose({
     settleBoxFiles,
   ]);
 
+  // BLD-C284: send while recording. The note's words reach the box in the same render as the count, so the send
+  // after it, a tick later, is that render's or a later one's: never the words from before the note.
+  const sendNow = useRef(send);
+  useEffect(() => {
+    sendNow.current = send;
+  });
+  const sentNotes = useRef(0);
+  useEffect(() => {
+    if (noteSends === sentNotes.current) return;
+    sentNotes.current = noteSends;
+    const t = setTimeout(() => void sendNow.current(), 0);
+    return () => clearTimeout(t);
+  }, [noteSends]);
+
   // ── Team up from a similar idea (C-PREVIEW → lane F's C-SHEET-TEAMUP; J-SIMILAR/3–5) ───────────────────────
   const [waiting, setWaiting] = useState<Record<string, string>>({});
   const refresh = useCallback(() => {
@@ -1135,8 +1167,8 @@ export function Compose({
   const chars = conversation ? (draft?.char_count ?? 0) : Math.max(box.trim().length, draft?.char_count ?? 0);
   const minChars = draft?.min_chars ?? MIN_CHARS;
   const sendingDetail = pending.length > 0;
-  // DEC-118 (BLD-C195): "Move to Review" waits only for the minimum and for nothing building, on the phone's dock as
-  // in the panel. A run the stream lost or gave up on has stopped building here, as a failed run has on the worker.
+  // DEC-118 (BLD-C195): "Move to Review" waits only for the minimum and for nothing building, in Tell it's bar at
+  // every width. A run the stream lost or gave up on has stopped building here, as a failed run has on the worker.
   const readiness: Readiness = readinessOf({
     chars,
     minChars,
@@ -1177,35 +1209,108 @@ export function Compose({
   const signInHref = `/sign-in?next=${encodeURIComponent(draftId ? `/share/${draftId}` : "/share")}`;
   const count = countLine(conversation ? chars + box.trim().length : box.trim().length, minChars);
 
-  // DEC-125 (BLD-C212): in Capture first on a desk, Move to Review follows the "+" in the tool row, with DEC-118's
-  // readiness line beside it in mute text, tied to it for screen readers. The phone keeps it in its dock.
+  // Capture first (DEC-125, BLD-C212): on a desk, no draft panel; Move to Review is in the bar like everywhere else.
   const capture = captureFirst && !phone;
   const moveLineId = useId();
-  const moveInBox = capture ? (
-    <span className="cmove">
-      {readiness === "ready" && checkHref ? (
-        <ButtonLink
-          href={checkHref}
-          size="sm"
-          aria-describedby={moveLineId}
-          onClick={question ? moveDuringQuestions : undefined}
+
+  // ── Tell it's bar (DEC-166, BLD-C283): Clear asks in place first, then archives the draft and goes Home ──
+  /** The question in place; null while the bar shows Clear and Move to Review. */
+  const [clearing, setClearing] = useState<{ busy: boolean; error: string | null } | null>(null);
+  const clearRef = useRef<HTMLButtonElement>(null);
+  const keepRef = useRef<HTMLButtonElement>(null);
+  const askId = useId();
+  const asking = clearing !== null;
+  const wasAsking = useRef(false);
+  useEffect(() => {
+    // Focus goes to "Keep it" as the question opens, and back to "Clear" once it closes (WCAG 2.4.3).
+    if (asking && !wasAsking.current) keepRef.current?.focus();
+    else if (!asking && wasAsking.current) clearRef.current?.focus();
+    wasAsking.current = asking;
+  }, [asking]);
+  const keepDraft = () => {
+    if (!clearing?.busy) setClearing(null);
+  };
+  const clearDraft = async () => {
+    if (!draftId || clearing?.busy) return;
+    setClearing({ busy: true, error: null });
+    try {
+      await client.archive(draftId);
+    } catch (err) {
+      // Offline, the task bar says so; a refusal shows the server's own words under the question.
+      if (err instanceof DraftError && err.offline) setSave("offline");
+      setClearing({ busy: false, error: err instanceof DraftError && !err.offline ? err.text : null });
+      return;
+    }
+    router.replace("/");
+  };
+  const moveButton =
+    readiness === "ready" && checkHref ? (
+      <ButtonLink
+        href={checkHref}
+        size={phone ? "full" : "regular"}
+        aria-describedby={phone ? undefined : moveLineId}
+        onClick={question ? moveDuringQuestions : undefined}
+      >
+        {PANEL_COPY.move}
+      </ButtonLink>
+    ) : (
+      <Button
+        size={phone ? "full" : "regular"}
+        disabled
+        aria-describedby={phone ? undefined : moveLineId}
+        onDisabledClick={() => boxRef.current?.focus()}
+      >
+        {PANEL_COPY.move}
+      </Button>
+    );
+  // One dock at every width, so crossing the phone's width keeps it, and the question, where they are.
+  const tellBar = conversation ? (
+    <Dock fixed className="cbar">
+      {clearing ? (
+        <div
+          className="cbar-in cbar-ask"
+          role="group"
+          aria-labelledby={askId}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            e.preventDefault();
+            keepDraft();
+          }}
         >
-          {PANEL_COPY.move}
-        </ButtonLink>
+          <p className="cbar-q" id={askId}>
+            {TELL_BAR_COPY.ask}
+          </p>
+          {clearing.error ? <FieldMsg>{clearing.error}</FieldMsg> : null}
+          <span className="cbar-acts">
+            <Button ref={keepRef} variant="line" aria-describedby={askId} onClick={keepDraft}>
+              {TELL_BAR_COPY.keep}
+            </Button>
+            <Button busy={clearing.busy} onClick={() => void clearDraft()}>
+              {TELL_BAR_COPY.clear}
+            </Button>
+          </span>
+        </div>
       ) : (
-        <Button
-          size="sm"
-          disabled
-          aria-describedby={moveLineId}
-          onDisabledClick={() => boxRef.current?.focus()}
-        >
-          {PANEL_COPY.move}
-        </Button>
+        <div className="cbar-in">
+          <Button
+            ref={clearRef}
+            variant="text"
+            className="cbar-clear"
+            onClick={() => setClearing({ busy: false, error: null })}
+          >
+            {TELL_BAR_COPY.clear}
+          </Button>
+          <span className="cbar-go">
+            {phone ? null : (
+              <span className="cbar-l" id={moveLineId}>
+                {READINESS[readiness]}
+              </span>
+            )}
+            {moveButton}
+          </span>
+        </div>
       )}
-      <span className="cmove-l" id={moveLineId}>
-        {READINESS[readiness]}
-      </span>
-    </span>
+    </Dock>
   ) : null;
 
   const prompt = (
@@ -1218,9 +1323,13 @@ export function Compose({
         if (problem) setProblem(null);
       }}
       onSend={() => void send()}
-      onModEnter={() => {
-        if (readiness === "ready" && checkHref) router.push(checkHref);
-      }}
+      onModEnter={
+        conversation
+          ? () => {
+              if (readiness === "ready" && checkHref) router.push(checkHref);
+            }
+          : undefined // DEC-166: never on to Check it from the first telling
+      }
       sendLabel={conversation ? COMPOSE_COPY.add : COMPOSE_COPY.start}
       label={conversation ? PROMPT_COPY.moreLabel : PROMPT_COPY.firstLabel}
       placeholder={
@@ -1236,13 +1345,16 @@ export function Compose({
       attach={boxFiles.button}
       files={boxFiles.rows}
       picker={boxFiles.picker}
-      move={moveInBox}
       voice={{
         state: voice.state,
         start: () => void voice.start(),
         stop: voice.stop,
         noticeShown: voice.noticeShown,
       }}
+      onSendAfterStop={() => {
+        sendAfterNote.current = true;
+      }}
+      stopInDock={phone && listening}
       device={device}
       micFirst={!conversation}
       english={english}
@@ -1417,6 +1529,10 @@ export function Compose({
                 <h1 className="cq ph-only">{COMPOSE_COPY.questionPhone}</h1>
                 <p className="cql ph-only">{COMPOSE_COPY.helpPhone}</p>
               </div>
+              {prompt}
+              <p className="hpnote dk-only">{PROMPT_COPY.help}</p>
+              <p className="ccount ph-only">{count}</p>
+              {/* Under the box and its lines, in the box's column (BLD-C285, the lead's ask of 6 Dec 2026) */}
               {existing && !hasWordsTyped(box) ? (
                 <div className="ban" role="region" aria-label="Your earlier draft">
                   <span className="ic" aria-hidden="true">
@@ -1448,9 +1564,6 @@ export function Compose({
                   </div>
                 </div>
               ) : null}
-              {prompt}
-              <p className="hpnote dk-only">{PROMPT_COPY.help}</p>
-              <p className="ccount ph-only">{count}</p>
               {!box.trim() && !existing ? (
                 <Starters
                   device={device}
@@ -1478,18 +1591,14 @@ export function Compose({
           <DraftPanel
             ref={panelRef}
             live={live}
-            readiness={readiness}
-            moveHref={checkHref}
             hidden={hiddenActions}
             onChangePart={changePart}
             partEdit={partEdit}
             onFocusQuote={setQuote}
             phone={phone}
             offline={save === "offline"}
-            onBlocked={() => boxRef.current?.focus()}
             teamUp={{ open: teamUp.open, waiting, opener: teamUpOpener }}
             interview={panelInterview}
-            onMove={question ? moveDuringQuestions : undefined}
           />
         )}
         {teamUp.sheet}
@@ -1515,19 +1624,9 @@ export function Compose({
             </Button>
           </div>
         </Dock>
-      ) : phone ? (
-        <Dock>
-          {readiness === "ready" && checkHref ? (
-            <ButtonLink href={checkHref} size="full" onClick={question ? moveDuringQuestions : undefined}>
-              {PANEL_COPY.move}
-            </ButtonLink>
-          ) : (
-            <Button size="full" disabled onDisabledClick={() => boxRef.current?.focus()}>
-              {PANEL_COPY.move}
-            </Button>
-          )}
-        </Dock>
-      ) : null}
+      ) : (
+        tellBar
+      )}
     </div>
   );
 }

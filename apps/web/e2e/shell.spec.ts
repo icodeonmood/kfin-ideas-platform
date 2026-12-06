@@ -118,15 +118,18 @@ test.describe("C-SIDEBAR and C-PHONE-TABS: the shell by role (AT-B2-06)", () => 
     }
   });
 
-  test("C-PHONE-TABS.dock, BLD-D028: on a phone the dock is in main's slot, fixed to the screen's foot, and the page keeps room for its measured height", async ({
+  test("C-PHONE-TABS.dock, BLD-D028: on a draft (S-04B), DEC-166: on a phone the dock is in main's slot, fixed to the screen's foot, and the page keeps room for its measured height", async ({
     page,
   }, info) => {
     test.skip(!isPhone(info), "the dock is fixed to the screen only on a phone");
     await signIn(page, PERSONAS.contributor);
-    await page.goto("/share?new=1");
+    // DEC-166 (BLD-C283): the first telling (S-04) has no dock; a draft's Tell it (S-04B) keeps it. A draft made
+    // through the API with synthetic words, then its page; the dock's Move to Review is a link once it is ready.
+    const id = await ownDraft(page);
+    await page.goto(`/share/${id}`);
     const dock = page.locator("main#main > .dock-root > .dock");
     await expect(dock).toHaveCount(1);
-    await expect(dock.getByRole("button", { name: "Move to Review" })).toBeVisible();
+    await expect(dock.getByRole("link", { name: "Move to Review" })).toBeVisible({ timeout: 30_000 });
     const read = () =>
       page.evaluate(() => {
         const box = document.querySelector("main#main > .dock-root > .dock")!.getBoundingClientRect();
@@ -157,8 +160,38 @@ test.describe("C-SIDEBAR and C-PHONE-TABS: the shell by role (AT-B2-06)", () => 
     const scrolled = await read();
     expect(Math.abs(scrolled.bottom - scrolled.screen)).toBeLessThanOrEqual(1);
     await expectNoSeriousAxeIssues(page);
+
+    // DEC-166: moving in the app from the draft to the first telling (Save and close, then the Share tab) leaves no
+    // dock behind, and no empty room at the page's foot: <html> loses both data-dock and --dock-h.
+    await page.getByRole("link", { name: "Save and close" }).click();
+    await page.waitForURL((url) => url.pathname === "/" || url.pathname === "/home");
+    await page.locator(".ptabs").getByRole("link", { name: "Share a problem" }).click();
+    await page.waitForURL((url) => url.pathname === "/share");
+    await expect(page.getByRole("textbox", { name: "Describe the problem" })).toBeVisible();
+    await expect(page.locator(".dock")).toHaveCount(0);
+    const html = await page.evaluate(() => ({
+      flagged: document.documentElement.hasAttribute("data-dock"),
+      dockH: document.documentElement.style.getPropertyValue("--dock-h"),
+    }));
+    expect(html).toEqual({ flagged: false, dockH: "" });
   });
 });
+
+/** A draft of the person's own, made through the API with synthetic words (as variants-check.spec.ts does). */
+async function ownDraft(page: Page): Promise<string> {
+  const made = await page.request.post("/api/drafts", {
+    data: {
+      channel: "web",
+      via: "typed",
+      text: "Synthetic: visitors wait at reception because no meeting room shows as free on the screen.",
+    },
+    headers: {
+      "Idempotency-Key": `e2e-dock-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+    },
+  });
+  expect(made.status(), "make the person's draft").toBeLessThan(300);
+  return ((await made.json()) as { draft: { id: string } }).draft.id;
+}
 
 async function tabTo(page: Page, target: ReturnType<Page["locator"]>) {
   await page.locator("body").press("Tab");

@@ -2,15 +2,16 @@
 /**
  * Tell it's components (S-04, S-04B): C-PROMPT (keys, the round button, speaking, blocked, the notice, the English
  * copy), C-DRAFT-LOADER (the progress bar and its line), C-DRAFT-PANEL (the slots, "Your call", a failed part,
- * the readiness lines, Move to Review) and C-HIDDEN ("Show it" waits for a reason, then shows why, and "Hide it").
- * Copy from reference/copy/Compose.md and ComposeResume.md. Synthetic words only. (BLD-C120, C121, C124, C125)
+ * no Move to Review of its own since DEC-166) and C-HIDDEN ("Show it" waits for a reason, then shows why, and
+ * "Hide it"). Copy from reference/copy/Compose.md and ComposeResume.md. Synthetic words only. (BLD-C120, C121,
+ * C124, C125)
  */
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DraftLoader } from "@/components/compose/draft-loader";
-import { DraftPanel, READINESS, waitingLine, type PanelProps } from "@/components/compose/draft-panel";
+import { DraftPanel, waitingLine, type PanelProps } from "@/components/compose/draft-panel";
 import { HiddenDetails } from "@/components/compose/hidden";
 import { labelOnce } from "@/lib/compose/hidden";
 import { Prompt, PROMPT_COPY, type PromptProps } from "@/components/compose/prompt";
@@ -97,7 +98,8 @@ describe("C-PROMPT (S-04, S-04B; BLD-C124)", () => {
   it("C-PROMPT.keys/1 with words: the key hint, 'Speak instead', and Enter sends while Shift and Enter does not", () => {
     const calls = prompt({ value: "Investors call the branch about R07 codes" });
     expect(host.textContent).toContain("Enter starts your draft. Shift and Enter for a new line.");
-    expect(button("Speak instead")?.getAttribute("aria-pressed")).toBe("false");
+    // BLD-C284: the mic only starts (Stop is its own button while recording), so it is no toggle
+    expect(button("Speak instead")?.hasAttribute("aria-pressed")).toBe(false);
     const send = button("Start my draft")!;
     expect(send.getAttribute("aria-disabled")).toBeNull();
     const box = host.querySelector("textarea")!;
@@ -115,16 +117,17 @@ describe("C-PROMPT (S-04, S-04B; BLD-C124)", () => {
     expect(calls.mod).toBe(1); // C-PROMPT.keys/2
   });
 
-  it("C-PROMPT.voice listening: the words grow in the box, 'Stop, and use what you said', and it is told once", () => {
+  it("C-PROMPT.voice listening: the words grow in the box, Stop on the left, the send on, and it is told once (BLD-C284)", () => {
     const calls = prompt(
       { value: "" },
       { status: "recording", seconds: 4, maxSeconds: 180, text: "Folio wale customers ko", spans: [] },
     );
     expect(host.querySelector("textarea")!.value).toBe("Folio wale customers ko");
     expect(host.querySelector("textarea")!.readOnly).toBe(true);
-    const stop = button("Stop, and use what you said")!;
-    expect(stop.getAttribute("aria-pressed")).toBe("true");
-    expect(button("Type or speak first")?.getAttribute("aria-disabled")).toBe("true");
+    const stop = host.querySelector(".cfoot .vstop") as HTMLButtonElement;
+    expect(stop.textContent).toBe("Stop, 0:04"); // "Stop" is its name; the time is aria-hidden
+    expect(stop.hasAttribute("aria-pressed")).toBe(false);
+    expect(button("Start my draft")?.getAttribute("aria-disabled")).toBeNull(); // BLD-C284: it sends once stopped
     const told = host.querySelector('[role="status"]')!;
     expect(told.textContent).toBe(VOICE_LISTENING); // the state, never the seconds ticking
     expect(told.textContent).not.toContain("0:04"); // never the seconds ticking
@@ -224,8 +227,6 @@ function panel(over: Partial<PanelProps> = {}, parts: Draft["parts"] | null = RE
   render(
     createElement(DraftPanel, {
       live,
-      readiness: "ready",
-      moveHref: "/share/d-1/check",
       hidden: null,
       onChangePart: async () => undefined,
       ...over,
@@ -234,16 +235,17 @@ function panel(over: Partial<PanelProps> = {}, parts: Draft["parts"] | null = RE
 }
 
 describe("C-DRAFT-PANEL (S-04, S-04B; BLD-C125)", () => {
-  it("S-04.empty/2 before any words: 'Your draft', 'Forms as you write', the waiting slots, Move to Review disabled", () => {
-    panel({ readiness: "more", moveHref: null }, null);
+  it("S-04.empty/2 before any words: 'Your draft', 'Forms as you write', the waiting slots, and no Move to Review (DEC-166)", () => {
+    panel({}, null);
     expect(host.querySelector("h2")!.textContent).toBe("Your draft");
     expect(host.querySelector('[role="status"]')!.textContent).toBe("Forms as you write");
     expect(host.textContent).toContain("Your title appears here");
     expect(host.textContent!.match(/Waiting for your words/g)).toHaveLength(4);
     for (const label of ["How often", "Who it affects", "What it’s worth", "Area"])
       expect(host.textContent).toContain(label);
-    expect(host.textContent).toContain("Your draft needs a little more first.");
-    expect(button("Move to Review")!.getAttribute("aria-disabled")).toBe("true");
+    // DEC-166 (BLD-C283): the first telling has no Move to Review and no readiness line; Tell it's bar has them.
+    expect(host.textContent).not.toContain("Your draft needs a little more first.");
+    expect(button("Move to Review")).toBeUndefined();
   });
 
   it("C-DRAFT-PANEL.states filled parts show their why and Change; the person's own reads 'Your call'; a failed one says so", () => {
@@ -264,18 +266,10 @@ describe("C-DRAFT-PANEL (S-04, S-04B; BLD-C125)", () => {
       "Change What it’s worth",
       "Change Area",
     ]);
-    expect(host.textContent).toContain("Looks right? Check the sorting and send it.");
-    const move = button("Move to Review") as unknown as HTMLAnchorElement;
-    expect(move.tagName).toBe("A");
-    expect(move.getAttribute("href")).toBe("/share/d-1/check");
-  });
-
-  it("S-04.rules/2 each disabled state has its line", () => {
-    for (const r of ["more", "working", "finishing"] as const) {
-      panel({ readiness: r });
-      expect(host.textContent).toContain(READINESS[r]);
-      expect(button("Move to Review")!.getAttribute("aria-disabled")).toBe("true");
-    }
+    // DEC-166 (BLD-C283): the panel has no footer; Move to Review and its line are in Tell it's bar.
+    expect(host.textContent).not.toContain("Looks right? Check the sorting and send it.");
+    expect(button("Move to Review")).toBeUndefined();
+    expect(host.querySelector("footer")).toBeNull();
   });
 
   it("V-FIELDS.tellit/7 Change opens the part in place; an empty value says 'Give it a few words.'", async () => {
@@ -311,7 +305,7 @@ describe("C-DRAFT-PANEL (S-04, S-04B; BLD-C125)", () => {
   });
 
   it("PhoneCompose.md the empty peek: 'Your draft' and 'Forms here as you write. Tap to see it.'", () => {
-    panel({ phone: true, readiness: "more", moveHref: null }, null);
+    panel({ phone: true }, null);
     expect(host.textContent).toContain("Forms here as you write. Tap to see it.");
   });
 });

@@ -405,7 +405,7 @@ Text added:
 Saves as you type
 Save and close
 You have a draft from Friday: Distributors can’t see why an SIP registration is stuck.
-Last saved on your phone, 8:42 pm. Continue it here, or start a new one below.
+Last saved on your phone, 8:42 pm. Continue it here, or start a new one above.
 Continue that draft
 Start a new one
 ```
