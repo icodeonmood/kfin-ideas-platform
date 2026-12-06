@@ -825,18 +825,21 @@ def _beside_shown(found: list[detect.Found], shown: list[_Shown]) -> list[detect
     hidden beside it, word by word (lane E, 5 Dec; BLD-C279). What is left is stored as found by the rules: as the desk's, a
     word of it would be hidden all over the idea. The desk hiding that same value hides the shown part again, as before
     (`desk._sweep_places`). A find that runs into such a part keeps its words outside it, and the part is found whole, so it
-    keeps its row and stays shown."""
+    keeps its row and stays shown. A part that holds the whole of a value the desk hid is hidden with it, as before."""
 
     def meets(f: detect.Found, p: _Shown) -> bool:
         return f.start < p.end and p.start < f.end
 
-    held = [
-        p
-        for p in shown
-        if any(
-            f.found_by == "reviewer" and meets(f, p) and not detect.same_value(p.value, f.value)
+    def desk_values(p: _Shown) -> list[detect.Found]:
+        return [
+            f
             for f in found
-        )
+            if f.found_by == "reviewer" and meets(f, p) and not detect.same_value(p.value, f.value)
+        ]
+
+    # The desk's value itself never shows (lane E, 6 Dec): a part that holds the whole of one is not kept shown.
+    held = [
+        p for p in shown if desk_values(p) and all(f.start < p.start or f.end > p.end for f in desk_values(p))
     ]
     if not held:
         return found

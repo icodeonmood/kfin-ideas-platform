@@ -194,6 +194,36 @@ def test_bld_c279_a_part_the_person_shows_stays_shown_and_the_rest_of_the_desk_s
     assert pressed_spans == _spans(db, iid, "message", mid)
 
 
+@pytest.mark.parametrize(
+    "words",
+    ["Gomathi pandey dhruv folio {folio} is late.", "Gomathi Pandey Dhruv folio {folio} is late."],
+    ids=["a part of it shown", "all of it inside a name shown"],
+)
+def test_bld_c279_the_desk_s_value_itself_never_shows_after_the_press_or_a_save(hdb: Any, words: str) -> None:
+    """Lane E, 6 Dec: keeping a part the person shows lets more be read than the save did before, so the desk's value itself
+    never shows, in the copy the press makes nor after any save, also where the person shows the name next to it or around
+    it. A name shown around the whole of it is hidden with it, as before."""
+    db = hdb
+    uid, code = person(db)
+    desk, _ = person(db)
+    iid = idea(db, code, shared=True)
+    text = words.format(folio=made_up()[0])
+    mid, _ = message(db, iid, uid, text, seq=2)
+    for d in details_for(db, iid, "message", mid):
+        if d["kind"] == "name":
+            show(db, iid, str(d["id"]), reason="made_up_example", by=uid)
+    assert detect.value_places(masked_message(db, mid), VALUE)
+
+    _press(db, iid, uid, desk)
+    pressed = masked_message(db, mid)
+    assert detect.value_places(pressed, VALUE) == []
+    for _ in range(2):
+        with db.transaction():
+            saved = hide_message(db, iid, text, by=uid, source_id=mid, gatekeeper=False).masked
+        assert detect.value_places(saved, VALUE) == []
+        assert saved == pressed
+
+
 def test_bld_c279_a_part_the_person_shows_is_hidden_when_the_desk_hides_that_same_value(hdb: Any) -> None:
     """The rule for a shown part is the one we have: the desk hiding that same value hides it again. A guard: true before
     BLD-C279, and it stays so."""
