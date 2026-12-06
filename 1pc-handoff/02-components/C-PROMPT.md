@@ -1,11 +1,11 @@
 ---
 id: C-PROMPT
 title: Prompt box: type, speak, attach
-rev: 2
+rev: 3
 status: changed
 source: reference/css/boards/Home.css
 depends_on: [C-FILE, C-FIELD-MSG, F-MOTION]
-last_delta: D-0001
+last_delta: D-0002
 ---
 
 # C-PROMPT: Prompt box: type, speak, attach
@@ -32,9 +32,9 @@ A frosted glass box (radius 28px on Home, 720px wide; full width in the Tell it 
 | State | What shows |
 |---|---|
 | Idle | Mic button. On the empty phone screen with S3 "Voice first": a large mic with "Tap to start speaking" and "Not recording until you do" |
-| Listening | The tool row reads, from the left: "Stop" with its time ("Stop, 0:14"; the time is seen, not read out, so the button's name is "Stop"), the line "Listening. Up to 3 minutes.", then the screen's own send button, on, with its usual name. No mic and no "+". Words appear in the box as they are recognised. Focus moves from the mic that started the recording to "Stop" (DEC-167) |
-| Stopped | "Stop" puts the words in the box, editable, with the cursor at their end, and focus goes there; the person can change them, add to them or send. The draft updates as if typed |
-| Send while listening | Stops, waits for the words, then sends them. A note that fails sends nothing, and its words stay in the box |
+| Listening | The recording bar only (DEC-169): Stop with its clock from 0:00 on the left ("Stop, 0:14"; the time is shown, not read, so the button's name is "Stop"), then "Listening. Up to 3 minutes." No send, no mic, no "+", and no words in the box while recording. Focus moves from the mic that started the recording to "Stop" (DEC-167) |
+| Typing it up | After Stop (DEC-169): "Typing it up in English…" in the row, said once, over a quiet moving bar that stands still under reduced motion; no Stop and no send while it works |
+| Stopped | The words, in English, land in the box, editable, the cursor at their end; they go when the person sends, as typed words do (DEC-167, DEC-169) |
 | On Home | A finished note waits in the box after any typed words. "Continue" sends the typed words and each note as its own message, then opens Tell it (`S-03.hero/7`) |
 | Blocked (desktop) | Warning under the box: "Your browser has blocked the microphone. Allow it from the lock icon in the address bar, then try again. Or just type in the box above." |
 | Blocked (phone) | "The microphone is off for this app. Turn it on in your phone's settings, or type above. Your words save as you go." |

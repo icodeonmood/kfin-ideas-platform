@@ -137,7 +137,6 @@ export const COMPOSE_COPY = {
    * heard, PhoneCompose.dc.html). */
   typeInstead: "Type instead",
   stop: "Stop",
-  stopAt: (seconds: number) => `Stop, ${clock(seconds)}`,
 } as const;
 
 /** Tell it's bar (DEC-166): "Clear" is the lead's word; the question and "Keep it" are lane E's (To confirm later). */
@@ -787,10 +786,6 @@ export function Compose({
 
   const handled = useRef<VoiceCaptureState | null>(null);
   const { state: voiceState, reset: voiceReset } = voice;
-  /** BLD-C284: the send button was pressed while recording; the words go once the note is in, never if it fails. */
-  const sendAfterNote = useRef(false);
-  /** Counts each send the note asked for; the effect after `send` sends once per count, with the words in. */
-  const [noteSends, setNoteSends] = useState(0);
   useEffect(() => {
     const s = voiceState;
     if (handled.current === s) return;
@@ -798,7 +793,6 @@ export function Compose({
     const t = setTimeout(() => {
       if (handled.current === s) return;
       handled.current = s;
-      const andSend = sendAfterNote.current;
       if (s.status === "done") {
         takeNote(s.note);
         voiceReset();
@@ -808,9 +802,6 @@ export function Compose({
         const heard = s.text;
         setBox((b) => (b.trim() ? `${b.replace(/\s+$/, "")} ${heard}` : heard)); // nothing heard is lost
       }
-      if (!andSend || ["asking", "recording", "sending"].includes(s.status)) return; // still coming
-      sendAfterNote.current = false;
-      if (s.status === "done" || s.status === "idle") setNoteSends((n) => n + 1); // with the same render's words
     }, 0);
     return () => clearTimeout(t);
   }, [voiceState, voiceReset, takeNote]);
@@ -887,6 +878,12 @@ export function Compose({
   const typeInstead = () => {
     voiceStop();
     flagEvent("s3", "s3.listen", "typed_instead", screen, idRef.current);
+    requestAnimationFrame(() => boxRef.current?.focus());
+  };
+  /** The dock's Stop goes as the typing-up line takes its place, so the focus goes to the box, as Type instead's
+   * does (WCAG 2.4.3; lane D's review of 7 Dec). The box's own Stop does this in the prompt. */
+  const dockStop = () => {
+    voiceStop();
     requestAnimationFrame(() => boxRef.current?.focus());
   };
 
@@ -994,20 +991,6 @@ export function Compose({
     screen,
     settleBoxFiles,
   ]);
-
-  // BLD-C284: send while recording. The note's words reach the box in the same render as the count, so the send
-  // after it, a tick later, is that render's or a later one's: never the words from before the note.
-  const sendNow = useRef(send);
-  useEffect(() => {
-    sendNow.current = send;
-  });
-  const sentNotes = useRef(0);
-  useEffect(() => {
-    if (noteSends === sentNotes.current) return;
-    sentNotes.current = noteSends;
-    const t = setTimeout(() => void sendNow.current(), 0);
-    return () => clearTimeout(t);
-  }, [noteSends]);
 
   // ── Team up from a similar idea (C-PREVIEW → lane F's C-SHEET-TEAMUP; J-SIMILAR/3–5) ───────────────────────
   const [waiting, setWaiting] = useState<Record<string, string>>({});
@@ -1351,9 +1334,6 @@ export function Compose({
         stop: voice.stop,
         noticeShown: voice.noticeShown,
       }}
-      onSendAfterStop={() => {
-        sendAfterNote.current = true;
-      }}
       stopInDock={phone && listening}
       device={device}
       micFirst={!conversation}
@@ -1604,25 +1584,42 @@ export function Compose({
         {teamUp.sheet}
       </div>
       {phone && listening ? (
-        // S3 "Voice first": while listening the dock holds "Type instead" and the stop with its count (PhoneCompose.md,
-        // state Speaking).
+        // S3 "Voice first": while listening the dock holds "Type instead" and the stop with its clock from 0:00
+        // (PhoneCompose.md, state Speaking; the time seen, not read, as in the box's row). After Stop it says
+        // "Typing it up in English…" over the quiet bar while the note is typed up (BLD-C286, DEC-169); the box's
+        // own status says it.
         <Dock>
-          <div className="vdock">
-            <button type="button" className="tb tinst" onClick={typeInstead}>
-              {COMPOSE_COPY.typeInstead}
-            </button>
-            <Button
-              size="full"
-              className="stopb"
-              busy={voice.state.status === "sending"}
-              onClick={voiceStop}
-              icon={<span className="stopsq" aria-hidden="true" />}
-            >
-              {voice.state.status === "recording" && voice.state.text.trim()
-                ? COMPOSE_COPY.stopAt(voice.state.seconds)
-                : COMPOSE_COPY.stop}
-            </Button>
-          </div>
+          {voice.state.status === "sending" ? (
+            <div className="vdock typing">
+              <p className="vtyping">
+                <span className="vbar" aria-hidden="true" />
+                {PROMPT_COPY.typingUp}
+              </p>
+            </div>
+          ) : (
+            <div className="vdock">
+              <button type="button" className="tb tinst" onClick={typeInstead}>
+                {COMPOSE_COPY.typeInstead}
+              </button>
+              <Button
+                size="full"
+                className="stopb"
+                onClick={dockStop}
+                icon={<span className="stopsq" aria-hidden="true" />}
+              >
+                {/* One label, as the box's Stop: the button's gap sits after the square, never before the comma
+                    (lane D's walk 7; lane D's review of 7 Dec). */}
+                <span className="vlbl">
+                  {COMPOSE_COPY.stop}
+                  {voice.state.status === "recording" ? (
+                    <span className="vtime" aria-hidden="true">
+                      , {clock(voice.state.seconds)}
+                    </span>
+                  ) : null}
+                </span>
+              </Button>
+            </div>
+          )}
         </Dock>
       ) : (
         tellBar

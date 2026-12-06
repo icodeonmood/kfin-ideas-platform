@@ -17,6 +17,28 @@ To find what changed between two canvas versions, run `tools/changed_boards.py` 
 
 ---
 
+## D-0002 · 2026-12-07 · canvas v116 · The voice row: the recording bar only, then the note typed up in English
+
+Summary: While recording, the box's row is the recording bar only: "Stop" with its clock, then "Listening. Up to 3 minutes."; no send, no mic, no "+" and no words in the box. After Stop the row reads "Typing it up in English…" over a quiet bar, and the whole note lands in the box in English, editable (DEC-169, the product lead's decision P19). It ends D-0001's send while recording (DEC-167). Built for r9.2 (BLD-C286), so **Old** is what r9.1 does, as D-0001 drew it.
+
+| # | Type | ID | Old | New | Build impact |
+|---|---|---|---|---|---|
+| 1 | CHANGE | `C-PROMPT.voice` | Listening: "Stop, 0:14", "Listening. Up to 3 minutes." and the send button, on; words appear as recognised; send while listening stops, then sends | Listening: the recording bar only, "Stop" with its clock from 0:00 and "Listening. Up to 3 minutes."; no send, no mic, no "+", no words in the box. New state Typing it up: "Typing it up in English…", said once, over a quiet moving bar that stands still under reduced motion; then the English words land in the box, editable, the cursor at their end | FE |
+| 2 | CHANGE | `S-04.states` Speaking | The transcript growing in the box; the row of `C-PROMPT.voice` with the send button, on | No words in the box until Stop; then "Typing it up in English…" and the English words land in the box | FE |
+| 3 | CHANGE | `S-04.phone` | After Stop the words are in the box at once | After Stop, where "Stop, 0:14" was (the dock with S3 "Voice first", the box's row typing first), "Typing it up in English…" until the English words land in the box | FE |
+| 4 | CHANGE | `S-04B.layout/3` | While recording: "Stop, 0:14", the words as heard, then "Add to your draft", on | "Stop, 0:14" and "Listening. Up to 3 minutes." only; after Stop "Typing it up in English…", then the English words in the box, and "Add to your draft" sends them | FE, copy |
+| 5 | CHANGE | `S-03.hero/7` | A finished note waits in the box after any typed words | The same, in English; no "Continue" while recording or while the note is typed up | FE |
+| 6 | CHANGE | `L-DRAFT.voice/2` | Words appear in the box as recognised; the final transcript replaces the interim text | Nothing shows while recording; after Stop the whole note is typed up in English in one pass and put in the box, editable | FE, BE |
+| 7 | CHANGE | `L-DRAFT.voice/4` | A note in another language is kept as transcribed in that language as "your words" | A draft's note in any language comes back in English, and that English is "your words"; no copy in the spoken language and no fallback; an answer to the review desk keeps its language | BE |
+| 8 | CHANGE | `V-ACC.share/18` | The row reads "Stop" with its time, the listening line and the send button, on; after Stop the words wait in the box | No send while recording; after Stop "Typing it up in English…", then the English words wait in the box with the cursor at their end | test |
+
+Boards: `Compose`, `ComposeResume`, `PhoneCompose` and `PhoneComposeResume` changed on the canvas (v116); `reference/prototype/` still holds the v106 boards, as D-0001 says. The "Changed since generation" table at the top of each Tell it copy file carries the new voice rows and wins over its generated states. The Home boards do not draw recording on Home (BLD-C220), so `S-03.hero/7` has no board. "Typing it up in English…" is new copy under "To confirm later".
+
+Read: 02-components/C-PROMPT.md#voice; 04-screens/S-04.md#states, #phone; 04-screens/S-04B.md#layout; 04-screens/S-03.md#hero; 05-logic/L-DRAFT.md#voice; reference/copy/Compose.md, ComposeResume.md, PhoneCompose.md, PhoneComposeResume.md (the voice rows of the table at the top)
+Tests: `V-ACC.share/18`, `V-ACC.visual/4`, `V-ACC.visual/6`
+
+---
+
 ## D-0001 · 2026-12-07 · canvas v115 · Tell it's bar, Stop while recording, the earlier draft under the box
 
 Summary: Tell it gets a bar on the screen's foot, "Clear" on the left and "Move to Review" on the right, and the first screen has none (DEC-166). While recording, the box's row reads "Stop" with its time, the listening line and the send button, and after Stop the words wait in the box (DEC-167). The card about an earlier draft stands under the box (DEC-168). Already built in r9.1 (BLD-C283, C284, C285), so **Old** is what the pack said before, not what the code does.

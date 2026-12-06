@@ -365,6 +365,46 @@
   margin-left: 8px;
 }
 
+/* After Stop (BLD-C286, DEC-169): "Typing it up in English…" holds the row, Stop's height so nothing jumps, over a
+   short bar with the draft loader's sheen moving along it; still for less motion (below). The S3 dock (outside .cz)
+   holds the same line */
+.cz .vtyping,
+.dock .vtyping {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--target);
+  margin: 0 auto 0 4px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.cz .vtyping .vbar,
+.dock .vtyping .vbar {
+  position: relative;
+  flex: none;
+  width: 28px;
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: rgba(57, 93, 237, 0.16);
+  overflow: hidden;
+}
+
+.cz .vtyping .vbar::after,
+.dock .vtyping .vbar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -14px;
+  width: 14px;
+  border-radius: inherit;
+  background: var(--blue);
+  animation: czSweep 1.25s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+}
+
 /* ---------- C-PROMPT.attach (DEC-124, BLD-C213): the "+" first in the tool row, the picker, the rows ---------- */
 /* The "+" is lane D's shared AttachButton (BLD-D019, `.attach-btn` in app/components.css); only its place here */
 .cz .cfoot.tools {
@@ -1488,6 +1528,16 @@
   width: 100%;
 }
 
+/* After Stop (BLD-C286): the line alone, centred, at the dock's height. The line's own auto margin (the box's row)
+   would win over the centring, so here it has none (lane D's review of 7 Dec) */
+.dock .vdock.typing {
+  justify-content: center;
+}
+
+.dock .vdock.typing .vtyping {
+  margin: 0;
+}
+
 .dock .vdock .tinst {
   flex: none;
   min-height: 44px;
@@ -1496,6 +1546,7 @@
 .dock .vdock .stopb {
   flex: 1;
   width: auto;
+  font-variant-numeric: tabular-nums; /* the centred label keeps its place as the clock runs */
 }
 
 .dock .stopsq {
@@ -1869,6 +1920,14 @@
   .cz .dl-bead,
   .cz .dload.all .dl-bead {
     animation: none;
+  }
+
+  /* BLD-C286: the typing-up bar stands still, half filled; the line says what is happening */
+  .cz .vtyping .vbar::after,
+  .dock .vtyping .vbar::after {
+    animation: none;
+    left: 0;
+    width: 50%;
   }
 
   /* BLD-C240 (lane D): reduced motion removes the movement, not the hint, the only line that says nothing records

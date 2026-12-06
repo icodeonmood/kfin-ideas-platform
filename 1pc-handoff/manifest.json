@@ -6,7 +6,7 @@
   "date": "2026-11-16"
  },
  "generated": "2026-12-07",
- "last_delta": "D-0001",
+ "last_delta": "D-0002",
  "modules": [
   {
    "id": "P-DECISIONS",
@@ -923,7 +923,7 @@
    "id": "C-PROMPT",
    "title": "Prompt box: type, speak, attach",
    "file": "02-components/C-PROMPT.md",
-   "rev": 2,
+   "rev": 3,
    "status": "changed",
    "source": "reference/css/boards/Home.css",
    "source_sha": "b54a9b9a687c4e14",
@@ -949,7 +949,7 @@
     "C-PROMPT.states",
     "C-PROMPT.voice"
    ],
-   "last_delta": "D-0001"
+   "last_delta": "D-0002"
   },
   {
    "id": "C-QCARD",
@@ -1655,7 +1655,7 @@
    "id": "S-03",
    "title": "Home",
    "file": "04-screens/S-03.md",
-   "rev": 2,
+   "rev": 3,
    "status": "changed",
    "source": "reference/prototype/Home.dc.html",
    "source_sha": "829f665e2fced6b2",
@@ -1708,13 +1708,13 @@
     "S-03.rules",
     "S-03.sections"
    ],
-   "last_delta": "D-0001"
+   "last_delta": "D-0002"
   },
   {
    "id": "S-04",
    "title": "Tell it (a new problem)",
    "file": "04-screens/S-04.md",
-   "rev": 2,
+   "rev": 3,
    "status": "changed",
    "source": "reference/prototype/Compose.dc.html",
    "source_sha": "103ffbab3cd6a877",
@@ -1768,13 +1768,13 @@
     "S-04.rules",
     "S-04.states"
    ],
-   "last_delta": "D-0001"
+   "last_delta": "D-0002"
   },
   {
    "id": "S-04B",
    "title": "Tell it: the conversation (from Home, or a saved draft)",
    "file": "04-screens/S-04B.md",
-   "rev": 2,
+   "rev": 3,
    "status": "changed",
    "source": "reference/prototype/ComposeResume.dc.html",
    "source_sha": "b7edb23f22725fc4",
@@ -1832,7 +1832,7 @@
     "S-04B.reference",
     "S-04B.rules"
    ],
-   "last_delta": "D-0001"
+   "last_delta": "D-0002"
   },
   {
    "id": "S-05",
@@ -2948,7 +2948,7 @@
    "id": "L-DRAFT",
    "title": "Building the draft from the person's words",
    "file": "05-logic/L-DRAFT.md",
-   "rev": 2,
+   "rev": 3,
    "status": "changed",
    "source": "reference/css/draft-loader-module.js",
    "source_sha": "668c281ceec4814d",
@@ -2988,7 +2988,7 @@
     "L-DRAFT.touchpoints",
     "L-DRAFT.voice"
    ],
-   "last_delta": "D-0001"
+   "last_delta": "D-0002"
   },
   {
    "id": "L-HIDE",
@@ -3621,7 +3621,7 @@
    "id": "V-ACC",
    "title": "Acceptance tests",
    "file": "07-validation/V-ACC.md",
-   "rev": 2,
+   "rev": 3,
    "status": "changed",
    "source": "reference/prototype/Handoff.dc.html",
    "source_sha": "e0334143c46807a2",
@@ -3659,7 +3659,7 @@
     "V-ACC.track",
     "V-ACC.visual"
    ],
-   "last_delta": "D-0001"
+   "last_delta": "D-0002"
   },
   {
    "id": "V-FIELDS",
