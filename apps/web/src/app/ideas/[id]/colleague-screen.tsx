@@ -18,6 +18,7 @@ import { Track } from "@/components/ui/track";
 import type { ColleagueView, PublicIdea } from "@/lib/contracts/api";
 
 import { KeptBackLink } from "./parts";
+import { FileTile } from "./sharer-screen";
 import { toTrack, type StageWords } from "./track";
 
 /** The phone board says the summary's note shorter (PhoneIdea.md); the words after it are the server's. */
@@ -27,7 +28,8 @@ const PHONE_NOTE = "The short summary everyone sees.";
 /**
  * S-09, a colleague's idea (copy: reference/copy/Idea.md, PhoneIdea.md): the short summary, where it is, and Team
  * up. It renders only what the API sends a colleague (S-09.rules/1, DEC-104): never raw words, answers, files or a
- * decision's reason. A withdrawn idea, for someone who was on its crew, is its reference and one line (BLD-E011).
+ * decision's reason. The crew alone also get the idea's own checked files under "Attached", drawn with S-06's tile
+ * (BLD-F125). A withdrawn idea, for someone who was on its crew, is its reference and one line (BLD-E011).
  */
 export function ColleagueScreen({ view }: { view: ColleagueView }) {
   const { page } = view;
@@ -102,6 +104,19 @@ export function ColleagueScreen({ view }: { view: ColleagueView }) {
                 </div>
               ))}
             </dl>
+          </section>
+        ) : null}
+
+        {page.files?.length ? (
+          <section className="ip-sec ip-attached" aria-labelledby="ip-attached-h">
+            <h2 id="ip-attached-h" className="ip-h2">
+              Attached
+            </h2>
+            <ul className="ip-files">
+              {page.files.map((f) => (
+                <FileTile key={f.id} f={f} />
+              ))}
+            </ul>
           </section>
         ) : null}
       </div>

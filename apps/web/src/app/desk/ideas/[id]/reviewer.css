@@ -62,19 +62,65 @@
 .ri-art {
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr) auto;
-  gap: 14px;
+  column-gap: 14px;
+  row-gap: 4px;
   align-items: center;
 }
+/* A part's words too: a link's name in the Attached part ("One link: dashboards.example.org/refunds/today.") has
+   no place to break, and at 320 px pushed the page sideways (BLD-B298, WCAG 1.4.10) */
 .ri-art-b strong,
+.ri-art-b .meta,
 .ri-sim-t,
-.ri-a-files span {
+.ri-a-files span,
+.ri-part-t {
   overflow-wrap: anywhere;
 }
 .ri-art-b,
 .ri-sim-b {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   min-width: 0;
+}
+/* BLD-B298 (lane D's row): a file's labels sit under its name and line, and the badge and "Open" span both rows, so
+   the desk's look is as before. In a narrow list (a phone) the labels take a row of their own under the whole tile,
+   each on one line (a pill never wraps, C-PILL.anatomy), so none runs past the tile or under "Open". */
+.ri-arts-list {
+  container: ri-arts / inline-size;
+}
+/* Every part placed by column too: an item placed by row alone would take the first free column */
+.ri-art-rows > .ri-art-ic {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+.ri-art-rows > .ri-art-b {
+  grid-column: 2;
+  grid-row: 1;
+}
+.ri-art-rows > .ri-art-go {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+}
+.ri-art-l {
+  grid-column: 2;
+  grid-row: 2;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+/* The widest label (about 209 px) beside the badge and "Open" needs a tile of about 352 px (lane D's measure) */
+@container ri-arts (width < 360px) {
+  .ri-art-rows > .ri-art-ic,
+  .ri-art-rows > .ri-art-go {
+    grid-row: 1;
+  }
+  .ri-art-l {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    margin-top: 6px;
+  }
 }
 .ri-art-ic {
   height: 40px;

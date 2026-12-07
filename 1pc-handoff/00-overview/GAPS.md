@@ -1,11 +1,11 @@
 ---
 id: P-GAPS
 title: Everything the canvas leaves open or does not draw
-rev: 1
-status: baseline
+rev: 2
+status: changed
 source: none
 depends_on: []
-last_delta: none
+last_delta: D-0003
 ---
 
 # Gaps: open questions and undrawn behaviour
@@ -41,7 +41,7 @@ For the product owner. The numbered list with owners is `P-DECISIONS.open`.
 | `L-WALL` | The latest issue (issue number, month, headline, three numbered items, "Read this issue"), the next issue as "Coming soon", and a note that every issue is also emailed. Content is editorial.  authoring is outside draft 0; default: a simple content record per i… |
 | `E-ENUMS` | Check it offers two kinds; the Wall shows three. Default: an idea shared as "A problem to fix" shows on the Wall as "Fix" once it includes a fix, else "Problem". Confirm with the product owner. |
 
-## `P-GAPS.notdrawn` Behaviour the canvas does not draw (45)
+## `P-GAPS.notdrawn` Behaviour the canvas does not draw (46)
 
 Failure cases, busy states, limits and widths the build needs. Each line is the default.
 
@@ -62,6 +62,7 @@ Failure cases, busy states, limits and widths the build needs. Each line is the 
 | `S-07` | Not now / the return date / "Read the decision" |
 | `S-07` | Withdrawn / "Withdrawn on 12 November. It's back in your drafts." / "Restore it" |
 | `S-09` | **Head**: status pill, title, reference, "Shared Monday 9 November by Ravi Nair, Investor service, Hyderabad" ( if the sharer hides their name on the Wall, the name is omitted: "Shared Monday 9 November, Investor service, Hyderabad"). |
+| `S-09` | **Attached** (the crew only, `S-09.rules/1`, DEC-170):  after "About this idea", the heading "Attached", then the idea's own checked files as `S-06.layout/6` draws them (`C-FILE`): the type badge, the name, the size with "Checked" and what was hidden (for example "220 KB · Checked · Folio hidden"), and "View". With no such file there is no section. |
 | `S-H2B` | "Decline" opens an optional reason field in place before confirming ("Tell Kavya why, if you like") with "Decline the request" at the bottom right.  the field; the outcome text is drawn. |
 | `S-H3` | With nothing arrived, the section reads "Nothing waiting. Anything you forward or message shows up here."  wording. |
 | `S-H6` | Every switch saves at once and shows its new state; no Save button, no toast.  a failed save flips the switch back with a message under it: "Couldn't save that. Try again." |

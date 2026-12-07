@@ -183,6 +183,7 @@ def test_BLD_C177_L_DRAFT_voice_all_four_calls_pass_through_the_workers_paths_ag
     assert sum(1 for m in fake.received if "audio" in m) == 3
     # One socket per call; every refusal with speech.hosted off reached no network entry point.
     assert [p.split("?")[0] for p in fake.paths] == ["/text-to-speech/ws", "/speech-to-text/ws"]
+    assert "mode=translate" in fake.paths[1]  # a draft's note is heard in English (DEC-169, BLD-C286)
     translate = [json.loads(r.content) for r in rest if r.url.path == "/translate"]
     assert translate and all(t["model"] == "mayura:v1" and t["mode"] == "code-mixed" for t in translate)
     assert "speaker_gender" not in translate[-1]
@@ -382,6 +383,45 @@ def test_BLD_C177_the_throwaway_database_is_dropped_even_on_failure(monkeypatch:
     with pytest.raises(sarvam_live._NoDatabase), sarvam_live.throwaway_database():
         pass
     assert sql[-1].startswith("DROP DATABASE IF EXISTS")
+
+
+def test_BLD_C286_the_one_off_dbmate_run_never_creates_starts_or_recreates_postgres(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lane A's read for the lead's live check (lane E, 7 Dec): without `--no-deps`, `docker compose run` first brings up
+    dbmate's dependency, so a postgres service whose settings differ at all could recreate the demo's Postgres. With it,
+    dbmate only joins the stack's network and reaches the Postgres that is running."""
+    import subprocess
+
+    import psycopg
+
+    runs: list[list[str]] = []
+
+    class Admin:
+        def __enter__(self) -> Admin:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+        def execute(self, statement: str) -> None:
+            return None
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        runs.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(psycopg, "connect", lambda *a, **k: Admin())
+    monkeypatch.setattr(sarvam_live.subprocess, "run", fake_run)
+    with sarvam_live.throwaway_database():
+        pass
+    (cmd,) = runs
+    assert cmd[-2:] == ["dbmate", "up"]
+    run = cmd.index("run")
+    assert cmd[:2] == ["docker", "compose"] and "--no-deps" in cmd[run:]
+    assert run < cmd.index("--no-deps") < cmd.index("-e")
+    assert not {"start", "restart", "--force-recreate", "--build", "--always-recreate-deps"} & set(cmd)
+    assert cmd.count("up") == 1  # dbmate's own command, never compose's
 
 
 def test_BLD_C177_no_database_is_one_plain_line(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -807,7 +847,9 @@ def test_BLD_C200_L_DRAFT_voice_a_tagging_step_that_tags_nothing_fails_and_the_n
     monkeypatch.setattr(sarvam, "tag_for_service", lambda text, **k: sarvam.Outgoing(text=text, tags={}))
     code, lines, fake, rest = all_four(monkeypatch, test_database)
     assert code == 1 and lines[0].endswith("PASS") and lines[1].endswith("PASS")
-    assert lines[2].startswith("stt_stream ") and lines[2].endswith("FAIL masking_no_op")
+    # Changed on purpose (DEC-169, BLD-C286): a draft's stream makes no English copy, so no text of it goes through the
+    # tagging step; what it heard is masked by hide_text, which the stream's own check reads (`masking_works`).
+    assert lines[2].startswith("stt_stream ") and lines[2].endswith("PASS")
     assert lines[3].startswith("translate ") and lines[3].endswith("FAIL masking_no_op")
     sent = json.dumps(fake.received, ensure_ascii=False) + "".join(
         r.content.decode("utf-8", "replace") for r in rest

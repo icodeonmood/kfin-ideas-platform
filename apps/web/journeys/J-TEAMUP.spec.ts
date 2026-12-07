@@ -19,9 +19,14 @@
  * the review desk finds the file there but not among S-R2's attachments (BLD-B274); files are made here (lib pdfWith).
  * Row 6d (DEC-144 (2), BLD-F114): Rekha's message goes while its file is still being checked; Bhavesh sees nothing of
  * the file until both checks pass, then opens it.
+ * Rows 7 to 7c (BLD-F125, DEC-170), with new synthetic people and no seed record: a sharer sends a new idea with two
+ * files on Check it's Proof, one that passes its checks and one in which the check finds a phone number (row 7); a
+ * colleague sees no files on S-09, asks to team up, and the sharer approves (7b); on the crew, S-09 has "Attached"
+ * under "About this idea" with the checked file only, which opens, while a colleague off the crew sees neither (7c).
  */
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
+import { signIn } from "../e2e/helpers";
 import {
   addFile,
   BEING_CHECKED,
@@ -32,6 +37,7 @@ import {
   expectNothingToOpen,
   ideaUrl,
   openPicker,
+  pdfWith,
   PLUS,
   runSeconds,
   seeded,
@@ -41,7 +47,8 @@ import {
   whileChecksWait,
 } from "./lib";
 
-const DAY = String.raw`[A-Z][a-z]+day \d{1,2} [A-Z][a-z]+`;
+// A day as the app writes it: "Friday 20 November"; in another year "Friday 1 January 2027" (BLD-G021).
+const DAY = String.raw`[A-Z][a-z]+day \d{1,2} [A-Z][a-z]+(?: \d{4})?`;
 
 /** Bhavesh's note to Rekha (row 3), which Rekha reads word for word (row 4). Synthetic. */
 const NOTE =
@@ -614,6 +621,237 @@ step(
     } finally {
       await snap(crew, info, "J-TEAMUP/6d", "S-08", "bhavesh");
       await context.close();
+    }
+  },
+);
+
+// --- BLD-F125, DEC-170: the crew see the idea's own checked files on S-09, under "Attached" --------------------------
+
+/** New synthetic people, fixed for the run (as J-SHARE's): the sharer of row 7's idea and the colleague who joins. */
+type Fresh = { emp: string; name: string; email: string };
+
+function fresh(offset: number, last: string): Fresh {
+  const n = 18000 + ((runSeconds() + offset) % 2000);
+  return { emp: `SYN-${n}`, name: `Journey ${last}`, email: `journey.${n}.1pc@kfintech.example` };
+}
+
+// Offsets no other journey takes (J-SHARE, J-RECOVER and J-BUSINESS hold 0 to 1900 in hundreds).
+const FILER = fresh(100, "Filer");
+const MATE = fresh(1950, "Crewmate");
+
+async function signInAsFresh(page: Page, who: Fresh): Promise<void> {
+  await signIn(page, who.emp, { email: who.email, name: who.name });
+}
+
+/** Row 7's words: J-SHARE's bank-mandate cues, so the draft finds its area and how often (gateway/fakes.py). */
+const FILER_WORDS =
+  "Investors who change their bank mandate at the branch still get returned SIP letters for two weeks. " +
+  "It happens about 20 times a week at our branch.";
+/** The file that passes its checks, and the one in which the check finds a phone number (synthetic, as J-RECOVER/8). */
+const CHECKED_FILE = "returned-sip-letters-by-branch.pdf";
+const FOUND_FILE = "courier-callbacks-with-numbers.pdf";
+const FOUND_LINE =
+  /^Found a phone number(?: on page \d+)?\. Only you, the review desk and the Ones Committee can open it\.$/;
+/** The colleague's note to the sharer (row 7b). */
+const MATE_NOTE =
+  "I sort the returned SIP letters at the courier desk and can bring the weekly count by branch.";
+
+const filed = carriedFor<{ idea: string; title: string }>("J-TEAMUP");
+
+function filedIdea(from: string): { idea: string; title: string } {
+  if (!filed.idea || !filed.title) {
+    throw new Error(`${from}: J-TEAMUP/7 did not leave its idea; run the journey from the start`);
+  }
+  return { idea: filed.idea, title: filed.title };
+}
+
+/**
+ * Check it's Proof: "Attach files" (C-FILE.uploader) opens the drop area, then its "browse" opens the picker. The button
+ * toggles the area and the area stays open once a file is in, so a second file is added from the open area.
+ */
+async function attachOnProof(page: Page, name: string, text: string): Promise<void> {
+  const attach = page.getByRole("button", { name: "Attach files" });
+  if ((await attach.getAttribute("aria-expanded")) !== "true") await attach.click();
+  await expect(attach).toHaveAttribute("aria-expanded", "true");
+  const picker = page.waitForEvent("filechooser");
+  await page
+    .getByRole("button", { name: /\bbrowse\b/i })
+    .or(page.getByText(/^browse$/i))
+    .first()
+    .click();
+  await (await picker).setFiles({ name, mimeType: "application/pdf", buffer: pdfWith(text) });
+}
+
+/** S-09's "Attached" section (BLD-F125): its heading, and the list under it. */
+function attached(page: Page): { heading: Locator; files: Locator } {
+  const heading = page.getByRole("heading", { level: 2, name: "Attached", exact: true });
+  return { heading, files: page.locator("section", { has: heading }).getByRole("listitem") };
+}
+
+/** What the page and its read hold for this person: neither may name a file kept from them. */
+async function expectNoFileNamed(page: Page, idea: string, name: string, who: string): Promise<void> {
+  expect(await page.content(), `${who}'s page names no ${name}`).not.toContain(name);
+  const read = await page.request.get(`/api${idea}`);
+  expect(read.status(), `${who} reads the idea`).toBe(200);
+  expect(await read.text(), `${who}'s read names no ${name}`).not.toContain(name);
+}
+
+step(
+  "J-TEAMUP/7",
+  "S-05",
+  "A new idea with two files on Proof: one passes its checks, in one the check finds a phone number; it sends with both",
+  { needs: ["S-04", "S-04B", "S-05", "C-FILE", "L-HIDE", "L-SUBMIT", "S-06"] },
+  async ({ page }, info) => {
+    info.setTimeout(150_000); // the draft's run, then two files' checks of up to 30 s each
+    await signInAsFresh(page, FILER);
+    await page.goto("/share");
+    const box = page.getByRole("textbox", { name: /^(Describe the problem|For example: )/ });
+    const startNew = page.getByRole("button", { name: "Start a new one" });
+    await expect(startNew.or(box).first()).toBeVisible();
+    if (await startNew.isVisible()) await startNew.click();
+    await box.fill(FILER_WORDS);
+    await page.getByRole("button", { name: "Start my draft" }).click();
+    await page.waitForURL(/\/share\/[0-9a-f-]{36}$/);
+    const draft = new URL(page.url()).pathname;
+
+    const move = page
+      .getByRole("link", { name: "Move to Review" })
+      .or(page.getByRole("button", { name: "Move to Review" }));
+    await expect(page.getByText("Looks right? Check the sorting and send it.").first()).toBeVisible({
+      timeout: 30_000,
+    });
+    await move.click();
+    await page.waitForURL(new RegExp(`${esc(draft)}/check$`));
+    await expect(page.getByText("Check it, part 1 of 6")).toBeVisible();
+    const title = (await page.getByRole("heading", { level: 3 }).first().innerText()).trim();
+    expect(title.length, "part 1 has the title from their words").toBeGreaterThan(0);
+    await page.getByRole("button", { name: "Looks right" }).click();
+    await expect(page.getByText("Check it, part 2 of 6")).toBeVisible();
+    await page.getByRole("button", { name: "Confirm sorting" }).click();
+    await expect(page.getByText("Check it, part 3 of 6")).toBeVisible();
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+
+    // Part 4, Proof: the two files, each with its check's result (DEC-107: scan, then the personal-details check).
+    await expect(page.getByRole("heading", { level: 1, name: "Anything that shows it?" })).toBeVisible();
+    await attachOnProof(
+      page,
+      CHECKED_FILE,
+      "Returned SIP letters after a mandate change, by branch, week 48.",
+    );
+    // The file's own row: the one with its Remove (C-FILE.row).
+    const checkedRow = page
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("button", { name: `Remove ${CHECKED_FILE}` }) });
+    await expect(checkedRow.getByText("Checked", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await attachOnProof(page, FOUND_FILE, "Investor called back on 9800000012 about the returned letter.");
+    await expect(page.getByText(FOUND_LINE)).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Got an idea how to solve it?" })).toBeVisible();
+    await page.getByRole("button", { name: "Skip for now" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Who would help?" })).toBeVisible();
+    await page.getByRole("button", { name: "Skip for now" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Ready to send?" })).toBeVisible();
+    await page
+      .getByRole("button", { name: "Submit" })
+      .or(page.getByRole("link", { name: "Submit" }))
+      .click();
+    await page.waitForURL(/\/ideas\/IDEA-\d{4}-\d{6}(?:\?from=share)?$/);
+    filed.idea = new URL(page.url()).pathname;
+    filed.title = title;
+    await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
+  },
+);
+
+step(
+  "J-TEAMUP/7b",
+  "S-09",
+  "A colleague sees no files before teaming up; asks to team up, and the sharer approves in the Inbox",
+  {
+    needs: ["S-09", "C-SHEET-TEAMUP", "L-TEAMUP", "S-H2B", "S-H5", "L-INBOX"],
+    after: ["J-TEAMUP/7"],
+  },
+  async ({ page, browser }) => {
+    const { idea, title } = filedIdea("J-TEAMUP/7b");
+    await signInAsFresh(page, MATE);
+    await page.goto(idea);
+    await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Team up on this idea" })).toBeVisible();
+    // S-09.rules/1: not on the crew, so no files at all (DEC-170).
+    await expect(attached(page).heading).toHaveCount(0);
+    await expectNoFileNamed(page, idea, CHECKED_FILE, "a colleague off the crew");
+
+    await page.getByRole("button", { name: "Team up", exact: true }).click();
+    const sheet = page.getByRole("dialog", { name: "Team up with Journey" });
+    await sheet.getByRole("textbox").fill(MATE_NOTE);
+    await sheet.getByRole("button", { name: "Send to Journey" }).click();
+    await expect(sheet).toContainText("Sent to Journey");
+    await sheet.getByRole("button", { name: "Done" }).click();
+
+    const lead = await browser.newContext();
+    try {
+      const p = await lead.newPage();
+      await signInAsFresh(p, FILER);
+      await p.goto("/inbox");
+      await p
+        .getByRole("button", {
+          name: new RegExp(`^${esc(MATE.name)} asks to team up(?: [^,]+)?, ${esc(title)}, `),
+        })
+        .first()
+        .click();
+      await expect(p.getByText(MATE_NOTE, { exact: true })).toBeVisible();
+      await p.getByRole("button", { name: "Approve", exact: true }).click();
+      await expect(p.getByText(/^Teamed up\. Journey is on your crew\./).first()).toBeVisible();
+    } finally {
+      await lead.close();
+    }
+  },
+);
+
+step(
+  "J-TEAMUP/7c",
+  "S-09",
+  "On the crew: Attached under About this idea, the checked file opens; the file with a customer detail is never there, and a colleague off the crew sees no Attached",
+  { needs: ["S-09", "C-FILE", "BLD-F125"], after: ["J-TEAMUP/7", "J-TEAMUP/7b"] },
+  async ({ page, browser }) => {
+    const { idea, title } = filedIdea("J-TEAMUP/7c");
+    await signInAsFresh(page, MATE);
+    await page.goto(idea);
+    await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
+    const { heading, files } = attached(page);
+    await expect(heading).toBeVisible();
+    // Under "About this idea" (DEC-170; lane D's browser test measures where).
+    const about = page.getByRole("heading", { level: 2, name: "About this idea", exact: true });
+    const order = await about.evaluate(
+      (a, h) => (h ? a.compareDocumentPosition(h) & Node.DOCUMENT_POSITION_FOLLOWING : 0),
+      await heading.elementHandle(),
+    );
+    expect(order, '"Attached" comes after "About this idea"').toBeTruthy();
+
+    // The checked file, as S-06 draws it (C-FILE.row): its name, Checked, and View, which opens it.
+    await expect(files).toHaveCount(1);
+    await expect(files.first()).toContainText(CHECKED_FILE);
+    await expect(files.first()).toContainText("Checked");
+    const view = files.first().getByRole("link", { name: `View ${CHECKED_FILE}` });
+    const href = (await view.getAttribute("href")) ?? "";
+    expect(href, "the crew's View names the file").toMatch(/^\/api\/files\/ATT-\d{4}-\d{6}\/view$/);
+    expect((await page.request.get(href)).status(), "the crew opens the checked file").toBe(200);
+    // DEC-107: the file in which the check found a phone number never reaches the crew, on the page or in its read.
+    await expectNoFileNamed(page, idea, FOUND_FILE, "the crew");
+    await expectNoSeriousAxeIssues(page);
+
+    // S-09.rules/1 for everyone else: a colleague off the crew sees neither file.
+    const other = await browser.newContext();
+    try {
+      const o = await other.newPage();
+      await signInAs(o, "tanvi");
+      await o.goto(idea);
+      await expect(o.getByRole("heading", { level: 2, name: "Team up on this idea" })).toBeVisible();
+      await expect(attached(o).heading).toHaveCount(0);
+      await expectNoFileNamed(o, idea, CHECKED_FILE, "a colleague off the crew");
+      await expectNoFileNamed(o, idea, FOUND_FILE, "a colleague off the crew");
+      await expectNoSeriousAxeIssues(o);
+    } finally {
+      await other.close();
     }
   },
 );
