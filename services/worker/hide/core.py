@@ -836,6 +836,20 @@ def _shown_places(text: str, before: list[dict[str, Any]], shown: dict[str, str]
     return out
 
 
+def _of_shown_parts(text: str, f: detect.Found, shown: list[_Shown]) -> bool:
+    """A name whose every word stands in parts the person shows here, two or more of them: "Sunita Joshi", found whole
+    now, where "Sunita" and "Joshi" were found apart and the person showed each (BLD-C271, the limit (c) of BLD-C270).
+    The person reads it as they show it, and so does everyone else: the stored-words pass and a save with the assistant
+    off no longer hide it, or a piece of it, again. A part found whole is its own row (`_prior`), and a piece of one shown name
+    is `_in_a_shown_name`. The desk's value never shows (BLD-C267), and one carried from the person's other texts keeps
+    today's way (BLD-C265)."""
+    if f.kind != "name" or f.found_by == "reviewer" or f.carried:
+        return False
+    parts = [p for p in shown if p.start < f.end and f.start < p.end]
+    words = [(f.start + m.start(), f.start + m.end()) for m in re.finditer(r"\S+", text[f.start : f.end])]
+    return len(parts) > 1 and all(any(p.start <= s and e <= p.end for p in parts) for s, e in words)
+
+
 def _beside_shown(found: list[detect.Found], shown: list[_Shown]) -> list[detect.Found]:
     """Where a value the desk hid meets a part the person shows here, the shown part stays and the rest of the value is
     hidden beside it (lane E, 5 Dec; BLD-C279). The desk's find stays whole, with its own row and value, and the copy
@@ -931,15 +945,19 @@ def _hide(
         found = read.find(
             conn, text, scope=scope, known=known, gatekeeper=False, gate=gate.finds, carried=carried.values
         )
+        shown_now: list[_Shown] = []
         if read is detect:  # a part shown only against the carrying (`carried_marks`) is left as it was
             unmarked = [d for d in before if str(d["id"]) not in marks]
-            found = _beside_shown(found, _shown_places(text, unmarked, carried.shown))
+            shown_now = _shown_places(text, unmarked, carried.shown)
+            found = _beside_shown(found, shown_now)
         by_tag: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for d in before:
             by_tag[str(d["vault_tag"])].append(d)
         kept: list[dict[str, Any]] = []
         for f in sorted(found, key=lambda f: f.carried):  # what the text has by itself first, as before
             if add_only and _in_a_shown_name(before, f):
+                continue
+            if _of_shown_parts(text, f, shown_now):
                 continue
             tag = vault.assign(conn, scope, VAULT_TYPE[f.kind], f.value)
             masked_form = detect.mask(f.kind, f.value)
