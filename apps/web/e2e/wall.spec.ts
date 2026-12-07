@@ -121,6 +121,73 @@ async function pickKind(page: Page, label: string) {
   await page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: label }).click();
 }
 
+/**
+ * BLD-D052: Problems, then the wait is for the fixture's own answer in both parts. The seeded Wall already shows rows
+ * of its own, so a count of rows can pass before the kind's answer lands, and the test's next press then lands while
+ * the kind still loads (the race BLD-D053 closes). So: the fixture's ids (IDEA-2026-9…) in Just in, five on a desktop
+ * and three on a phone, and Kindling's first title in its first link (a phone's link also holds the row's line).
+ */
+async function pickProblems(page: Page, phone: boolean) {
+  await pickKind(page, "Problems");
+  const rows = page.locator(`${phone ? ".wl-jp" : ".wl-jt"} [data-row^="jin-IDEA-2026-9"]`);
+  await expect(rows).toHaveCount(phone ? 3 : 5);
+  const kindling = page.locator(".wl-stage").first().getByRole("link").first();
+  await expect(kindling).toContainText(KINDLING[0]!.items[0]!.title);
+}
+
+/**
+ * BLD-D053: holds the Wall's answer for a kind's Kindling (Problems unless named) until the test lets it go, so a
+ * sort can be pressed while the kind still loads. Added after mockWall, so it answers first (the newest route is
+ * tried first). With "fail" it answers as a server that cannot load it.
+ */
+async function holdKindling(page: Page, answer: "ok" | "fail", kind = "problem", json = KINDLING) {
+  let release!: () => void;
+  const gate = new Promise<void>((done) => {
+    release = () => done();
+  });
+  let reached!: () => void;
+  const asked = new Promise<void>((done) => {
+    reached = () => done();
+  });
+  await page.route(
+    (url) => url.pathname === "/api/wall/kindling" && url.searchParams.get("kind") === kind,
+    async (route: Route) => {
+      reached();
+      await gate;
+      if (answer === "fail")
+        return route.fulfill({ status: 503, json: { error: { code: "try_again", message: "" } } });
+      return route.fulfill({ json });
+    },
+  );
+  return { asked, release };
+}
+
+/** Just in's requests, as asked (BLD-D053) */
+function justInAsked(page: Page) {
+  const asked: URLSearchParams[] = [];
+  page.on("request", (r) => {
+    const url = new URL(r.url());
+    if (url.pathname === "/api/wall/just-in") asked.push(url.searchParams);
+  });
+  return asked;
+}
+
+const sortButton = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const kindChip = (page: Page, name: string) =>
+  page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name, exact: true });
+const firstKindling = (page: Page) => page.locator(".wl-stage").first().getByRole("link").first();
+const topRow = (page: Page) => page.locator(".wl-jt [data-row]").first();
+const failLine = (page: Page) =>
+  page.getByRole("alert").filter({ hasText: "We can't load the Wall just now." }).first();
+const POPULAR = [...JUST_IN].sort((a, b) => b.opened_7d - a.opened_7d);
+
+/** BLD-D054: a second kind with twelve rows and a Kindling of its own, so the two kinds' rows can be told apart */
+const FIXES = JUST_IN.map((it, i) => ({ ...it, ...idea(300 + i, "fix") }));
+const FIX_KINDLING = KINDLING.map((s) => ({
+  ...s,
+  items: s.items.map((it) => ({ ...it, ...idea(Number(it.id.slice(-3)) + 100, "fix") })),
+}));
+
 test.describe("S-WALL", () => {
   test.describe.configure({ timeout: 60_000 });
   test("S-WALL.layout, V-ACC.visual/4: the real Wall reads in its sections, axe clean and no sideways scroll", async ({
@@ -251,7 +318,7 @@ test.describe("S-WALL", () => {
     test.skip(isPhone(info.project.name), "the phone's cycler: next test");
     await openWall(page);
     await mockWall(page, "twelve");
-    await pickKind(page, "Problems");
+    await pickProblems(page, false);
     const jin = page.locator(".wl-jt");
     await expect(jin.locator("[data-row]")).toHaveCount(5);
     await expect(page.getByRole("button", { name: "Newest", exact: true })).toHaveAttribute(
@@ -356,7 +423,7 @@ test.describe("S-WALL", () => {
     test.skip(isPhone(info.project.name), "the desktop table; the phone list uses the same rows() helper");
     await openWall(page);
     await mockWall(page, "twelve");
-    await pickKind(page, "Problems");
+    await pickProblems(page, false);
     await expect(page.locator(".wl-jt [data-row]")).toHaveCount(5);
     // Each visible row's id is unique on the page and names its section
     const ids = await page
@@ -399,7 +466,7 @@ test.describe("S-WALL", () => {
     test.skip(isPhone(info.project.name), "the desktop sort buttons");
     await openWall(page);
     await mockWall(page, "twelve");
-    await pickKind(page, "Problems");
+    await pickProblems(page, false);
     await expect(page.locator(".wl-jt [data-row]")).toHaveCount(5);
     let fail = true;
     await page.route("**/api/wall/just-in**", async (route: Route) => {
@@ -462,7 +529,7 @@ test.describe("S-WALL", () => {
     const list = phone ? ".wl-jp" : ".wl-jt";
     await openWall(page);
     await mockWall(page, "twelve");
-    await pickKind(page, "Problems");
+    await pickProblems(page, phone);
     await expect(page.locator(`${list} [data-row]`)).toHaveCount(phone ? 3 : 5);
     await page.locator(".wl-jin").scrollIntoViewIfNeeded();
     await slowGlides(page);
@@ -491,7 +558,7 @@ test.describe("S-WALL", () => {
     const list = phone ? ".wl-jp" : ".wl-jt";
     await openWall(page);
     await mockWall(page, "twelve");
-    await pickKind(page, "Problems");
+    await pickProblems(page, phone);
     await expect(page.locator(`${list} [data-row]`)).toHaveCount(phone ? 3 : 5);
     await page.locator(".wl-jin").scrollIntoViewIfNeeded();
     const speed = await slowGlides(page);
@@ -512,6 +579,128 @@ test.describe("S-WALL", () => {
     await expectHeld(page, list, row);
     await page.mouse.up();
     await page.waitForURL(new RegExp(`/ideas/${esc(row.id)}\\?`), { timeout: 10_000 });
+  });
+
+  // BLD-D053: a sort pressed while a kind still loads waits for it, then sorts the view it left (lane E, 6 Dec)
+  test("BLD-D053 (1), S-WALL.rules/2: a sort pressed while Problems loads waits for it; Kindling and Just in both show Problems, sorted", async ({
+    page,
+  }, info) => {
+    test.skip(isPhone(info.project.name), "the desktop sort buttons");
+    await openWall(page);
+    await mockWall(page, "twelve");
+    const held = await holdKindling(page, "ok");
+    await pickKind(page, "Problems");
+    await held.asked;
+    await sortButton(page, "Popular").click();
+    held.release();
+    await expect(firstKindling(page), "Kindling shows Problems").toContainText(KINDLING[0]!.items[0]!.title);
+    await expect(kindChip(page, "Problems")).toHaveAttribute("aria-checked", "true");
+    await expect(sortButton(page, "Popular")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".wl-jt [data-row]")).toHaveCount(5);
+    await expect(topRow(page)).toHaveAttribute("data-row", `jin-${POPULAR[0]!.id}`);
+    await expect(page).toHaveURL(/\/wall\?kind=problem&sort=popular$/);
+  });
+
+  test("BLD-D053 (2), S-WALL error state: if Problems cannot load while a sort waits, the Wall goes back to All, says so, and the sort sorts that view", async ({
+    page,
+  }, info) => {
+    test.skip(isPhone(info.project.name), "the desktop sort buttons");
+    await openWall(page);
+    await mockWall(page, "twelve");
+    const asked = justInAsked(page);
+    const held = await holdKindling(page, "fail");
+    await pickKind(page, "Problems");
+    await held.asked;
+    await sortButton(page, "Popular").click();
+    held.release();
+    await expect(kindChip(page, "All"), "the chip goes back to the view on screen").toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await expect(failLine(page), "the kind's failure stays said").toBeVisible();
+    await expect(sortButton(page, "Popular")).toHaveAttribute("aria-pressed", "true");
+    await expect(page).toHaveURL(/\/wall\?sort=popular$/);
+    // The sort asked for the view on screen: no kind
+    await expect
+      .poll(() => asked.filter((q) => q.get("sort") === "popular").map((q) => q.get("kind") ?? "all"))
+      .toEqual(["all"]);
+  });
+
+  test("BLD-D053 (3), S-WALL error state: a sort that cannot load once Problems lands goes back alone; Problems stays in both parts", async ({
+    page,
+  }, info) => {
+    test.skip(isPhone(info.project.name), "the desktop sort buttons");
+    await openWall(page);
+    await mockWall(page, "twelve");
+    const held = await holdKindling(page, "ok");
+    await page.route(
+      (url) => url.pathname === "/api/wall/just-in" && url.searchParams.get("sort") === "popular",
+      (route: Route) => route.fulfill({ status: 503, json: { error: { code: "try_again", message: "" } } }),
+    );
+    await pickKind(page, "Problems");
+    await held.asked;
+    await sortButton(page, "Popular").click();
+    held.release();
+    await expect(failLine(page)).toBeVisible();
+    await expect(firstKindling(page), "Kindling shows Problems").toContainText(KINDLING[0]!.items[0]!.title);
+    await expect(topRow(page), "Just in keeps Problems").toHaveAttribute("data-row", `jin-${JUST_IN[0]!.id}`);
+    await expect(kindChip(page, "Problems")).toHaveAttribute("aria-checked", "true");
+    await expect(sortButton(page, "Newest")).toHaveAttribute("aria-pressed", "true");
+    await expect(sortButton(page, "Popular")).toHaveAttribute("aria-pressed", "false");
+    await expect(page).toHaveURL(/\/wall\?kind=problem$/);
+  });
+
+  test("BLD-D053 (4): two sorts pressed while Problems loads: the second wins, and the first is never asked for", async ({
+    page,
+  }, info) => {
+    test.skip(isPhone(info.project.name), "the desktop sort buttons");
+    await openWall(page);
+    await mockWall(page, "twelve");
+    const asked = justInAsked(page);
+    const held = await holdKindling(page, "ok");
+    await pickKind(page, "Problems");
+    await held.asked;
+    await sortButton(page, "Popular").click();
+    await sortButton(page, "Crew size").click();
+    held.release();
+    await expect(sortButton(page, "Crew size")).toHaveAttribute("aria-pressed", "true");
+    await expect(firstKindling(page), "Kindling shows Problems").toContainText(KINDLING[0]!.items[0]!.title);
+    await expect(page).toHaveURL(/\/wall\?kind=problem&sort=crew$/);
+    await expect.poll(() => asked.filter((q) => q.get("sort") === "crew").length).toBe(1);
+    expect(
+      asked.map((q) => q.get("sort")),
+      "Popular was never asked for",
+    ).not.toContain("popular");
+  });
+
+  test("BLD-D054, V-ACC.browse/3: Show 5 more pressed while Fixes loads waits for it, then shows ten fixes; Kindling follows", async ({
+    page,
+  }, info) => {
+    test.skip(isPhone(info.project.name), "the desktop pages five at a time");
+    await openWall(page);
+    await mockWall(page, "twelve");
+    await page.route(
+      (url) => url.pathname === "/api/wall/just-in" && url.searchParams.get("kind") === "fix",
+      (route: Route) => {
+        const q = new URL(route.request().url()).searchParams;
+        const [offset, limit] = [Number(q.get("offset") ?? 0), Number(q.get("limit") ?? 5)];
+        return route.fulfill({ json: justIn(FIXES, q.get("sort") ?? "newest", offset, limit, "fix") });
+      },
+    );
+    await pickProblems(page, false);
+    const held = await holdKindling(page, "ok", "fix", FIX_KINDLING);
+    await pickKind(page, "Fixes");
+    await held.asked;
+    await page.getByRole("button", { name: "Show 5 more", exact: true }).click();
+    held.release();
+    const title = FIX_KINDLING[0]!.items[0]!.title;
+    await expect(firstKindling(page), "Kindling follows Fixes").toContainText(title);
+    await expect(page.locator('.wl-jt [data-row^="jin-IDEA-2026-9003"]'), "ten fixes").toHaveCount(10);
+    await expect(page.locator(".wl-jt [data-row]"), "and nothing else").toHaveCount(10);
+    await expect(topRow(page)).toHaveAttribute("data-row", `jin-${FIXES[0]!.id}`);
+    await expect(kindChip(page, "Fixes")).toHaveAttribute("aria-checked", "true");
+    await expect(page).toHaveURL(/kind=fix/);
+    await expect(page).toHaveURL(/more=1/);
   });
 });
 
