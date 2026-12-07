@@ -6,7 +6,7 @@
   "date": "2026-11-16"
  },
  "generated": "2026-12-07",
- "last_delta": "D-0002",
+ "last_delta": "D-0003",
  "modules": [
   {
    "id": "P-DECISIONS",
@@ -50,8 +50,8 @@
    "id": "P-GAPS",
    "title": "Everything the canvas leaves open or does not draw",
    "file": "00-overview/GAPS.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "none",
    "source_sha": null,
    "depends_on": [],
@@ -60,7 +60,7 @@
     "P-GAPS.notdrawn",
     "P-GAPS.open"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0003"
   },
   {
    "id": "P-PRODUCT",
@@ -704,6 +704,7 @@
     "S-06",
     "S-06B",
     "S-08",
+    "S-09",
     "S-R2",
     "S-R3",
     "P-DECISIONS",
@@ -2137,8 +2138,8 @@
    "id": "S-09",
    "title": "A colleague's idea",
    "file": "04-screens/S-09.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "reference/prototype/Idea.dc.html",
    "source_sha": "f9eaa3898e115a1d",
    "depends_on": [
@@ -2146,6 +2147,7 @@
     "C-TRACK",
     "C-PILL",
     "C-AVATAR",
+    "C-FILE",
     "C-SHEET-TEAMUP",
     "L-TEAMUP"
    ],
@@ -2175,7 +2177,7 @@
     "S-09.rules",
     "S-09.states"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0003"
   },
   {
    "id": "S-H2",
@@ -3621,7 +3623,7 @@
    "id": "V-ACC",
    "title": "Acceptance tests",
    "file": "07-validation/V-ACC.md",
-   "rev": 3,
+   "rev": 4,
    "status": "changed",
    "source": "reference/prototype/Handoff.dc.html",
    "source_sha": "e0334143c46807a2",
@@ -3659,7 +3661,7 @@
     "V-ACC.track",
     "V-ACC.visual"
    ],
-   "last_delta": "D-0002"
+   "last_delta": "D-0003"
   },
   {
    "id": "V-FIELDS",
