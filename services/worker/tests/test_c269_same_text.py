@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import itertools
 import random
+import re
 import time
 
 import pytest
@@ -178,6 +179,43 @@ def test_bld_c269_a_name_is_found_where_value_places_finds_it_in_made_up_texts()
         text = "".join(rnd.choice(words) + rnd.choice(gaps) for _ in range(rnd.randint(1, 14)))
         value = " ".join(rnd.choice(words) for _ in range(rnd.randint(1, 3)))
         assert detect._Words(text).places(value) == detect.value_places(text, value), (text, value)
+
+
+def test_bld_c269_the_names_beside_the_places_are_those_names_near_gives() -> None:
+    """`_Near`, which reads each sentence once, against `names_near` in made-up texts: titles and initials before a name,
+    sentence ends of every kind, and places that run into a name or across a sentence end."""
+    rnd = random.Random(2690)
+    words = [
+        "Sunita",
+        "Joshi",
+        "Dr.",
+        "Mr",
+        "A.",
+        "K.",
+        "called",
+        "folio",
+        "x",
+        "।",
+        "Ravi",
+        "Verma",
+        "?",
+        "wait",
+    ]
+    gaps = [" ", "  ", ". ", "\n", "! ", ", ", "। "]
+    for _ in range(3000):
+        text = "".join(rnd.choice(words) + rnd.choice(gaps) for _ in range(rnd.randint(1, 16)))
+        spans = [m.span() for m in re.finditer(r"\S+(?: \S+)?", text) if rnd.random() < 0.4]
+        places = []
+        for _ in range(rnd.randint(1, 4)):
+            a = rnd.randrange(len(text))
+            b = min(len(text), a + rnd.randint(1, 20))
+            places.append(detect.Found(a, b, "name", text[a:b], "patterns"))
+        want = {(f.start, f.end) for f in detect.names_near(text, spans, places)}
+        assert {(f.start, f.end) for f in detect._Near(text, spans).beside(places)} == want, (
+            text,
+            spans,
+            places,
+        )
 
 
 def test_bld_c269_a_sheet_of_20000_customers_each_said_twice_is_read_in_a_few_seconds() -> None:

@@ -678,19 +678,78 @@ class _Words:
         return out
 
 
+class _Near:
+    """The names of a text by the sentences they reach, for `names_near` against the places found in each round of
+    `_said_again`. Each name is given once: one beside a place is hidden from then on. Reading every name of the text again
+    in every round took two minutes for a sheet of 3,000 rows that each name the row before (BLD-C269, lane A)."""
+
+    def __init__(self, text: str, people: Iterable[tuple[int, int]]) -> None:
+        self.text = text
+        spans, self.reach = _reach(text, people)
+        self.ends = [e for _, e in spans]
+        self.by: dict[int, list[int]] = {}
+        for i, (_, _, a, b) in enumerate(self.reach):
+            for k in range(a, b + 1):
+                self.by.setdefault(k, []).append(i)
+        self.given: set[int] = set()
+        self.read: set[int] = set()  # the sentences read
+
+    def beside(self, places: Iterable[Found]) -> list[Found]:
+        """The names `names_near` gives for `places` that were not given before: every name that reaches the sentence where a
+        place starts, and a name that runs into one in another sentence. A sentence is read once: after that, every name
+        that reaches it is given."""
+        out: list[Found] = []
+
+        def give(i: int) -> None:
+            if i not in self.given:
+                self.given.add(i)
+                s, e, _, _ = self.reach[i]
+                out.append(Found(s, e, "name", self.text[s:e], "patterns"))
+
+        for p in places:
+            first, last = bisect_right(self.ends, p.start), bisect_right(self.ends, p.end - 1)
+            if first not in self.read:
+                self.read.add(first)
+                for i in self.by.get(first, ()):
+                    give(i)
+            for k in range(first + 1, last + 1):
+                for i in self.by.get(k, ()):
+                    if p.start < self.reach[i][1] and self.reach[i][0] < p.end:
+                        give(i)
+        return out
+
+
 def _said_again(
     text: str,
     chosen: list[Found],
     people: Callable[[], list[tuple[int, int]]],
     others: Callable[[], list[tuple[int, int]]] = list,
 ) -> list[Found]:
-    """`chosen`, and a name the rules hide in it wherever this text says it again, as whole words in any case, with the full
-    names inside it (`names_in`); then the names beside those places, and theirs, until nothing more is found. The person's
-    next save looks for each of them everywhere in the text, because the text hides it then (`core.known_values`): a save
-    gives at once what the next one gives (BLD-C269). Never over a mask (`value_places`), and never in a colleague's or a
-    client's name, `others` (`theirs`): of a place that runs into one, only the rest, as the name model cuts it."""
+    """`chosen` (in text order, none running into another), and a name the rules hide in it wherever this text says it again,
+    as whole words in any case, with the full names inside it (`names_in`); then the names beside those places, and theirs,
+    until nothing more is found. The person's next save looks for each of them everywhere in the text, because the text
+    hides it then (`core.known_values`): a save gives at once what the next one gives (BLD-C269). Never over a mask
+    (`value_places`), and never in a colleague's or a client's name, `others` (`theirs`): of a place that runs into one,
+    only the rest, as the name model cuts it. What a round adds runs into nothing found before it, so the finds stay in
+    text order as they are, and each round looks only at what it adds."""
+    from pii.detect import meeting
+
+    order = list(chosen)
+    starts = [f.start for f in order]
+
+    def met(fs: Iterable[Found]) -> list[Found]:
+        """Those of `order` that run into any of `fs`."""
+        out: dict[Found, None] = {}
+        for f in fs:
+            i = bisect_left(starts, f.end)
+            while i > 0 and order[i - 1].end > f.start:
+                i -= 1
+                out[order[i]] = None
+        return list(out)
+
     words: _Words | None = None
-    kept: list[Found] | None = None
+    near: _Near | None = None
+    theirs_at: Callable[[int, int], list[Found]] | None = None
     searched: set[str] = set()
     new = chosen
     while True:
@@ -707,20 +766,25 @@ def _said_again(
                     searched.add(plain(value))
                     values[value] = (f.kind, f.found_by)
         if words is None or not values:
-            return chosen
+            return order
         found = [
             Found(s, e, kind, text[s:e], by)
             for value, (kind, by) in values.items()
             for s, e in words.places(value)
         ]
-        kept = kept if kept is not None else [Found(a, b, "name", text[a:b], "patterns") for a, b in others()]
-        places = _outside(text, found, [*chosen, *kept])
-        near = _outside(text, names_near(text, people(), places), [*chosen, *places])
-        had = set(chosen)
-        new = [f for f in non_overlapping([*places, *near]) if f not in had]
+        if theirs_at is None:
+            theirs_at = meeting([Found(a, b, "name", text[a:b], "patterns") for a, b in others()])
+        theirs = [t for f in found for t in theirs_at(f.start, f.end)]
+        places = _outside(text, found, [*met(found), *dict.fromkeys(theirs)])
+        near = near or _Near(text, people())
+        beside = near.beside(places)
+        new = non_overlapping([*places, *_outside(text, beside, [*met(beside), *places])])
         if not new:
-            return chosen
-        chosen = non_overlapping([*chosen, *new])
+            return order
+        for f in new:
+            i = bisect_left(starts, f.start)
+            starts.insert(i, f.start)
+            order.insert(i, f)
 
 
 # ---- offsets: the browser counts UTF-16 code units, Python counts code points ------------------------------
@@ -873,24 +937,41 @@ def sentences(text: str) -> list[tuple[int, int]]:
     return out
 
 
+def _reach(
+    text: str, people: Iterable[tuple[int, int]]
+) -> tuple[list[tuple[int, int]], list[tuple[int, int, int, int]]]:
+    """The sentences of `text`, one after the other from its start to its end; and each name's place, with the first and the
+    last of them that the name reaches (`names_near`)."""
+    spans = sentences(text)
+    out: list[tuple[int, int, int, int]] = []
+    for s, e in people:
+        lead = _LEAD.search(text, max(0, s - _LEAD_REACH), s)
+        first = lead.start() if lead else s
+        out.append(
+            (
+                s,
+                e,
+                bisect_right(spans, first, key=lambda span: span[1]),
+                bisect_left(spans, e, key=lambda span: span[0]) - 1,
+            )
+        )
+    return spans, out
+
+
 def names_near(text: str, people: Iterable[tuple[int, int]], others: list[Found]) -> list[Found]:
     """A name hides only when it shares a sentence with another hidden detail (L-HIDE.detect default). BLD-C256: the
     name's sentence is every sentence its span touches ("A. K. Sharma" starts in "A."), and reaches back over the
     titles and initials just before it ("Folio … belongs to Dr. Ramesh Verma"). Both only ever hide more."""
     from pii.detect import meeting
 
-    spans = sentences(text)  # one after the other, from the text's start to its end
     starts = sorted(o.start for o in others)
     run_into = meeting(others)
-    out: list[Found] = []
-    for s, e in people:
-        lead = _LEAD.search(text, max(0, s - _LEAD_REACH), s)
-        first = lead.start() if lead else s
-        lo = spans[bisect_right(spans, first, key=lambda span: span[1])][0]
-        hi = spans[bisect_left(spans, e, key=lambda span: span[0]) - 1][1]
-        if bisect_left(starts, lo) < bisect_left(starts, hi) or run_into(s, e):
-            out.append(Found(s, e, "name", text[s:e], "patterns"))
-    return out
+    spans, reach = _reach(text, people)
+    return [
+        Found(s, e, "name", text[s:e], "patterns")
+        for s, e, a, b in reach
+        if bisect_left(starts, spans[a][0]) < bisect_left(starts, spans[b][1]) or run_into(s, e)
+    ]
 
 
 def people_in(conn: Conn | None, text: str, d: Any = None) -> list[tuple[int, int]]:
