@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from array import array
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
@@ -409,12 +410,14 @@ def mask_in(text: str, value: str, masked: str | None = None, kind: str = "name"
 
 def known_finds(text: str, known: Mapping[str, tuple[str, str]]) -> list[Found]:
     """Every place a value already hidden on this idea appears again, as whole words in any case. `known`: value ->
-    (kind, found_by). Each find carries the characters as written there."""
+    (kind, found_by). Each find carries the characters as written there. The text is read once, and each value looked for
+    only where it can start (`_Words`): a sheet saved again holds every name and number of its first save (BLD-C289)."""
+    if not known:
+        return []
+    words = _Words(text)
     out: list[Found] = []
-    may_be = quick_look(text)  # a sheet can hold thousands of names, and few of them are in any one text
     for value, (kind, found_by) in known.items():
-        if may_be(value):
-            out.extend(Found(s, e, kind, text[s:e], found_by) for s, e in value_places(text, value))
+        out.extend(Found(s, e, kind, text[s:e], found_by) for s, e in words.places(value))
     return out
 
 
@@ -635,18 +638,86 @@ def _words() -> re.Pattern[str]:
     return re.compile(f"{word_char()}+")
 
 
-class _Words:
-    """The words of a text, each as `plain` reads it, with where it starts. A sheet of customers holds thousands of names,
-    most of them once: how often each word comes tells which name may come again, and a name is looked for only where its
-    first word stands. Searching the whole sheet for each name took minutes (BLD-C269)."""
+_NO_GAP = re.compile(r"[^\s-]+")  # what `value_pattern` allows no gap inside: a long number's characters
+
+
+class _Read:
+    """A text read once, as typed or with its digits as 0-9 (`fold_digits`, BLD-F119), so that each value is looked for
+    only where it can start: a value that starts with a word where a word of the same `plain` form stands, and a long number
+    where its characters stand with the gaps between them taken out, as `value_pattern` allows any (BLD-C289). The places
+    are `_places`', which searched the whole text for each value: a sheet of 5,000 rows, a name and a phone in each, took
+    16 s to read again, the phones 12 s of it."""
 
     def __init__(self, text: str) -> None:
         self.text = text
         self.at: dict[str, list[int]] = {}
         for m in _words().finditer(text):
             self.at.setdefault(plain(m.group()), []).append(m.start())
-        self.masks = _mask_spans(text)
+        self.masks = list(_mask_spans(text))
         self.mask_starts = [s for s, _ in self.masks]
+        self._bare: tuple[str, array[int]] | None = None
+
+    def _numbers(self, number: str) -> list[int]:
+        """Where `number` starts, read with no gaps."""
+        if self._bare is None:
+            chars, at = [], array("q")
+            for m in _NO_GAP.finditer(self.text):
+                chars.append(m.group())
+                at.extend(range(m.start(), m.end()))
+            self._bare = "".join(chars), at
+        bare, at = self._bare
+        out, i = [], bare.find(number)
+        while i >= 0:
+            out.append(at[i])
+            i = bare.find(number, i + 1)
+        return out
+
+    def places(self, value: str) -> list[tuple[int, int]]:
+        """`_places(text, value, skip_masks=True)`. As `_matches` does, the search goes on from the end of each place it
+        takes, also one a mask then leaves out. A value is matched only where it can start, so that a short text on an idea
+        that hides a whole sheet builds no pattern for the values it cannot hold (`_body` keeps 4,096)."""
+        if not self.text:
+            return []
+        number = _long_number(value)
+        if number is not None:
+            starts = self._numbers(number)
+        elif (first := _words().match(value)) is not None:
+            starts = self.at.get(plain(first.group()), [])
+        else:  # it starts with no word ("(Asha)"): searched for over the whole text, as before
+            return _places(self.text, value, skip_masks=True)
+        rx = _body(value) if starts else None
+        if rx is None:
+            return []
+        word_at, out, end = _word_at(), [], 0
+        for s in starts:
+            if s < end:
+                continue
+            m = rx.match(self.text, s)
+            if m is None or (number is None and word_at(self.text, m.end())):
+                continue  # a word goes on after it: passed over, as `_matches` does
+            end = m.end()
+            i = bisect_left(self.mask_starts, end) - 1
+            if i >= 0 and self.masks[i][1] > s:
+                continue
+            if number is not None and _in_a_longer_one(self.text, s, end, value, self.masks):
+                continue
+            out.append((s, end))
+        return out
+
+
+class _Words:
+    """The words of a text, each as `plain` reads it, with where it starts. A sheet of customers holds thousands of names,
+    most of them once: how often each word comes tells which name may come again, and a name is looked for only where its
+    first word stands. Searching the whole sheet for each name took minutes (BLD-C269). The next save looks for every value
+    the idea hides in the same way, numbers too (`known_finds`, BLD-C289)."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.typed = _Read(text)
+        self.at = self.typed.at
+        folded = fold_digits(text)  # once: a text in an Indian script is read again whole to fold its digits
+        self._folded_text = text if folded == text else folded
+        self._folded: _Read | None = None
 
     def of(self, value: str) -> list[str]:
         return [plain(w) for w in _words().findall(value)]
@@ -656,26 +727,24 @@ class _Words:
         words = self.of(value)
         return bool(words) and all(len(self.at.get(w, ())) > 1 for w in words)
 
+    def _read(self, text: str) -> _Read:
+        if text is self.text:
+            return self.typed
+        if self._folded is None:
+            self._folded = _Read(text)
+        return self._folded
+
     def places(self, value: str) -> list[tuple[int, int]]:
-        """`value_places` of the text: the same places, for a value that starts with a word and has no digit. Otherwise
-        `value_places` itself, as for a number in any script."""
-        first = _words().match(value)
-        rx = _body(value) if first is not None and not any(ch.isdigit() for ch in value) else None
-        if first is None or rx is None or _long_number(value) is not None:
-            return value_places(self.text, value)
-        word_at, out, end = _word_at(), [], 0
-        for s in self.at.get(plain(first.group()), ()):
-            if s < end:
-                continue
-            m = rx.match(self.text, s)
-            if m is None or word_at(self.text, m.end()):
-                continue  # a word goes on after it: passed over, as `_matches` does
-            i = bisect_left(self.mask_starts, m.end()) - 1
-            if i >= 0 and self.masks[i][1] > s:
-                continue
-            out.append(m.span())
-            end = m.end()
-        return out
+        """`value_places` of the text, for any value: the same places, read with its digits as 0-9 and then as typed, the
+        second only when it is another reading."""
+        folded = fold_digits(value)
+        ways = [(self._folded_text, folded)]
+        if self._folded_text is not self.text or folded != value:
+            ways.append((self.text, value))
+        places: list[tuple[int, int]] = []
+        for t, v in ways:
+            places += [(s, e) for s, e in self._read(t).places(v) if all(e <= a or s >= b for a, b in places)]
+        return sorted(places)
 
 
 class _Near:
