@@ -34,14 +34,14 @@ def db(db: Any) -> Iterator[Any]:
 
 
 def _add(db: Any, idea: dict[str, Any], by: dict[str, str], name: str, *, purpose: str, minute: int,
-         entry: str | None = None) -> str:  # fmt: skip
+         entry: str | None = None, answer: str | None = None) -> str:  # fmt: skip
     """One checked file, as the checks leave it, written directly `minute` minutes after the idea was shared."""
     att = F._next_id(db)
     db.execute(
         "INSERT INTO attachments (id, idea_uuid, uploaded_by_code, uploaded_by_user, name, mime, bytes, store_key, "
-        "state, kind, file_state, checks, purpose, conversation_entry_id, created_at) "
-        "VALUES (%s, %s, %s, %s, %s, 'application/pdf', 2048, %s, 'clean', 'file', 'checked', %s, %s, %s, %s)",
-        (att, idea["id"], by["code"], by["id"], name, f"clean/{att}", Jsonb({}), purpose, entry,
+        "state, kind, file_state, checks, purpose, conversation_entry_id, answer_id, created_at) "
+        "VALUES (%s, %s, %s, %s, %s, 'application/pdf', 2048, %s, 'clean', 'file', 'checked', %s, %s, %s, %s, %s)",
+        (att, idea["id"], by["code"], by["id"], name, f"clean/{att}", Jsonb({}), purpose, entry, answer,
          idea["shared_at"] + dt.timedelta(minutes=minute)),
     )  # fmt: skip
     return att
@@ -49,8 +49,8 @@ def _add(db: Any, idea: dict[str, Any], by: dict[str, str], name: str, *, purpos
 
 @pytest.fixture
 def world(db: Any) -> dict[str, Any]:
-    """Nandini's idea with one checked file of its own and one checked file in its conversation; Vikram on its crew;
-    Lakshmi on the review desk."""
+    """Nandini's idea with one checked file of its own, one in its conversation and one on her answer to the review
+    desk's question; Vikram on its crew; Lakshmi on the review desk, who asked."""
     nandini = fx.person(db, "Nandini Rao")
     vikram = fx.person(db, "Vikram Shetty", city="Bengaluru")
     lakshmi = fx.person(db, "Lakshmi Narayan", roles=(("reviewer", None),))
@@ -66,7 +66,18 @@ def world(db: Any) -> dict[str, Any]:
     talk = _add(
         db, idea, nandini, "counter-queue-photo-notes.pdf", purpose="conversation", minute=2, entry=str(entry)
     )
-    return {"idea": idea, "nandini": nandini, "vikram": vikram, "lakshmi": lakshmi, "own": own, "talk": talk}
+    set_id = fx.question_set(db, idea, lakshmi, ("evidence",), fx.at(17, 12, 0))
+    fx.answer_all(db, set_id, nandini, fx.at(17, 15, 0))
+    answer = db.execute(
+        "SELECT a.id FROM answers a JOIN questions q ON q.id = a.question_id WHERE q.set_id = %s", (set_id,)
+    ).fetchone()["id"]
+    answered = _add(
+        db, idea, nandini, "kyc-form-sample-masked.pdf", purpose="idea", minute=3, answer=str(answer)
+    )
+    return {
+        "idea": idea, "nandini": nandini, "vikram": vikram, "lakshmi": lakshmi,
+        "own": own, "talk": talk, "answered": answered,
+    }  # fmt: skip
 
 
 def _close(db: Any, idea: dict[str, Any], status: str) -> None:
@@ -141,3 +152,18 @@ def test_bld_f126_s09_gives_the_crew_of_a_closed_idea_no_files(
     assert "files" not in v["page"]
     page = json.dumps(v, default=str)
     assert w["own"] not in page and "kyc-retype-tally-week-46.pdf" not in page
+
+
+# Withdrawn is left out: an idea can be withdrawn only before the review desk opens it (withdraw.py), so before any
+# question, and an answer's file never sits on a withdrawn idea.
+@pytest.mark.parametrize("status", ("not_picked", "merged"))
+def test_bld_f126_an_answer_s_file_keeps_opening_for_the_crew_as_s08_lists_it(
+    db: Any, world: dict[str, Any], status: str
+) -> None:
+    # S-08 lists an answer's checked files to the crew (convo/reads.py `_answer_files`, DEC-129), and the conversation
+    # stays open to them on these, so its View keeps opening (lane B's review of a6e3018a, lane E's W-626)
+    w = world
+    view = f"/api/files/{w['answered']}/view"
+    assert F.get_item(db, w["answered"], w["vikram"]["id"])["view_url"] == view
+    _close(db, w["idea"], status)
+    assert F.get_item(db, w["answered"], w["vikram"]["id"])["view_url"] == view
