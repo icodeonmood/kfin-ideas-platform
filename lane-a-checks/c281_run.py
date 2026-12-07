@@ -41,6 +41,15 @@ for a, b in zip(pick(BOTH, 200), pick(BOTH, 200), strict=True):
 for g, b, s in zip(pick(G1, 150), pick(BOTH, 150), pick(S1, 150), strict=True):
     names.append(("made", "given + both + surname", f"{cap(g)} {cap(b)} {cap(s)}"))
 CB = sorted(CORE_BOTH)  # the core tables' both-table words: the only ones `known` (core=True) can change
+# Made-up first names that are in neither table (the demo's gap: "Vaidehi" unknown, "Ramaswamy" in both): only those not found are kept.
+ODD = [w for w in "Vaidehi Zorawar Ilakkiya Thenmozhi Yazhini Inbaraj Mahizh Nivedha Pavithran Agilan Nilavan Ezhil Iniyan Kuzhali Mugilan Tamizh Vennila Aadhira Charvi Dakshayani Eshwari Gargi Hamsa Ishwarya Keerthana Madhumitha Oviya Pranitha Rasika Tharani Ujwala Yamuna Zenobia Bhuvanesh Chirag Devansh Eklavya Falgun Girish Hridaan Ivaan Jivitesh Kushagra Lakshit Mayank Nakul Ojas Parth Rudransh Shaurya Tanmay Utkarsh Vihaan Yuvraj Zayan Aarohi Bhavna Chhavi Drishti Ekta Gauri Himani Ira Jhanvi Kavya Lipika Mahika Navya Ojasvi Prisha Riya Saanvi Tvisha Urvi Vanya Yashvi Zara".split() if w.lower() not in given and w.lower() not in surnames]
+print(json.dumps(["odd first names", len(ODD)]), flush=True)
+for o, b in zip([ODD[i % len(ODD)] for i in range(300)], pick(BOTH, 300), strict=True):
+    names.append(("made", "unknown + both", f"{o} {cap(b)}"))
+for b, o in zip(pick(BOTH, 200), [ODD[(i * 7) % len(ODD)] for i in range(200)], strict=True):
+    names.append(("made", "both + unknown", f"{cap(b)} {o}"))
+for o in [ODD[(i * 3) % len(ODD)] for i in range(100)]:
+    names.append(("made", "unknown + core both", f"{o} {cap(rnd.choice(CB))}"))
 for g in pick(G1, 100):
     names.append(("made", "given + core both", f"{cap(g)} {cap(rnd.choice(CB))}"))
 for s in pick(S1, 100):
