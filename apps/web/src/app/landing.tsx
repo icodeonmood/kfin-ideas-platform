@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Fragment, type CSSProperties, type ReactNode } from "react";
 
-import { SparkMark } from "@/components/spark-mark";
+import { Logo } from "@/components/logo";
 import { landingOnes, reviewDays } from "@/server/landing";
 
 import { LandingMotion, TiltMark } from "./landing-motion";
@@ -27,20 +27,10 @@ export const SHARE_HREF = "/sign-in?signing=1&to=%2Fshare";
 
 const HEADLINE = "Every fix starts with someone who noticed.";
 
-function Ring() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" focusable="false">
-      <circle cx="9" cy="9" r="6.5" fill="none" stroke="currentColor" strokeWidth="2.5" />
-    </svg>
-  );
-}
-
-function Slash() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" focusable="false">
-      <path d="M4 16 14 2" stroke="#F46835" strokeWidth="4" strokeLinecap="round" />
-    </svg>
-  );
+/** A legend key: a part of the logo's mark, cut for this legend alone and keyed by colour (L3, DEC-172). */
+function Key({ part }: { part: "problem" | "share" | "fix" }) {
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={`/brand/key-${part}.svg`} alt="" width={24} height={24} />;
 }
 
 function PlusCross() {
@@ -90,8 +80,7 @@ export async function Landing() {
 
       <header className="ld-wrap ld-top">
         <Link href="/" className="ld-brand">
-          <SparkMark height={26} />
-          1% Club
+          <Logo height={24} label="1% Club" />
         </Link>
         <nav className="ld-tnav ld-desk" aria-label="On this page">
           <a href="#how">How it works</a>
@@ -136,14 +125,14 @@ export async function Landing() {
             <TiltMark />
             <figcaption className="ld-key">
               <span className="ld-k">
-                <Ring />A problem someone noticed
+                <Key part="problem" />A problem someone noticed
               </span>
               <span className="ld-k">
-                <Slash />
+                <Key part="share" />
                 Sharing it: the 1%
               </span>
               <span className="ld-k">
-                <Ring />
+                <Key part="fix" />
                 The fix a team builds
               </span>
             </figcaption>

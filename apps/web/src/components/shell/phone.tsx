@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import { SparkMark } from "@/components/spark-mark";
+import { Logo } from "@/components/logo";
 import type { NavItem } from "@/lib/rbac";
 import type { ShellData } from "@/server/shell";
 
@@ -72,8 +72,7 @@ export function PhoneTop({
   return (
     <div className="ptop">
       <Link href={homeHref} className="ptop-brand" aria-label="1% Club, Home">
-        <SparkMark height={26} />
-        <span aria-hidden="true">1% Club</span>
+        <Logo height={22} />
       </Link>
       <AccountMenu data={data} items={account} placement="down" />
     </div>
