@@ -124,7 +124,9 @@ def test_bld_f126_once_the_idea_closes_the_sharer_and_the_desk_still_open_it(
         assert F.get_item(db, w["own"], w[who]["id"])["view_url"] == f"/api/files/{w['own']}/view", who
 
 
-@pytest.mark.parametrize("status", CLOSED)
+# Withdrawn is left out: a withdrawn idea closes its conversation's files to the crew too (DEC-171, BLD-F127,
+# `test_bld_f127_withdrawn_closed_to_crew_db.py`).
+@pytest.mark.parametrize("status", ("not_picked", "merged"))
 def test_bld_f126_a_conversation_file_keeps_its_rights_for_the_crew(
     db: Any, world: dict[str, Any], status: str
 ) -> None:
