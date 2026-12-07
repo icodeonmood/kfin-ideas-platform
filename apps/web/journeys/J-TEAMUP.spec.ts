@@ -665,23 +665,21 @@ function filedIdea(from: string): { idea: string; title: string } {
   return { idea: filed.idea, title: filed.title };
 }
 
-/** Check it's Proof: "Attach files" (C-FILE.uploader), then the picker, as J-RECOVER attaches. */
+/**
+ * Check it's Proof: "Attach files" (C-FILE.uploader) opens the drop area, then its "browse" opens the picker. The button
+ * toggles the area and the area stays open once a file is in, so a second file is added from the open area.
+ */
 async function attachOnProof(page: Page, name: string, text: string): Promise<void> {
+  const attach = page.getByRole("button", { name: "Attach files" });
+  if ((await attach.getAttribute("aria-expanded")) !== "true") await attach.click();
+  await expect(attach).toHaveAttribute("aria-expanded", "true");
   const picker = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "Attach files" }).click();
-  const browse = page
+  await page
     .getByRole("button", { name: /\bbrowse\b/i })
     .or(page.getByText(/^browse$/i))
-    .first();
-  const opened = await Promise.race([
-    picker,
-    browse.waitFor({ timeout: 10_000 }).then(
-      () => null,
-      () => null,
-    ),
-  ]);
-  if (!opened) await browse.click();
-  await (opened ?? (await picker)).setFiles({ name, mimeType: "application/pdf", buffer: pdfWith(text) });
+    .first()
+    .click();
+  await (await picker).setFiles({ name, mimeType: "application/pdf", buffer: pdfWith(text) });
 }
 
 /** S-09's "Attached" section (BLD-F125): its heading, and the list under it. */
