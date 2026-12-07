@@ -1,123 +1,72 @@
-# CI for kfin-ideas-platform. The Makefile is the contract; this file only calls it, so the same gates can
-# move to KFin's own CI (GitLab, Azure DevOps) unchanged when IT provides the internal repo (BLD-026).
-# Synthetic data only. No secrets are needed: LLM_MODE=fake, EMBEDDINGS_MODE=hash, OIDC_MODE=mock.
+# Lane A's read again, on lane C's merge for T76 (throwaway branch a/c278-time-2, never landed): BLD-C278 merged with main
+# (e2e16ee2) against main 2a635a44, on one runner. Pure Python in the worker's own environment: no database, no stack, no key.
+# Made-up names from the tables only. The same three reads as runs 47691250070 and before, with the new SHAs.
 name: ci
 
-# Every code push to main and every pull request runs the full gates (DEC-093, BLD-159); a newer push cancels the
-# run still going for the same branch, and pushes that change only docs skip it. Also by hand (Run workflow).
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["docs/**", "*.md"]  # docs and top-level notes only; seed and agent Markdown still run it
-  pull_request:
-    paths-ignore: ["docs/**", "*.md"]  # docs and top-level notes only; seed and agent Markdown still run it
   workflow_dispatch:
 
 concurrency:
-  # On main every commit gets its own check, so a new push never cancels the one already running (BLD-A184:
-  # 5 of 25 main runs were cancelled on 16 Nov). Other branches keep only their latest run.
-  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OLD: "2a635a44400391352b8e9b433d7324c77c6195d7"   # main: r9.1, trains 71 to 74b, F126, A269 (C279, C287 included)
+  C278: "e2e16ee2ab0b4406868161942f6e50b918a77592"  # c/sheet-again-1, merged with main for T76
 
 jobs:
-  # The journey suite is a gate too (BLD-A230; the Thu 19 Nov 14:00 gates in SHIP_PLAN_1PC.md, added from 09:30 at
-  # lane G's ask): every run off main walks every journey (apps/web/journeys) on its own runner, beside the gates,
-  # with no retries. On main the suite runs from journeys.yml's own push trigger instead, and lane G reads those runs.
   journeys:
-    if: github.ref != 'refs/heads/main'
+    if: false
     uses: ./.github/workflows/journeys.yml
 
-  gates:
+  timings:
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    env:
-      # BLD-A244: make test and make e2e also write JUnit XML here; uploaded below as the go/no-go CI report.
-      TEST_RESULTS: ${{ github.workspace }}/test-results
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.9.27"
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
-
-      - name: Install dependencies
-        # BLD-A262: usually about a minute; the slowest that passed took 10 min 48 s. A download that hangs fails here.
-        timeout-minutes: 15
+      - name: The two builds, one environment (their dependencies are the same)
         run: |
-          cd services/worker && uv sync --frozen
-          # BLD-G012: Chromium's deps come from Ubuntu's archive; the runner's packages.microsoft.com source can 403 and fail apt-get update.
-          { grep -ls packages.microsoft.com /etc/apt/sources.list.d/* || true; } | xargs -r sudo rm -fv
-          cd ../../apps/web && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
+          for b in OLD C278; do git worktree add -q "$RUNNER_TEMP/$b" "${!b}"; echo "$b $(git -C "$RUNNER_TEMP/$b" rev-parse HEAD)"; done
+          for b in C278; do
+            git diff --quiet "$OLD" "${!b}" -- services/worker/pyproject.toml services/worker/uv.lock && echo "$b: the same dependencies as main" || { echo "$b: other dependencies"; exit 1; }
+          done
+          cd "$RUNNER_TEMP/C278/services/worker" && uv sync --frozen
+          echo "PY=$RUNNER_TEMP/C278/services/worker/.venv/bin/python" >> "$GITHUB_ENV"
+          echo "TABS=$RUNNER_TEMP/C278/services/worker/pii/names" >> "$GITHUB_ENV"
+          echo "processors: $(nproc)"
 
-      - name: Lint (ruff, mypy, eslint, prettier, tsc, OKF validator, no model SDK outside the gateway, log scrubber)
-        run: make lint
-
-      - name: Start the local stack (AT-B1-01)
-        # The worker runs as the runner's user so it and the host-side seed share ./.data (Linux keeps file owners).
+      - name: "C278: the same sheet again, every name carried (carried_cpu.py): main, then C278"
+        if: ${{ !cancelled() }}
         run: |
-          make .env
-          printf 'WORKER_UID=%s\nWORKER_GID=%s\n' "$(id -u)" "$(id -g)" >> .env
-          make up
+          for b in OLD C278; do echo "== $b"; "$PY" lane-a-checks/carried_cpu.py "$RUNNER_TEMP/$b/services/worker" "$TABS"; done
 
-      - name: Seed the company repo
-        run: make seed
-
-      - name: Unit and integration tests (B1 acceptance tests)
-        run: make test
-
-      - name: End-to-end and accessibility (axe)
-        run: make e2e
-
-      - name: Golden sets
-        run: make eval
-
-      - name: Container logs carry no idea text or personal data
-        id: logcheck
-        if: always()
+      - name: "C278: a sheet the assistant named, placed and placed again (place_cpu.py): main, then C278"
+        if: ${{ !cancelled() }}
         run: |
-          docker compose -f infra/docker-compose.yml --project-directory . --env-file .env \
-            logs --no-color --no-log-prefix worker web > container.log
-          cd services/worker && uv run --frozen python ../../scripts/ci/check_logs.py ../../container.log
+          for b in OLD C278; do echo "== $b"; "$PY" lane-a-checks/place_cpu.py "$RUNNER_TEMP/$b/services/worker" "$TABS" 1000 5000 20000; done
 
-      # The CI report for the go/no-go (ARCHITECTURE §9.3, "Every B1-B7 acceptance test passes"; BLD-A244): the JUnit
-      # XML of the Python, web unit and end-to-end tests, and the golden-set reports, on every run, pass or fail. Test
-      # names and synthetic data only (non-negotiable 11); no container log goes in it.
-      - name: Keep the test results (the go/no-go CI report)
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-results
-          path: |
-            test-results/
-            eval/reports/*.json
-          retention-days: 30
-          if-no-files-found: warn
-
-      # BLD-A263: Playwright keeps a trace and the page's text for every try that failed, also when the retry passed and
-      # the run ends green. Nothing is uploaded when every first try passed. Made-up data only (non-negotiable 11).
-      - name: Keep the traces of browser tests that failed a try
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: e2e-failed-tries
-          path: apps/web/test-results/
-          retention-days: 7
-          if-no-files-found: ignore
-
-      # IDs-only logs (non-negotiable 3, checked just above), kept for a week so a failure can be diagnosed
-      # after the run (BLD-A171). Never a log the check just refused: artifacts are readable by anyone who can
-      # read the repo.
-      - name: Keep the container logs of a failed run
-        if: failure() && steps.logcheck.outcome == 'success'
-        uses: actions/upload-artifact@v4
-        with:
-          name: container-logs
-          path: container.log
-          retention-days: 7
-          if-no-files-found: ignore
+      - name: "C278: the same finds in 12,000 made-up texts (same_finds.py), main against C278"
+        if: ${{ !cancelled() }}
+        run: |
+          for b in OLD C278; do
+            "$PY" lane-a-checks/same_finds.py "$RUNNER_TEMP/$b/services/worker" "$TABS" 10180 12000 > "$RUNNER_TEMP/finds-$b.jsonl"
+            echo "$b: $(wc -l < "$RUNNER_TEMP/finds-$b.jsonl") texts read"
+          done
+          # Lines that are not a text's finds (a log line the name model writes once, with its own time) are listed, then left out.
+          for b in OLD C278; do echo "$b, lines that are not finds:"; grep -v '^\[' "$RUNNER_TEMP/finds-$b.jsonl" | cut -c1-160 || true
+            grep '^\[' "$RUNNER_TEMP/finds-$b.jsonl" > "$RUNNER_TEMP/only-$b.jsonl"; echo "$b: $(wc -l < "$RUNNER_TEMP/only-$b.jsonl") texts' finds"; done
+          # A read that raised is printed as its error's name: both builds raising alike would compare equal, so count them.
+          for b in OLD C278; do "$PY" -c 'import json,sys; rows=[json.loads(l) for l in open(sys.argv[1])]; bad=sum(1 for r in rows if r[4] and isinstance(r[4][0], str)); print(sys.argv[2]+": "+str(len(rows))+" rows, "+str(bad)+" raised, "+str(sum(len(r[4]) for r in rows if not (r[4] and isinstance(r[4][0], str))))+" finds")' "$RUNNER_TEMP/only-$b.jsonl" "$b"; done
+          if cmp -s "$RUNNER_TEMP/only-OLD.jsonl" "$RUNNER_TEMP/only-C278.jsonl"; then echo "SAME FINDS in every text"; else
+            echo "DIFFERENT FINDS in $(diff "$RUNNER_TEMP/only-OLD.jsonl" "$RUNNER_TEMP/only-C278.jsonl" | grep -c '^<') texts; the first five, as main and as C278:"
+            diff "$RUNNER_TEMP/only-OLD.jsonl" "$RUNNER_TEMP/only-C278.jsonl" | grep -E '^[<>]' | head -10 | cut -c1-600; exit 1; fi
