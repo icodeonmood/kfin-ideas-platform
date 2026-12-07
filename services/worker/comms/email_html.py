@@ -6,9 +6,10 @@ One HTML document per message, built from tables 600 px wide with inline styles 
 - a dark version through `prefers-color-scheme`, plus the `[data-ogsc]`/`[data-ogsb]` selectors Outlook.com
   uses when it darkens a message;
 - OFFER's look (DEC-101, values from lane D's boards): ink on a warm paper ground, a white card with a hairline
-  border, an ink header with the Spark mark as a hosted PNG (never SVG: most mail apps drop it), one bulletproof
-  black button, ink links (standalone ones end in an arrow), the One's number on a dark panel with the tier as a
-  filled dash, and a footer band with "1% Club", "1% spark. 99% sweat." and "A KFintech programme";
+  border, a header with the 1% Club logo, the Balance Mark lock-up (DEC-172), as a hosted PNG (never SVG: most
+  mail apps drop it) and no name typed beside it, one bulletproof black button, ink links (standalone ones end
+  in an arrow), the One's number on a dark panel with the tier as a filled dash, and a footer band with
+  "1% Club", "1% spark. 99% sweat." and "A KFintech programme";
 - Inter where the mail app has it, else Arial (no web fonts are loaded).
 
 Template values never become markup: the template is first rendered with a placeholder for each value, the
@@ -33,8 +34,8 @@ TAGLINE = "1% spark. 99% sweat."
 ENDORSEMENT = "A KFintech programme"
 FONT = "Inter, Arial, Helvetica, sans-serif"
 HEAD_FONT = "'Inter Tight', Inter, Arial, sans-serif"
-MARK_FILE = "brand/email-mark-ink@2x.png"  # 44 x 53, shown at 22 x 26, on paper
-MARK_FILE_DARK = "brand/email-mark-white@2x.png"  # the same mark for mail apps in dark mode
+MARK_FILE = "brand/email-logo-on-paper@2x.png"  # 164 x 48, shown at 82 x 24, on its own paper tile (DEC-172)
+MARK_FILE_DARK = "brand/email-logo-on-dark@2x.png"  # the supplied lock-up for mail apps in dark mode
 
 # The two palettes (OFFER, DEC-101). Light is inline (Outlook desktop); dark arrives through the style block, or
 # inline for previews and snapshots. Text pairs meet WCAG AA (tests/test_email_html.py computes them): ink on
@@ -290,16 +291,18 @@ _DARK_CSS = (
 
 
 def _marks(base: str, theme: Theme) -> str:
-    """The Spark mark: ink zeros on paper, white zeros in dark mode. In "auto" both are sent and the style block
-    shows one; the dark one sits in a non-Outlook comment, since Outlook desktop has no dark mode and may ignore
-    `display:none` on an image. The ink PNG carries its own paper ground, so a mail app that darkens the page
-    without telling the email (Gmail) still shows the mark, on a small paper tile."""
+    """The 1% Club logo (DEC-172): the lock-up on paper, the supplied on-dark lock-up in dark mode. Its alt text
+    is the name, since nothing types it beside the logo. In "auto" both are sent and the style block shows one;
+    the dark one sits in a non-Outlook comment, since Outlook desktop has no dark mode and may ignore
+    `display:none` on an image. The light PNG carries its own paper ground (scripts/brand/email_logo_tile.py),
+    so a mail app that darkens the page without telling the email (Gmail) still shows the logo, on a small
+    paper tile."""
     root = base.rstrip("/")
 
     def img(file: str, cls: str, extra: str = "") -> str:
         src = html.escape(f"{root}/{file}", quote=True)
         return (
-            f'<img class="{cls}" src="{src}" width="22" height="26" alt="" '
+            f'<img class="{cls}" src="{src}" width="82" height="24" alt="1% Club" '
             f'style="display:block;border:0;{extra}">'
         )
 
@@ -331,12 +334,10 @@ def shell(subject: str, inner: list[str], base: str, theme: Theme = "auto") -> s
         f'style="background:{colours["page"]};"><tr><td align="center" style="padding:24px 12px;">'
         '<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" '
         'style="width:100%;max-width:600px;">'
-        # Header: ink on paper, no band (DEC-101).
+        # Header: the logo on paper, no band (DEC-101); the lock-up carries the name (DEC-172).
         '<tr><td style="padding:4px 4px 18px;">'
         '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
-        f'<td style="padding-right:10px;">{_marks(base, theme)}</td>'
-        f'<td class="em-text" style="font-family:{HEAD_FONT};font-size:19px;line-height:26px;font-weight:600;'
-        f'letter-spacing:-0.03em;color:{colours["text"]};">1% Club</td></tr></table></td></tr>'
+        f"<td>{_marks(base, theme)}</td></tr></table></td></tr>"
         f'<tr><td class="em-card" style="background:{colours["card"]};border:1px solid {colours["border"]};'
         'border-radius:16px;padding:32px 32px 16px;">'
         f'<h1 class="em-text" style="margin:0 0 20px;font-family:{HEAD_FONT};font-size:28px;line-height:34px;'

@@ -1,4 +1,4 @@
-import { SparkMark } from "@/components/spark-mark";
+import { Logo, LOGO_MIN_HEIGHT } from "@/components/logo";
 
 /**
  * C-AVATAR: a disc with two initials. Sizes 44 (bars), 36 (sidebar foot, phone top row), 32 (crew faces) and 28 (tight
@@ -25,19 +25,21 @@ export function Avatar({
   tier?: number | null;
   /** The person's name, when nothing beside the avatar says it. */
   name?: string;
-  /** A message from the 1% Club itself: the mark in place of initials (C-AVATAR.crew/3). */
+  /** A message from the 1% Club itself: the logo's symbol in place of initials (C-AVATAR.crew/3, DEC-172). */
   system?: boolean;
   className?: string;
 }) {
   const ringClass =
     tier && tier >= 1 && tier <= 7 ? `av-ring av-t${tier}` : ring === "neutral" ? "av-ring" : "";
   const label = name ? { role: "img", "aria-label": name } : { "aria-hidden": true as const };
+  // The logo's symbol on the ink disc: half the disc, never under its smallest size (DEC-172).
+  const markHeight = Math.max(LOGO_MIN_HEIGHT.symbol, Math.round(size * 0.5));
   return (
     <span
       className={["av", `av-${size}`, ringClass, system ? "av-sys" : "", className].filter(Boolean).join(" ")}
       {...label}
     >
-      {system ? <SparkMark height={Math.round(size * 0.5)} /> : initials}
+      {system ? <Logo lockup="symbol" tone="on-dark" height={markHeight} /> : initials}
     </span>
   );
 }

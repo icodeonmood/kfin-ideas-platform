@@ -353,53 +353,12 @@ main > .entry {
   color: var(--white);
 }
 
-.entry-spark {
-  width: auto;
-  height: clamp(160px, 26vw, 300px);
-}
-
 .entry-tagline {
   margin: 0;
   font-family: var(--font-display);
   font-weight: 500;
   font-size: clamp(22px, 2.6vw, 32px);
   letter-spacing: -0.025em;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .entry-spark .mark-zero {
-    animation: entry-fade 700ms var(--ease-out) both;
-  }
-
-  .entry-spark .mark-spark {
-    transform-box: fill-box;
-    transform-origin: 0% 100%;
-    animation: entry-rise 900ms var(--ease-out) 250ms both;
-  }
-
-  .entry-spark .mark-ember {
-    animation: entry-ember 500ms var(--ease-out) 950ms both;
-  }
-}
-
-@keyframes entry-fade {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes entry-rise {
-  from {
-    opacity: 0;
-    transform: scale(0.04);
-  }
-}
-
-@keyframes entry-ember {
-  from {
-    opacity: 0;
-    transform: translate(-8px, 12px);
-  }
 }
 
 @media (max-width: 48rem) {
@@ -415,10 +374,6 @@ main > .entry {
   .entry-mark {
     order: -1;
     justify-items: start;
-  }
-
-  .entry-spark {
-    height: 120px;
   }
 }
 
@@ -1801,10 +1756,11 @@ main > .one-dashboard {
   gap: var(--space-4);
 }
 
+/* The lock-up on Zed, the line under it (DEC-172) */
 .sky-lockup {
   margin: 0;
-  display: flex;
-  align-items: center;
+  display: grid;
+  justify-items: start;
   gap: 10px;
 }
 
