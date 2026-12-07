@@ -211,9 +211,9 @@ def test_l_hide_rules_7_bld_c235_bld_f097_the_desks_hide_masks_the_note_the_reas
     page = submit_edit.page(db, cast["lead"]["idea_id"], cast["ravi"]["id"], now=f.at(14, 12))
     assert not ids & {str(h["id"]) for h in page["hidden"]}
 
-    # the desk's audit counts the three texts among the other copies
+    # the desk's audit counts the three texts among the other copies, in the row the sweep writes after it (BLD-C267)
     after = db.execute(
-        "SELECT after FROM audit_log WHERE action = 'hide.desk_hidden' AND entity = %s ORDER BY id DESC LIMIT 1",
+        "SELECT after FROM audit_log WHERE action = 'hide.desk_swept' AND entity = %s ORDER BY id DESC LIMIT 1",
         (f"idea:{w['lead']}",),
     ).fetchone()["after"]
     assert after["other_copies"] >= 3
@@ -237,9 +237,10 @@ def test_l_hide_rules_7_bld_c235_the_value_is_in_no_log_line_and_no_audit_row(
     ).fetchone()["n"]
     assert hits == 0
     assert helpers.tables_containing(db, name) == [] and helpers.tables_containing(db, name.upper()) == []
-    assert db.execute(
-        "SELECT count(*) AS n FROM audit_log WHERE action = 'hide.desk_hidden' AND entity = %s", (f"idea:{w['lead']}",)
-    ).fetchone()["n"] == 1  # fmt: skip
+    for action in ("hide.desk_hidden", "hide.desk_swept"):  # one of each per press (BLD-C267)
+        assert db.execute(
+            "SELECT count(*) AS n FROM audit_log WHERE action = %s AND entity = %s", (action, f"idea:{w['lead']}")
+        ).fetchone()["n"] == 1, action  # fmt: skip
 
 
 def test_l_hide_rules_7_bld_c235_sweeping_twice_adds_no_row_and_keeps_the_masked_texts(

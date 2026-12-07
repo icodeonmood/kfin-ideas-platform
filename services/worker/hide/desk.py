@@ -1023,20 +1023,30 @@ def desk_hide(
             text, write = _plain_text(conn, idea_uuid, source_kind, source_id)
             start, end = _range(text, start, end, units, selected)
             row, value = _hide_plain(conn, idea_uuid, source_kind, source_id, text, start, end, write)
-        swept = _sweep(conn, idea_uuid, value, str(row["kind"]))
-        # A name its owner had shown is hidden again, and with it what the gatekeeper quoted from it (BLD-C277).
-        again = [v for a in agreed_names(conn, idea_uuid) if a.hidden_id not in quoted for v in a.values]
-        copies = swept.copies + sweep_agreed(conn, idea_uuid, again)
         hid = str(row["id"])
         notified = _notify_sharer(conn, idea, by)
+        # Before the sweep: its `hide.desk_hidden` row makes the desk's 'reviewer' rows on this idea the desk's
+        # (`BY_DESK`), and the sweep reads them, also on the idea's first press (lane B, 7 Dec; BLD-C267).
         audit(
             conn,
             by,
             "hide.desk_hidden",
             idea_uuid,
             {"hidden_id": hid, "kind": row["kind"], "source": source_kind, "source_id": source_id,
-             "other_copies": copies, "rehidden": swept.rehidden, "sharer_notified": notified},
+             "sharer_notified": notified},
         )  # fmt: skip
+        swept = _sweep(conn, idea_uuid, value, str(row["kind"]))
+        # A name its owner had shown is hidden again, and with it what the gatekeeper quoted from it (BLD-C277).
+        again = [v for a in agreed_names(conn, idea_uuid) if a.hidden_id not in quoted for v in a.values]
+        copies = swept.copies + sweep_agreed(conn, idea_uuid, again)
+        # The audit log is append-only, so what the sweep did is a row of its own, after it.
+        audit(
+            conn,
+            by,
+            "hide.desk_swept",
+            idea_uuid,
+            {"hidden_id": hid, "other_copies": copies, "rehidden": swept.rehidden},
+        )
     log.info("hide.desk_hidden", idea_id=idea_uuid, hidden_id=hid, other_copies=copies)
     return detail_view(row)
 
