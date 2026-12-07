@@ -630,6 +630,163 @@ def _with_carried(
     return sorted(chosen, key=lambda f: f.start)
 
 
+@lru_cache(maxsize=1)
+def _words() -> re.Pattern[str]:
+    return re.compile(f"{word_char()}+")
+
+
+class _Words:
+    """The words of a text, each as `plain` reads it, with where it starts. A sheet of customers holds thousands of names,
+    most of them once: how often each word comes tells which name may come again, and a name is looked for only where its
+    first word stands. Searching the whole sheet for each name took minutes (BLD-C269)."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.at: dict[str, list[int]] = {}
+        for m in _words().finditer(text):
+            self.at.setdefault(plain(m.group()), []).append(m.start())
+        self.masks = _mask_spans(text)
+        self.mask_starts = [s for s, _ in self.masks]
+
+    def of(self, value: str) -> list[str]:
+        return [plain(w) for w in _words().findall(value)]
+
+    def again(self, value: str) -> bool:
+        """Whether `value` may stand in the text twice or more: each of its words does."""
+        words = self.of(value)
+        return bool(words) and all(len(self.at.get(w, ())) > 1 for w in words)
+
+    def places(self, value: str) -> list[tuple[int, int]]:
+        """`value_places` of the text: the same places, for a value that starts with a word and has no digit. Otherwise
+        `value_places` itself, as for a number in any script."""
+        first = _words().match(value)
+        rx = _body(value) if first is not None and not any(ch.isdigit() for ch in value) else None
+        if first is None or rx is None or _long_number(value) is not None:
+            return value_places(self.text, value)
+        word_at, out, end = _word_at(), [], 0
+        for s in self.at.get(plain(first.group()), ()):
+            if s < end:
+                continue
+            m = rx.match(self.text, s)
+            if m is None or word_at(self.text, m.end()):
+                continue  # a word goes on after it: passed over, as `_matches` does
+            i = bisect_left(self.mask_starts, m.end()) - 1
+            if i >= 0 and self.masks[i][1] > s:
+                continue
+            out.append(m.span())
+            end = m.end()
+        return out
+
+
+class _Near:
+    """The names of a text by the sentences they reach, for `names_near` against the places found in each round of
+    `_said_again`. Each name is given once: one beside a place is hidden from then on. Reading every name of the text again
+    in every round took two minutes for a sheet of 3,000 rows that each name the row before (BLD-C269, lane A)."""
+
+    def __init__(self, text: str, people: Iterable[tuple[int, int]]) -> None:
+        self.text = text
+        spans, self.reach = _reach(text, people)
+        self.ends = [e for _, e in spans]
+        self.by: dict[int, list[int]] = {}
+        for i, (_, _, a, b) in enumerate(self.reach):
+            for k in range(a, b + 1):
+                self.by.setdefault(k, []).append(i)
+        self.given: set[int] = set()
+        self.read: set[int] = set()  # the sentences read
+
+    def beside(self, places: Iterable[Found]) -> list[Found]:
+        """The names `names_near` gives for `places` that were not given before: every name that reaches the sentence where a
+        place starts, and a name that runs into one in another sentence. A sentence is read once: after that, every name
+        that reaches it is given."""
+        out: list[Found] = []
+
+        def give(i: int) -> None:
+            if i not in self.given:
+                self.given.add(i)
+                s, e, _, _ = self.reach[i]
+                out.append(Found(s, e, "name", self.text[s:e], "patterns"))
+
+        for p in places:
+            first, last = bisect_right(self.ends, p.start), bisect_right(self.ends, p.end - 1)
+            if first not in self.read:
+                self.read.add(first)
+                for i in self.by.get(first, ()):
+                    give(i)
+            for k in range(first + 1, last + 1):
+                for i in self.by.get(k, ()):
+                    if p.start < self.reach[i][1] and self.reach[i][0] < p.end:
+                        give(i)
+        return out
+
+
+def _said_again(
+    text: str,
+    chosen: list[Found],
+    people: Callable[[], list[tuple[int, int]]],
+    others: Callable[[], list[tuple[int, int]]] = list,
+) -> list[Found]:
+    """`chosen` (in text order, none running into another), and a name the rules hide in it wherever this text says it again,
+    as whole words in any case, with the full names inside it (`names_in`); then the names beside those places, and theirs,
+    until nothing more is found. The person's next save looks for each of them everywhere in the text, because the text
+    hides it then (`core.known_values`): a save gives at once what the next one gives (BLD-C269). Never over a mask
+    (`value_places`), and never in a colleague's or a client's name, `others` (`theirs`): of a place that runs into one,
+    only the rest, as the name model cuts it. What a round adds runs into nothing found before it, so the finds stay in
+    text order as they are, and each round looks only at what it adds."""
+    from pii.detect import meeting
+
+    order = list(chosen)
+    starts = [f.start for f in order]
+
+    def met(fs: Iterable[Found]) -> list[Found]:
+        """Those of `order` that run into any of `fs`."""
+        out: dict[Found, None] = {}
+        for f in fs:
+            i = bisect_left(starts, f.end)
+            while i > 0 and order[i - 1].end > f.start:
+                i -= 1
+                out[order[i]] = None
+        return list(out)
+
+    words: _Words | None = None
+    near: _Near | None = None
+    theirs_at: Callable[[int, int], list[Found]] | None = None
+    searched: set[str] = set()
+    new = chosen
+    while True:
+        values: dict[str, tuple[str, str]] = {}
+        for f in new:
+            if f.kind != "name" or f.found_by != "patterns" or f.carried:
+                continue
+            words = words or _Words(text)
+            if not any(len(words.at.get(w, ())) > 1 for w in words.of(f.value)):
+                continue
+            # A full name inside it has two words or more, and is not the whole of it (`names_in`).
+            for value in (f.value, *(names_in(f.value) if len(words.of(f.value)) > 2 else [])):
+                if plain(value) not in searched and words.again(value):
+                    searched.add(plain(value))
+                    values[value] = (f.kind, f.found_by)
+        if words is None or not values:
+            return order
+        found = [
+            Found(s, e, kind, text[s:e], by)
+            for value, (kind, by) in values.items()
+            for s, e in words.places(value)
+        ]
+        if theirs_at is None:
+            theirs_at = meeting([Found(a, b, "name", text[a:b], "patterns") for a, b in others()])
+        theirs = [t for f in found for t in theirs_at(f.start, f.end)]
+        places = _outside(text, found, [*met(found), *dict.fromkeys(theirs)])
+        near = near or _Near(text, people())
+        beside = near.beside(places)
+        new = non_overlapping([*places, *_outside(text, beside, [*met(beside), *places])])
+        if not new:
+            return order
+        for f in new:
+            i = bisect_left(starts, f.start)
+            starts.insert(i, f.start)
+            order.insert(i, f)
+
+
 # ---- offsets: the browser counts UTF-16 code units, Python counts code points ------------------------------
 
 
@@ -780,24 +937,41 @@ def sentences(text: str) -> list[tuple[int, int]]:
     return out
 
 
+def _reach(
+    text: str, people: Iterable[tuple[int, int]]
+) -> tuple[list[tuple[int, int]], list[tuple[int, int, int, int]]]:
+    """The sentences of `text`, one after the other from its start to its end; and each name's place, with the first and the
+    last of them that the name reaches (`names_near`)."""
+    spans = sentences(text)
+    out: list[tuple[int, int, int, int]] = []
+    for s, e in people:
+        lead = _LEAD.search(text, max(0, s - _LEAD_REACH), s)
+        first = lead.start() if lead else s
+        out.append(
+            (
+                s,
+                e,
+                bisect_right(spans, first, key=lambda span: span[1]),
+                bisect_left(spans, e, key=lambda span: span[0]) - 1,
+            )
+        )
+    return spans, out
+
+
 def names_near(text: str, people: Iterable[tuple[int, int]], others: list[Found]) -> list[Found]:
     """A name hides only when it shares a sentence with another hidden detail (L-HIDE.detect default). BLD-C256: the
     name's sentence is every sentence its span touches ("A. K. Sharma" starts in "A."), and reaches back over the
     titles and initials just before it ("Folio … belongs to Dr. Ramesh Verma"). Both only ever hide more."""
     from pii.detect import meeting
 
-    spans = sentences(text)  # one after the other, from the text's start to its end
     starts = sorted(o.start for o in others)
     run_into = meeting(others)
-    out: list[Found] = []
-    for s, e in people:
-        lead = _LEAD.search(text, max(0, s - _LEAD_REACH), s)
-        first = lead.start() if lead else s
-        lo = spans[bisect_right(spans, first, key=lambda span: span[1])][0]
-        hi = spans[bisect_left(spans, e, key=lambda span: span[0]) - 1][1]
-        if bisect_left(starts, lo) < bisect_left(starts, hi) or run_into(s, e):
-            out.append(Found(s, e, "name", text[s:e], "patterns"))
-    return out
+    spans, reach = _reach(text, people)
+    return [
+        Found(s, e, "name", text[s:e], "patterns")
+        for s, e, a, b in reach
+        if bisect_left(starts, spans[a][0]) < bisect_left(starts, spans[b][1]) or run_into(s, e)
+    ]
 
 
 def people_in(conn: Conn | None, text: str, d: Any = None) -> list[tuple[int, int]]:
@@ -826,6 +1000,18 @@ def people_in(conn: Conn | None, text: str, d: Any = None) -> list[tuple[int, in
         else:
             out.append((s, e))
     return out
+
+
+def theirs(conn: Conn | None, text: str, d: Any = None) -> list[tuple[int, int]]:
+    """Spans of a colleague's or a client's name in `text`, as the directory reads them for `pii.detect.detect`. The name model
+    never reads them as a customer's, so neither does a name said again: "Aditya Birla" of "Aditya Birla Sun Life" is the
+    client's, beside a customer named "Aditya Birla" (BLD-C276, BLD-C269)."""
+    from pii.detect import Directory, directory
+
+    if d is None:
+        d = directory(conn) if conn is not None else Directory().compile()
+    spans = [m.span() for m in d._name_re.finditer(text)] if d._name_re is not None else []
+    return spans + [m.span() for rx, _ in d._client_res for m in rx.finditer(text)]
 
 
 def first_names(conn: Conn | None, text: str) -> list[tuple[int, int]]:
@@ -975,6 +1161,7 @@ def find(
         # A find that lost to a better one is still a detail for the names in its sentence.
         near = _outside(text, names_near(text, everyone(), chosen + found), whole)
         chosen = non_overlapping(whole + _with_names(text, [f for f in chosen if f not in as_found], near))
+        chosen = _said_again(text, chosen, everyone, lambda: theirs(conn, text, directory))
     places = carried_finds(text, carried or {})  # never over a mask (`value_places`)
     places += [m for m in masks if m.kind == "name"]  # as a carried name: hides only a name in our tables
     if places:
