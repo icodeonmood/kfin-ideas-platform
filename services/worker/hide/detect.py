@@ -19,7 +19,7 @@ from __future__ import annotations
 import hashlib
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Container, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cache, lru_cache
 from pathlib import Path
@@ -574,11 +574,16 @@ def _left_words(f: Found, over: list[Found]) -> list[Found]:
 
 
 def _with_carried(
-    text: str, chosen: list[Found], places: list[Found], people: Callable[[], list[tuple[int, int]]]
+    text: str,
+    chosen: list[Found],
+    places: list[Found],
+    people: Callable[[], list[tuple[int, int]]],
+    apart: Callable[[list[Found]], list[Found]] = list,
 ) -> list[Found]:
     """`chosen` (what is found without carrying) and the carried places. A place found anyway stays as it was found. One
     the rules found a piece of ("Kiran" of "Kiran raxqzv") is hidden whole, and counts as found here. Where the assistant or
-    the desk found a piece, theirs stays and the rest is hidden beside it, a name word by word."""
+    the desk found a piece, theirs stays and the rest is hidden beside it, a name word by word. `apart`: what `find` leaves
+    out of a colleague's or a client's name, for the names each round looks for again."""
     from pii.detect import meeting
 
     grown: set[Found] = set()  # they can reach into the next sentence, and to the name in it
@@ -624,8 +629,10 @@ def _with_carried(
         searched |= {f.value for f in known}
         again = {n for f in beside for n in (f.value, *names_in(f.value))} - values.keys()
         values |= {f.value: (f.kind, f.found_by) for f in beside}
-        places = carried_finds(
-            text, {n: (f.kind, f.found_by) for f in near + beside for n in names_in(f.value)} | values
+        places = apart(
+            carried_finds(
+                text, {n: (f.kind, f.found_by) for f in near + beside for n in names_in(f.value)} | values
+            )
         )
     return sorted(chosen, key=lambda f: f.start)
 
@@ -1130,12 +1137,17 @@ def find(
     gate: Iterable[Found] = (),
     carried: Mapping[str, tuple[str, str]] | None = None,
     masked: bool = False,
+    everywhere: Iterable[str] = (),
 ) -> list[Found]:
     """Everything to hide in `text`, non-overlapping, in text order. Nothing is stored. `gate`: gatekeeper finds the
     caller already has (`hide_into` asks the model before it takes the idea's lock). `known`: values hidden wherever they
     stand, which count as a detail for the names beside them. `carried`: what the person hid in their other texts on the
     idea (BLD-C265), added to everything found without it. `masked`: the text may be a copy that is masked already, with no
-    words behind it to read; a mask in it is left as it is and counts as a detail for the names beside it."""
+    words behind it to read; a mask in it is left as it is and counts as a detail for the names beside it.
+
+    A known or carried name that only the rules found is not looked for in a colleague's or a client's name (`theirs`), as a
+    name said again is not (BLD-C269, part 2). `everywhere`: values someone chose to hide (`core.chosen_values`), looked for
+    there too, as the sweeps hide them."""
     from pii.detect import meeting
 
     masks = _masks_in(text) if masked else []
@@ -1147,7 +1159,12 @@ def find(
             place for s, e in people_in(conn, text, directory) for place in _clear_of(text, s, e, over(s, e))
         ]
 
-    found = known_finds(text, known or {}) + pattern_finds(text) + list(gate)
+    @cache
+    def others() -> list[tuple[int, int]]:
+        return theirs(conn, text, directory)
+
+    apart = _apart(text, others, {plain(v) for v in everywhere})
+    found = apart(known_finds(text, known or {})) + pattern_finds(text) + list(gate)
     if gatekeeper and conn is not None and scope is not None:
         found += gatekeeper_finds(conn, text, scope).finds
     # A number found over a mask is hidden, as without `masked`: the dots were typed before it.
@@ -1161,9 +1178,35 @@ def find(
         # A find that lost to a better one is still a detail for the names in its sentence.
         near = _outside(text, names_near(text, everyone(), chosen + found), whole)
         chosen = non_overlapping(whole + _with_names(text, [f for f in chosen if f not in as_found], near))
-        chosen = _said_again(text, chosen, everyone, lambda: theirs(conn, text, directory))
-    places = carried_finds(text, carried or {})  # never over a mask (`value_places`)
+        chosen = _said_again(text, chosen, everyone, others)
+    places = apart(carried_finds(text, carried or {}))  # never over a mask (`value_places`)
     places += [m for m in masks if m.kind == "name"]  # as a carried name: hides only a name in our tables
     if places:
-        chosen = _with_carried(text, chosen, places, everyone if names else list)
+        chosen = _with_carried(text, chosen, places, everyone if names else list, apart)
     return [f for f in chosen if f.found_by != MASK]
+
+
+def _apart(
+    text: str, others: Callable[[], list[tuple[int, int]]], keep: Container[str]
+) -> Callable[[list[Found]], list[Found]]:
+    """Of a list of places: a name only the rules found, and nobody chose to hide (`keep`, its `plain` form), is not taken in
+    a colleague's or a client's name (`others`); of one that runs into one, only the rest, as the name model cuts it. So the
+    next save, and a text the name is carried into, read those names as the first save does (BLD-C269, part 2)."""
+    from pii.detect import meeting
+
+    at: Callable[[int, int], list[Found]] | None = None
+
+    def apart(places: list[Found]) -> list[Found]:
+        nonlocal at
+        out: list[Found] = []
+        for f in places:
+            if f.kind != "name" or f.found_by != "patterns" or plain(f.value) in keep:
+                out.append(f)
+                continue
+            if at is None:
+                at = meeting([Found(a, b, "name", text[a:b], "patterns") for a, b in others()])
+            over = at(f.start, f.end)
+            out += _outside(text, [f], over) if over else [f]
+        return out
+
+    return apart

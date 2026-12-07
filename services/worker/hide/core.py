@@ -225,6 +225,32 @@ def known_values(
     return both | out
 
 
+# A value someone chose to hide: any row the desk stored (`BY_DESK` or not, a team-up text's included), and one hidden with
+# "Hide it" or carried as such a choice. Params: `idea`, `entity` (`idea:<uuid>`).
+_CHOSEN_SQL = """
+SELECT DISTINCT vault_tag, kind FROM hidden_details WHERE idea_uuid = %(idea)s AND vault_tag IS NOT NULL
+  AND state = 'hidden' AND (found_by = 'reviewer' OR id::text IN (
+    SELECT after->>'hidden_id' FROM audit_log WHERE entity = %(entity)s
+    AND (action = 'hide.rehidden' OR (action = 'hide.carried' AND after->>'chosen' = 'true'))))
+"""
+
+
+def chosen_values(conn: Conn, idea_uuid: str, agreed: Iterable[Agreed] = ()) -> tuple[str, ...]:
+    """The values `detect.find` looks for in a colleague's or a client's name too (`everywhere`), as the sweeps hide them
+    there (BLD-C264, BLD-C277, BLD-C287): what the desk hid, on this idea or another, also in a row stored before BLD-C267
+    that `known_values` reads as a find of the rules; what someone hid with "Hide it"; and the names both the rules and the
+    assistant found (`agreed`, DEC-163). With a name, the full names inside it, which "Hide it" hides too (`desk._sweep`).
+    Any other name the rules found is not looked for there (BLD-C269, part 2). Read from the vault; never leaves the
+    worker."""
+    out = [v for a in agreed for v in a.values]
+    rows = conn.execute(_CHOSEN_SQL, {"idea": idea_uuid, "entity": f"idea:{idea_uuid}"}).fetchall()
+    real = vault.mapping(conn, scope_for(idea_uuid)) if rows else {}
+    for r in rows:
+        value = real[str(r["vault_tag"])][1] if str(r["vault_tag"]) in real else ""
+        out += [value, *detect.names_in(value)] if value and r["kind"] == "name" else [value]
+    return tuple(v for v in dict.fromkeys(out) if v)
+
+
 # ---- what a person's other texts on the idea hide here (BLD-C265) --------------------------------------------
 
 
@@ -929,7 +955,14 @@ def _hide(
             for value in _old_names(conn, idea_uuid, text, source=source, source_id=source_id, before=before):
                 known.setdefault(value, ("name", "patterns"))
         found = read.find(
-            conn, text, scope=scope, known=known, gatekeeper=False, gate=gate.finds, carried=carried.values
+            conn,
+            text,
+            scope=scope,
+            known=known,
+            gatekeeper=False,
+            gate=gate.finds,
+            carried=carried.values,
+            everywhere=chosen_values(conn, idea_uuid, agreed),
         )
         if read is detect:  # a part shown only against the carrying (`carried_marks`) is left as it was
             unmarked = [d for d in before if str(d["id"]) not in marks]
@@ -1089,6 +1122,7 @@ class CopyReader:
     shows: dict[str, bool]  # value the message shows -> only against the carrying
     read: ModuleType = detect  # `hide.links` for the name of a file or a link
     names: bool = True  # whether a name is looked for beside a detail
+    everywhere: tuple[str, ...] = ()  # `chosen_values`
 
     def __call__(self, text: str) -> list[detect.Found]:
         """What to hide in `text`, which may be masked already; a mask in it stays as it is."""
@@ -1100,6 +1134,7 @@ class CopyReader:
             names=self.names,
             carried=self.carried.values,
             masked=True,
+            everywhere=self.everywhere,
         )
         return [f for f in found if not self._open(f)]
 
@@ -1136,7 +1171,7 @@ def copy_reader(
         if places and all(d["state"] == "shown" for d in places):
             shows[value] = all(str(d["id"]) in marks for d in places)
     known = known_values(conn, idea_uuid, agreed=others_agreed(agreed, by, shows))
-    return CopyReader(conn, known, carried, shows)
+    return CopyReader(conn, known, carried, shows, everywhere=chosen_values(conn, idea_uuid, agreed))
 
 
 def preview(
