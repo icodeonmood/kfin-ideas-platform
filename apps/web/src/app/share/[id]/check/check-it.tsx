@@ -232,7 +232,8 @@ export function CheckIt({
   /** Every change on its way or back, counted, so a read of the draft can tell that something newer happened while it
    * was out (as Tell it does, BLD-C260). */
   const changes = useRef(0);
-  /** "Hide it" was pressed and the draft has not been read since; and the details hidden again here (BLD-C264). */
+  /** "Hide it" or "Show it" was pressed and the draft has not been read since; and the details hidden again here
+   * (BLD-C264, BLD-C268). */
   const mustRead = useRef(false);
   const hidAgain = useRef(new Set<string>());
   const helperTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -254,7 +255,7 @@ export function CheckIt({
     setHelpers(saved);
   }, []);
 
-  /** After "Hide it": the words, the hidden list, the fix and the helper line as the server has them now. Nothing else on
+  /** After "Hide it" or "Show it": the words, the hidden list, the fix and the helper line as the server has them now. Nothing else on
    * the page moves, and what the person typed and the server does not have stays: a line being changed and the fix sheet
    * keep their own text, and so do the helpers while they are not saved. While a change is on its way its reply asks (`track`);
    * one that happened during the read makes it ask again, READ_TRIES at most. */
@@ -295,7 +296,7 @@ export function CheckIt({
         setSavedLabel(null);
         if (writes.current === 0) setSave("saved");
       } else if (writes.current === 0) setSave(navigator.onLine ? "saved" : "offline");
-      void readAgain(); // only when "Hide it" is still waiting for a read
+      void readAgain(); // only when "Hide it" or "Show it" is still waiting for a read
       look.changed(); // also when it failed: the server may have it, with only the answer lost
       return r;
     },
@@ -492,13 +493,18 @@ export function CheckIt({
   const updateHidden = (h: HiddenDetail) =>
     setDraft((d) => (d ? { ...d, hidden: d.hidden.map((x) => (x.id === h.id ? h : x)) } : d));
 
-  const showHidden = async (id: string, reason: ShowReason) => {
+  const showHidden = async (id: string, reason: ShowReason): Promise<boolean | string> => {
     const r = await track(api.showHidden(draftId, id, reason));
     if (r.ok && r.body) {
       hidAgain.current.delete(id);
       updateHidden(r.body);
+      // The server put the value back in its line, which may be the title, the fix or the helper line (BLD-C268).
+      mustRead.current = true;
+      void readAgain();
+      return true;
     }
-    return r.ok;
+    // 403 and 409: the server's words, under the tile ("The review desk hid this…", "This line has changed since…").
+    return (!r.ok && (r.status === 403 || r.status === 409) && r.error?.message) || false;
   };
 
   const hideAgain = async (id: string) => {

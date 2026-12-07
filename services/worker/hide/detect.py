@@ -19,7 +19,7 @@ from __future__ import annotations
 import hashlib
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cache, lru_cache
 from pathlib import Path
@@ -121,7 +121,13 @@ def mask(kind: str, value: str) -> str:
 
 def mask_tokens(text: str) -> list[tuple[int, int]]:
     """Where masks already sit in a masked copy."""
-    return [(m.start(), m.end()) for m in _MASK_TOKEN.finditer(text)]
+    return list(_mask_spans(text))
+
+
+@lru_cache(maxsize=4)
+def _mask_spans(text: str) -> tuple[tuple[int, int], ...]:
+    """`mask_tokens`, read once for a text that is searched for many values in a row (BLD-C278)."""
+    return tuple((m.start(), m.end()) for m in _MASK_TOKEN.finditer(text))
 
 
 def _masks_in(text: str) -> list[Found]:
@@ -303,18 +309,52 @@ def value_places(text: str, value: str, *, skip_masks: bool = True) -> list[tupl
     return sorted(places)
 
 
+@lru_cache(maxsize=1)
+def _word_at() -> Callable[[str, int], re.Match[str] | None]:
+    """Whether a word goes on at a place in a text: `word_char`, built once."""
+    return re.compile(word_char(), re.IGNORECASE).match
+
+
+@lru_cache(maxsize=4096)
+def _body(value: str) -> re.Pattern[str] | None:
+    """`value_pattern` without the look at the characters on either side of a word, for `_places`, which looks at them
+    itself (`_matches`). Each pattern held the class of every mark of the Indian scripts, and building it took nearly all the
+    time a long sheet saved again took to read (BLD-C278). A long number keeps its own pattern, whose edges are digits."""
+    words = value.split()
+    if not words or _long_number(value) is not None:
+        return value_pattern(value)
+    return re.compile(r"\s+".join(re.escape(w) for w in words), re.IGNORECASE)
+
+
+def _matches(rx: re.Pattern[str], text: str, *, edges: bool) -> Iterator[tuple[int, int]]:
+    """The places `rx.finditer` gives, and with `edges`, only those with no word going on before or after them, as
+    `value_pattern`'s look on either side gives them: a place with a word beside it is passed over, and the search goes on
+    from its next character."""
+    if not edges:
+        yield from (m.span() for m in rx.finditer(text))
+        return
+    word_at, at = _word_at(), 0
+    while (m := rx.search(text, at)) is not None:
+        start, end = m.span()
+        if (start and word_at(text, start - 1)) or word_at(text, end):
+            at = start + 1
+            continue
+        yield start, end
+        at = end
+
+
 def _places(text: str, value: str, *, skip_masks: bool) -> list[tuple[int, int]]:
-    rx = value_pattern(value)
+    rx = _body(value)
     if rx is None or not text:
         return []
     tokens = mask_tokens(text)
     masks = tokens if skip_masks else []
     long = _long_number(value) is not None
     return [
-        (m.start(), m.end())
-        for m in rx.finditer(text)
-        if all(m.end() <= a or m.start() >= b for a, b in masks)
-        and not (long and _in_a_longer_one(text, m.start(), m.end(), value, tokens))
+        (s, e)
+        for s, e in _matches(rx, text, edges=not long)
+        if all(e <= a or s >= b for a, b in masks)
+        and not (long and _in_a_longer_one(text, s, e, value, tokens))
     ]
 
 
