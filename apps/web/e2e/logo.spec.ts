@@ -178,22 +178,45 @@ test.describe("DELTA section 9: the logo where the Spark mark was", () => {
     await expectNoOldMark(page);
   });
 
-  test("L7: the tab icon is the supplied tile, and /favicon.ico answers", async ({ page, request }) => {
-    await page.goto("/");
+  test("L7: the tab icons are the supplied tile and favicon.ico, byte for byte", async ({
+    page,
+    request,
+  }) => {
+    await signIn(page, PERSONAS.contributor);
+    await page.goto("/home");
     const hrefs = await page
       .locator('link[rel~="icon"]')
       .evaluateAll((links) => links.map((l) => (l as HTMLLinkElement).href));
     expect(hrefs.length, "the page names a tab icon").toBeGreaterThan(0);
-    const tile = await (await request.get("/brand/favicon.svg")).text();
+    const tile = await (await page.request.get("/brand/favicon.svg")).text();
     expect(tile).toContain("<svg");
+    let svgSeen = false;
     for (const href of hrefs) {
-      const res = await request.get(href);
+      const res = await page.request.get(href, { maxRedirects: 0 });
       expect(res.status(), href).toBe(200);
-      if (res.headers()["content-type"]?.includes("svg")) expect(await res.text(), href).toBe(tile);
+      if (new URL(href).pathname.endsWith(".svg")) {
+        expect(res.headers()["content-type"], href).toContain("image/svg+xml");
+        expect(await res.text(), href).toBe(tile);
+        svgSeen = true;
+      }
     }
-    const ico = await request.get("/favicon.ico");
+    expect(svgSeen, "an SVG tab icon is named and compared").toBe(true);
+    // /favicon.ico is public (the proxy's matcher leaves it out), as browsers and tools ask for it (DELTA section 8, trap 4)
+    const ico = await request.get("/favicon.ico", { maxRedirects: 0 });
     expect(ico.status()).toBe(200);
-    expect(ico.headers()["content-type"]).toMatch(/icon/);
+    const supplied = await request.get("/brand/favicon.ico", { maxRedirects: 0 });
+    expect(supplied.status()).toBe(200);
+    expect((await ico.body()).equals(await supplied.body()), "favicon.ico is the supplied file").toBe(true);
+  });
+
+  test("L7, today's known limit: with no session, /icon.svg is sent to sign in, like every page", async ({
+    request,
+  }) => {
+    // The proxy covers /icon.svg (only /favicon.ico, /brand/ and Next's static files are left out), so a signed-out
+    // page's SVG tab icon is not served, while /favicon.ico is. Pinned here so that a change to it is seen (W-683).
+    const res = await request.get("/icon.svg", { maxRedirects: 0 });
+    expect(res.status()).toBe(307);
+    expect(res.headers()["location"]).toMatch(/\/sign-in/);
   });
 });
 
