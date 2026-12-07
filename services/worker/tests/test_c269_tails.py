@@ -1,11 +1,13 @@
 """BLD-C269, part 2, item 175 (L-HIDE.detect, DEC-103, non-negotiable 4; lane E's W-735, W-736; lane A's T2, runs 47905866741
-and 47907139859): from a customer's name of three words or more, the words after its first given name are looked for too,
-when they are two or more and the last is a surname we know. "Kumar Sharma" of "Ravi Kumar Sharma": our tables don't hold
+and 47907139859): from a customer's name of three words or more, the words after its last given name are looked for too,
+when they are two or more, with only spaces between them, and the last is a surname we know. "Kumar Sharma" of "Ravi Kumar Sharma": our tables don't hold
 "Kumar" as a given name, so to them it was no full name, and a text that said it alone stayed readable while the whole name
 was hidden. `names_in` already did this where the middle word is a given name ("Mohan Sharma" of "Ravi Mohan Sharma").
 
-One word alone is never looked for ("Joshi" of "Ms Sunita Joshi"): it stands in colleagues' and clients' names (lane A's
-T1). A colleague's name that ends the same way stays readable (limit (c), `theirs`).
+For one person's name the last given name is the first, as lane A measured T2; reading from the last one keeps a value
+that holds two people to the second one's words ("Ramesh Verma / Sunita Joshi" gives no "Verma / Sunita Joshi", pinned in
+test_c272_name_alone.py). One word alone is never looked for ("Joshi" of "Ms Sunita Joshi"): it stands in colleagues' and
+clients' names (lane A's T1). A colleague's name that ends the same way stays readable (limit (c), `theirs`).
 
 No database: `names_in` and `find` with the assistant off, as the server runs. Made-up values only (non-negotiable 11)."""
 
@@ -28,9 +30,7 @@ from tests.test_c269_same_text import PHONE, _hidden, _next_save
         ("रवि कुमार शर्मा", "कुमार शर्मा"),
     ],
 )
-def test_bld_c269_the_words_after_the_first_given_name_are_among_the_names_in_it(
-    name: str, tail: str
-) -> None:
+def test_bld_c269_the_words_after_the_last_given_name_are_among_the_names_in_it(name: str, tail: str) -> None:
     assert tail in detect.names_in(name)
 
 

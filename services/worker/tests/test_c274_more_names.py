@@ -364,7 +364,10 @@ def test_bld_c274_a_name_in_either_order_is_looked_for_inside_a_row_of_names(
 @pytest.mark.parametrize(
     ("value", "names"),
     [
-        ("Jaipur Ravi Kumar Sharma", ["Ravi Kumar Sharma"]),
+        (
+            "Jaipur Ravi Kumar Sharma",
+            ["Ravi Kumar Sharma", "Kumar Sharma"],
+        ),  # never "Ravi Kumar"; the tail is BLD-C269's
         ("Prasad Ravi Sharma", ["Ravi Sharma"]),  # "Prasad" is a first and a last name
         ("Jaipur Sunita, Joshi Asha", ["Joshi Asha"]),  # never across a comma
     ],

@@ -21,7 +21,7 @@ import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
-from functools import cache, lru_cache
+from functools import cache, lru_cache, partial
 from pathlib import Path
 from typing import Any
 
@@ -494,12 +494,32 @@ def _names_in_a_row(text: str) -> list[str]:
     return out
 
 
+def _tails(value: str) -> list[str]:
+    """The words after the last given name of a name, when they are two or more, with only spaces between them, and the last
+    is a surname we know: "Kumar Sharma" of "Ravi Kumar Sharma", "Devi Joshi" of "Sunita Devi Joshi". Our tables don't hold
+    "Kumar" or "Devi" as a given name, so to them it is no full name, and a text that says it alone is the same customer
+    (BLD-C269, part 2, item 175; lane E's W-736). From the last given name, so that a value that holds two people gives the
+    second one's ("Kumar Sharma" of "Sunita Joshi Asha Ravi Kumar Sharma"), never words of both ("Verma / Sunita Joshi");
+    where the words after it hold a given name, the name from that one on is `names_in`'s already ("Mohan Sharma"). One word
+    alone is not looked for: "Joshi" of "Ms Sunita Joshi" stands in colleagues' and clients' names (lane A's T1)."""
+    from pii.detect import _spaced
+
+    out: list[str] = []
+    for tokens, given, surnames in _table_words(value):
+        last = max((i for i, (_, _, w) in enumerate(tokens) if w in given), default=len(tokens))
+        tail = tokens[last + 1 :]
+        if len(tail) > 1 and tail[-1][2] in surnames and all(map(partial(_spaced, value), tail, tail[1:])):
+            out.append(value[tail[0][0] : tail[-1][1]])
+    return out
+
+
 def names_in(value: str, shown: Iterable[str] = ()) -> list[str]:
     """The full names inside a longer one the rules found. The name model reads "Jaipur Sunita Joshi 62…21" as one name, and
     the idea's other texts say "Sunita Joshi" (BLD-C272). They are looked for there beside the value itself, never "Jaipur"
     or a first name alone. "Asha Farhan Qureshi" can be two people, so the name from its last given name on is looked for as
-    well. So is the name the first tables read in it, which was the value before the others made it longer (BLD-C274). Not a
-    name inside one of `shown`, what the person shows: that one would be hidden in part."""
+    well. So is the name the first tables read in it, which was the value before the others made it longer (BLD-C274), and the
+    words after its last given name, when they are two or more (`_tails`, BLD-C269). Not a name inside one of `shown`, what the
+    person shows: that one would be hidden in part."""
     from pii.detect import _lexicon_people, _name_pairs, _stop_words
 
     places = {*_full_names(value)}
@@ -515,7 +535,7 @@ def names_in(value: str, shown: Iterable[str] = ()) -> list[str]:
         given_at = (at for said, given, _ in _table_words(name) for at, _, w in said[:-1] if w in given)
         last = name[max(given_at, default=0) :]
         names += [name, last] if in_name_tables(last) else [name]
-    names += _names_in_a_row(value)
+    names += _names_in_a_row(value) + _tails(value)
     keep = [(k, k.casefold()) for k in shown]
     return [
         n
