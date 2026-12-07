@@ -10,6 +10,8 @@ their sentence. It applies every rule each time, and runs once for each set of t
   (BLD-F121), and in the words about an idea that the assistant wrote (BLD-F120).
 - r9: what each person hid in their other texts on the idea (BLD-C265), and a message's stored English copy.
 - r9: a customer whose last name is also a client's short name (BLD-C276), and about 6,700 more names (BLD-C274).
+- r9.3: a word in both name tables, a given name and a surname, with the capitalised word before it and the one after
+  it (BLD-C281); and a name whose pieces the person shows is left shown, not hidden again whole (BLD-C271).
 
 How it runs:
 
@@ -65,8 +67,9 @@ DONE = "hide.names_backfilled"  # the audit row that says it has finished
 ACTOR = "system:hide"
 # The set of rules the pass applies. Change it whenever the rules in `hide/detect.py`, `pii/detect.py` or
 # `pii/patterns.yaml` come to find more: the pass then runs once more, on the worker's next start (BLD-C263).
-# BLD-C271 comes before the next change: without it the pass hides a name again whose two pieces a person shows (BLD-C270).
-RULES = "r9"
+# r9.3 is BLD-C281 and BLD-C271 in one train (lane E, W-680): C271 first, so that the pass does not hide again a name
+# whose two pieces a person shows (BLD-C270).
+RULES = "r9.3"
 ENTITY = f"job:{JOB}:{RULES}"  # a full run's audit row; a run limited to some ideas audits on SOME
 SOME = f"{ENTITY}:ideas"
 
