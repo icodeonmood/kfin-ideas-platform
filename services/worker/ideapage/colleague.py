@@ -2,7 +2,7 @@
 summary, where it is, and one action, Team up (lane F's sheet).
 
 Nothing private (S-09.rules/1, DEC-104): no raw words, no answers, no files, no reason for a decision beyond the
-stage. The decision itself is lane B's (`GET /ideas/:id/decision`, the stage only for anyone but the sharer, crew,
+stage. The crew alone also get the idea's own checked files, under "Attached" (BLD-F125, P-PRODUCT.privacy). The decision itself is lane B's (`GET /ideas/:id/decision`, the stage only for anyone but the sharer, crew,
 desk and committee); this view reads it for the track's stage and date alone. The sharer's name is left out when
 they hide it from the Wall (S-09.layout/2, NOT DRAWN default). The Back link names where the person came from
 (P-ROUTES.state).
@@ -17,10 +17,13 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
+from attachments.files import Viewer as FileViewer
+from attachments.files import effective_state, gatekeeper_ran, rights
 from core import killswitch
 from core.db import Conn
 from ideapage import read
 from ideapage.shape import REF, crew_of, public_idea, safe_back
+from ideapage.sharer import _file as file_tile
 from ideapage.track import decided
 from ideapage.words import affects_words, brings_words, count, day, pill
 
@@ -29,6 +32,10 @@ CLOSED_FOR_TEAM_UP = (
     "withdrawn",
     "merged",
 )  # L-TEAMUP/1: "not closed, withdrawn or merged away"
+
+# BLD-F125: the kinds of the idea's own attachments the crew see on S-09. Links wait for the lead (P18): adding
+# "link" here, and to the web guard's list (`CREW_SEES_KINDS` in apps/web/src/server/idea-page.ts), is the change.
+CREW_SEES_KINDS: tuple[str, ...] = ("file",)
 
 
 class Paused(Exception):
@@ -118,6 +125,27 @@ def _team_up(
     return out
 
 
+def crew_files(conn: Conn, idea_uuid: str) -> list[dict[str, Any]]:
+    """BLD-F125: the idea's own checked files as its crew see them on S-09, under "Attached" (P-PRODUCT.privacy:
+    "Attached files (after checking)"), drawn as S-06 draws them (C-FILE), oldest first. Each is decided by
+    `attachments.files.rights` for the crew alone, so DEC-107 holds: a file with a customer detail found, or one
+    closed while it is looked at again (BLD-B296), is never one, and the tile carries no found line. Only the
+    idea's own files (`read.files`): never an answer's or the conversation's. A file from before the cut-over (no
+    `file_state`) is left out, as the conversation leaves it out for the crew (BLD-F104)."""
+    out: list[dict[str, Any]] = []
+    for f in read.files(conn, idea_uuid):
+        kind = str(f["kind"] or "file")
+        if kind not in CREW_SEES_KINDS or not f["file_state"]:
+            continue
+        see, opens = rights(
+            effective_state(f), kind, draft=False, answer_unsent=False, viewer=FileViewer(crew=True),
+            gatekeeper_ran=gatekeeper_ran(f),
+        )  # fmt: skip
+        if see and (opens or kind != "file"):
+            out.append(file_tile(f))
+    return out
+
+
 def withdrawn_view(
     idea: dict[str, Any], *, came_from: str | None = None, back: str | None = None
 ) -> dict[str, Any]:
@@ -159,7 +187,8 @@ def colleague_view(
     crew = crew_of(conn, idea, names_for_all=False)
     # The crew and the Ones Committee may read that the committee moved the decision; a colleague sees the stage
     # only (P-PRODUCT.privacy). The desk never gets here (route.py sends it to S-R2).
-    insider = (me.code is not None and me.code in crew["_codes"]) or me.on_desk or me.on_committee
+    on_crew = me.code is not None and me.code in crew["_codes"]
+    insider = on_crew or me.on_desk or me.on_committee
     base = public_idea(
         conn,
         idea,
@@ -185,6 +214,10 @@ def colleague_view(
         shared_line = f"Shared {shared_on}, {place}" if place else f"Shared {shared_on}"
         words_note = "This is the short summary everyone at KFintech sees. The sharer’s own words stay with them and the review desk."
     n_similar = int(base["linked_similar_count"])
+    team_up = _team_up(conn, idea, me, crew, named)
+    # BLD-F125: the crew's files, while the card says they are on it (`on_crew`): the web guard reads that state
+    # too, so nobody else, nor the crew of a closed or merged idea, gets the key (S-09.rules/1).
+    files = {"files": crew_files(conn, uid)} if team_up["state"] == "on_crew" else {}
     return {
         "view": "colleague",
         "screen": "S-09",
@@ -205,6 +238,7 @@ def colleague_view(
                 {"label": "Linked", "value": count(n_similar, "similar idea") + " linked"},
                 {"label": "Who can see it", "value": "Everyone at KFintech, as this short summary"},
             ],
-            "team_up": _team_up(conn, idea, me, crew, named),
+            "team_up": team_up,
+            **files,
         },
     }

@@ -157,6 +157,8 @@ export function DeskView({ initial }: { initial: DeskResponse }) {
   // read, so the table stays held with the desk's failed line and Try again; a failed read never wipes the kept words
   const landedNow = useRef(false);
   const arrived = useRef(false);
+  // The person has typed in the box or searched since the page came: the arrival frame leaves their words (BLD-B299)
+  const touched = useRef(false);
   const [unread, setUnread] = useState(false);
   const [reminded, setReminded] = useState<Set<string>>(() => new Set());
   const [failed, setFailed] = useState<string | null>(null);
@@ -254,7 +256,9 @@ export function DeskView({ initial }: { initial: DeskResponse }) {
       // Read in the same pass as the address, so the row goes back into the list with its search
       const words = readSearch(LIST);
       arrived.current = true;
-      setText(words);
+      // Words typed or searched before this frame are the person's: the kept words never go over them (BLD-B299).
+      // The search stays the kept one until Enter, as it does for words typed later.
+      if (!touched.current) setText(words);
       setQuery(words);
       // The person chose a tab, sort or search before this frame: that list is already on its way
       if (loading.current !== before) return;
@@ -336,11 +340,15 @@ export function DeskView({ initial }: { initial: DeskResponse }) {
         label="Search the desk"
         placeholder="Search ideas, sharers or IDEA numbers, or ask: which ones are overdue?"
         text={text}
-        onText={setText}
+        onText={(t) => {
+          touched.current = true;
+          setText(t);
+        }}
         filters={[]}
         picked={[]}
         onPicked={() => undefined}
         onSubmit={(q) => {
+          touched.current = true;
           setQuery(clampSearch(q.trim()));
           void load(view.tab, view.sort, q.trim());
         }}

@@ -828,6 +828,20 @@ def people_in(conn: Conn | None, text: str, d: Any = None) -> list[tuple[int, in
     return out
 
 
+def first_names(conn: Conn | None, text: str) -> list[tuple[int, int]]:
+    """Spans of people's names in `text` as r8 read them: without what only the second tables find (`pii.detect.detect`'s
+    `more`), each as found, not joined to the one beside it as `people_in` joins them. For the old words a save replaces
+    (BLD-C279, `core._hide`): customers typed in a row are one longer value now, and a name said alone in the new words
+    was not looked for. In the worker only; nothing of it is logged."""
+    from pii.detect import Directory, detect, directory, may_hold_names
+
+    if not may_hold_names(text):
+        return []
+    d = directory(conn) if conn is not None else Directory().compile()
+    found = detect(text, d, kfin_domains=get_settings().kfin_domains, births=False, more=False)
+    return sorted((f.start, f.end) for f in found if f.type == "PERSON")
+
+
 def _threshold() -> float:
     try:
         from rules import load_rule

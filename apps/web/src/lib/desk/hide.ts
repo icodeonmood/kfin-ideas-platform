@@ -9,7 +9,7 @@ import type { IdeaPart } from "@/lib/contracts";
 import { TRY_AGAIN } from "./reply";
 
 /** Lane C's source kinds (`DESK_SOURCE_KINDS` in server/hide.ts). */
-export type HideSourceKind = "part" | "message" | "answer" | "title" | "conversation" | "fix";
+export type HideSourceKind = "part" | "message" | "answer" | "title" | "conversation" | "fix" | "link";
 export interface HideSource {
   kind: HideSourceKind;
   id: string;

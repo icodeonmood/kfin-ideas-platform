@@ -209,7 +209,12 @@ export function FileTile({ f }: { f: FileItem }) {
       <span className="ip-file-t">
         <span className="ip-file-n">{f.name}</span>
         <span className="ip-file-m">
-          {[fileSize(f), f.state === "checked" || f.state === "hidden_checked" ? "Checked" : null]
+          {[
+            fileSize(f),
+            f.state === "checked" || f.state === "hidden_checked" ? "Checked" : null,
+            // C-FILE.row: "Hidden after check" says what was hidden ("Folio hidden"), on S-06 and S-09 (BLD-F125)
+            f.state === "hidden_checked" && f.hidden_note ? f.hidden_note : null,
+          ]
             .filter(Boolean)
             .join(" · ")}
         </span>
