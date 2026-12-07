@@ -284,6 +284,8 @@ def _notify(
 
     for u in mentioned:
         outside = not may_read_full(conn, idea, u)
+        if outside and idea.get("status") == "withdrawn":
+            continue  # BLD-F127 (DEC-171): a mention never reopens a withdrawn idea, and no item says it does
         if outside:  # L-CONVO/6: this message only; the grant is the mention itself (BLD-F052)
             audit(conn, sender, "convo.mention_access", f"idea:{ref}", {"entry_id": entry_id, "user_id": u})
         adapters.tell(conn, "mention", [u], idea_uuid=idea_uuid, sender=sender, actions=at_message,

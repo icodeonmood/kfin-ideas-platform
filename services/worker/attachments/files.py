@@ -110,6 +110,7 @@ IDEA_OWN = "purpose = 'idea' AND conversation_entry_id IS NULL"
 # BLD-F126 (DEC-170): the idea statuses on which the crew's rights to the idea's own files end. S-09 gives the crew no
 # files on exactly these (`CLOSED_FOR_TEAM_UP` in ideapage/colleague.py, BLD-F125), so an earlier link stops opening.
 CREW_CLOSED: tuple[str, ...] = ("not_picked", "withdrawn", "merged")
+WITHDRAWN = "withdrawn"  # BLD-F127 (DEC-171): closes every file of the idea to its crew, not only S-09's
 # A conversation file not on an entry this long after its last change is removed, never while it is still being
 # checked (BLD-C216, BLD-A256).
 UNSENT_CONVERSATION_HOURS = 24
@@ -360,10 +361,13 @@ def closed_to_crew(row: dict[str, Any]) -> bool:
     (`CREW_CLOSED`). A crew member's earlier "View" link then gets not found, as anyone off the crew does, and never
     opens after S-09 says "nobody else can see it now". An answer's file and a conversation file keep their rights,
     as S-08 lists them to the crew (`convo/reads.py`, DEC-129; lane B's review, W-626). The sharer, the person who
-    added the file, the review desk and the Ones Committee keep theirs."""
-    return (
-        row.get("purpose") == IDEA and row.get("answer_id") is None and row.get("idea_status") in CREW_CLOSED
-    )
+    added the file, the review desk and the Ones Committee keep theirs. BLD-F127 (DEC-171): a withdrawn idea is closed
+    to its crew, so every file of it closes to them, the conversation's and an answer's too, until the sharer restores
+    it (`convo.access.reader` closes its conversation the same way)."""
+    status = row.get("idea_status")
+    if status == WITHDRAWN:
+        return True
+    return row.get("purpose") == IDEA and row.get("answer_id") is None and status in CREW_CLOSED
 
 
 def _rights(conn: Conn, row: dict[str, Any], user_id: str) -> tuple[Viewer, bool, bool]:
