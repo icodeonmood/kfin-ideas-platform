@@ -236,10 +236,10 @@ def _lexicon_people(text: str, stop: frozenset[str], *, core: bool = False) -> l
         first, last = hits[0], hits[-1]
         # "Ramanathan Iyer": a known surname takes the capitalised word before it; "Ravi Ramanathan": a known
         # given name takes the one after it. Common words ("Ask", "The") are never pulled in.
-        if tokens[first][2].casefold() in surnames and tokens[first][2].casefold() not in given:
+        if tokens[first][2].casefold() in surnames:
             while first > 0 and tokens[first - 1][2].casefold() not in stop:
                 first -= 1
-        if tokens[last][2].casefold() in given and tokens[last][2].casefold() not in surnames:
+        if tokens[last][2].casefold() in given:
             while last < len(tokens) - 1 and tokens[last + 1][2].casefold() not in stop:
                 last += 1
         both = any(tokens[i][2].casefold() in given for i in hits) and any(
