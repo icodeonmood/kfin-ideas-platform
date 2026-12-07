@@ -64,7 +64,7 @@ import hashlib
 import re
 import unicodedata
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -107,6 +107,9 @@ IDEA, CONVERSATION = "idea", "conversation"  # attachments.purpose (BLD-C216)
 # The idea's own files: never one added for the conversation, sent or not (both conditions, so a row that is half
 # one and half the other is never shown as the idea's). Callers prefix the columns when they join.
 IDEA_OWN = "purpose = 'idea' AND conversation_entry_id IS NULL"
+# BLD-F126 (DEC-170): the idea statuses on which the crew's rights to the idea's own files end. S-09 gives the crew no
+# files on exactly these (`CLOSED_FOR_TEAM_UP` in ideapage/colleague.py, BLD-F125), so an earlier link stops opening.
+CREW_CLOSED: tuple[str, ...] = ("not_picked", "withdrawn", "merged")
 # A conversation file not on an entry this long after its last change is removed, never while it is still being
 # checked (BLD-C216, BLD-A256).
 UNSENT_CONVERSATION_HOURS = 24
@@ -351,11 +354,23 @@ def file_check(row: dict[str, Any]) -> str | None:
     return "checked" if shown and gatekeeper_ran(row) else None
 
 
+def closed_to_crew(row: dict[str, Any]) -> bool:
+    """BLD-F126 (DEC-170, W-624): whether the idea closed under this file, so its crew no longer open it: one of the
+    idea's own files (`purpose` "idea") on an idea not picked, withdrawn or merged (`CREW_CLOSED`). A crew member's
+    earlier "View" link then gets not found, as anyone off the crew does, and never opens after S-09 says "nobody
+    else can see it now". A conversation file keeps its rights (S-08). The sharer, the person who added the file,
+    the review desk and the Ones Committee keep theirs."""
+    return row.get("purpose") == IDEA and row.get("idea_status") in CREW_CLOSED
+
+
 def _rights(conn: Conn, row: dict[str, Any], user_id: str) -> tuple[Viewer, bool, bool]:
     """`rights` for a loaded row (`_ROW`, every column): every route here decides through this. A conversation file
     on no entry yet (`conversation_entry_id` NULL) is unsent: a non-uploader gets not found for its row and its
-    copy, exactly as for an id that does not exist (BLD-C222)."""
+    copy, exactly as for an id that does not exist (BLD-C222). The crew of a closed idea are no longer its crew for
+    its own files (`closed_to_crew`, BLD-F126)."""
     v = _viewer(conn, row, user_id)
+    if v.crew and closed_to_crew(row):
+        v = replace(v, crew=False)
     conversation = row.get("purpose") == CONVERSATION
     see, opens = rights(
         effective_state(row), str(row.get("kind") or "file"), draft=row["idea_status"] == "draft",
