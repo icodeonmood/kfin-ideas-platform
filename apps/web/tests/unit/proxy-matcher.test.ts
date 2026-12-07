@@ -9,10 +9,12 @@ const pattern = /matcher:\s*\["([^"]+)"\]/.exec(source)?.[1] ?? "";
 const covered = (path: string) => new RegExp(`^${pattern}$`).test(path);
 
 describe("proxy matcher", () => {
-  it("leaves the brand marks public, so emails can load them with no session", () => {
-    expect(covered("/brand/email-mark-white@2x.png")).toBe(false);
-    expect(covered("/brand/email-mark-white.png")).toBe(false);
-    expect(covered("/brand/email-mark-ink@2x.png")).toBe(false);
+  it("leaves the brand files public, so emails and the signed-out pages can load the logo with no session", () => {
+    expect(covered("/brand/email-logo-on-paper@2x.png")).toBe(false);
+    expect(covered("/brand/email-logo-on-dark@2x.png")).toBe(false);
+    expect(covered("/brand/logo-horizontal-on-light.svg")).toBe(false);
+    expect(covered("/brand/logo-stacked-on-dark.svg")).toBe(false);
+    expect(covered("/brand/key-problem.svg")).toBe(false);
   });
 
   it("still covers every page and API route", () => {
