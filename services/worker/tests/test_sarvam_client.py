@@ -327,6 +327,25 @@ def test_BLD_C110_the_stream_relays_pcm_and_returns_what_sarvam_heard(
     assert fake.received[-1] == {"type": "flush"}
 
 
+def test_BLD_C286_DEC_169_a_stream_asked_in_english_opens_in_translate_mode_whatever_the_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Drafts ask for English (`translate=True`); every other stream keeps the setting, which can never be
+    translate: the person's own words as spoken stay codemix or transcribe."""
+    configure(monkeypatch, SARVAM_STT_MODE="transcribe")
+    with ws_server(monkeypatch, FakeSarvamWs(heard="The form is typed twice.")) as fake:
+        stream = sarvam.stt_stream(ref_id="s1", translate=True)
+        stream.send(bytes(3200))
+        assert stream.finish().text == "The form is typed twice."
+        sarvam.stt_stream(ref_id="s2").finish()  # finish waits for the answer: the server has the path
+    assert "mode=translate" in fake.paths[0] and "language-code=unknown" in fake.paths[0]
+    assert "mode=transcribe" in fake.paths[1]
+    configure(monkeypatch, SARVAM_STT_MODE="translate")
+    with ws_server(monkeypatch, FakeSarvamWs()) as fake:
+        sarvam.stt_stream(ref_id="s3").finish()
+    assert "mode=codemix" in fake.paths[0]  # not a setting: only a draft's own stream asks for English
+
+
 def test_BLD_C117_a_stream_that_cannot_open_is_metered_as_a_route_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

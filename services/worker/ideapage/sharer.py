@@ -168,7 +168,8 @@ def _file(f: dict[str, Any], viewer_code: str | None = None) -> dict[str, Any]:
         **({"problem": found} if found else {}),
         **({"link_scope": f["link_scope"]} if f["link_scope"] else {}),
         "added_at": f["created_at"].isoformat(),
-        **({"view_url": f"/api/files/{f['id']}/view"} if state in VIEWABLE else {}),
+        # A link has no copy of ours to view: the files route opens files only (BLD-B298, lane E's OK)
+        **({"view_url": f"/api/files/{f['id']}/view"} if state in VIEWABLE and f["kind"] != "link" else {}),
     }
 
 

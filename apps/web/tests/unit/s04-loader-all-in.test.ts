@@ -93,6 +93,8 @@ function runOf(
   return done ? applyEvent(live, { event: "done", data: { ready } }, (t += 100)) : live;
 }
 
+/** The panel with the draft, and what Tell it's bar would show beside it (DEC-118's state). Since DEC-166 (BLD-C283)
+ * the panel holds no "Move to Review" and no readiness line: the bar at the screen's foot does. */
 function panel(live: Live, phone = false) {
   const readiness = readinessOf({
     chars: WORDS.length,
@@ -105,13 +107,12 @@ function panel(live: Live, phone = false) {
     root.render(
       createElement(DraftPanel, {
         live,
-        readiness,
-        moveHref: "/share/d-1/check",
         hidden: null,
         phone,
       }),
     ),
   );
+  return readiness;
 }
 
 const strip = () => host.querySelector(".dload") as HTMLElement;
@@ -130,7 +131,7 @@ describe("C-DRAFT-LOADER.maths/7, L-DRAFT.parts/1: a part the words do not suppo
     expect(partIn(live.parts, "area")).toBe(false);
     expect(allIn(live)).toBe(false);
 
-    panel(live);
+    const readiness = panel(live);
     expect(host.textContent).not.toContain(LOADER_ALL_IN);
     expect(host.textContent!.match(/Waiting for your words/g)).toHaveLength(2);
     // The strip folds quietly: no fill to 100%, no pop (the `all` class), hidden from screen readers.
@@ -140,20 +141,23 @@ describe("C-DRAFT-LOADER.maths/7, L-DRAFT.parts/1: a part the words do not suppo
     expect(Number(bar().getAttribute("aria-valuenow"))).toBeLessThanOrEqual(97);
     // The header leaves "Updating" once nothing is building; the drawn state for a draft with words.
     expect(status()).toBe("Up to date");
-    // DEC-118: the area waits, and Move to Review is on all the same; Check it asks for the area.
-    expect(host.textContent).toContain(READINESS.ready);
-    expect(move().tagName).toBe("A");
+    // DEC-118: the area waits, and Move to Review (in the bar since DEC-166) is on all the same; Check it asks for
+    // the area. The panel itself has no button and no readiness line.
+    expect(readiness).toBe("ready");
+    expect(move()).toBeUndefined();
+    expect(host.textContent).not.toContain(READINESS.ready);
   });
 
   it("J-SHARE/v1 while the run closes with both blank parts answered: '4 of 6 ready, almost there', never the all-in line", () => {
     const live = runOf({ often: null, area: null }, { done: false });
     expect(live.running).toBe(true);
     expect(loaderLine(live.loader!, 1000)).toBe("4 of 6 ready, almost there");
-    panel(live);
+    const readiness = panel(live);
     expect(host.textContent).not.toContain(LOADER_ALL_IN);
     expect(strip().classList.contains("fold")).toBe(false);
     expect(status()).toBe("Updating");
-    expect(host.textContent).toContain(READINESS.working);
+    expect(readiness).toBe("working"); // the bar's line (DEC-166), not the panel's
+    expect(host.textContent).not.toContain(READINESS.working);
   });
 
   it("S-04B phone: the tube under the peek folds the same way, with no all-in line", () => {
@@ -168,7 +172,7 @@ describe("C-DRAFT-LOADER.maths/7, L-DRAFT.parts/1: a part the words do not suppo
     vi.useFakeTimers();
     const live = runOf({}, { ready: true });
     expect(allIn(live)).toBe(true);
-    panel(live);
+    const readiness = panel(live);
     expect(host.textContent).toContain(LOADER_ALL_IN);
     expect(strip().classList.contains("all")).toBe(true);
     expect(bar().getAttribute("aria-valuenow")).toBe("100");
@@ -176,8 +180,8 @@ describe("C-DRAFT-LOADER.maths/7, L-DRAFT.parts/1: a part the words do not suppo
     act(() => vi.advanceTimersByTime(900));
     expect(strip().classList.contains("fold")).toBe(true);
     expect(status()).toBe("Up to date");
-    expect(host.textContent).toContain(READINESS.ready);
-    expect(move().tagName).toBe("A");
+    expect(readiness).toBe("ready"); // the bar's (DEC-166): the panel has no button of its own
+    expect(move()).toBeUndefined();
   });
 
   it("C-DRAFT-LOADER.failure/1 a failed part counts as in: the all-in line plays", () => {

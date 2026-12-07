@@ -38,8 +38,8 @@ import {
 
 // --- Patterns for run-time parts of the copy ----------------------------------------------------------------------------
 
-const DAY = String.raw`[A-Z][a-z]+day \d{1,2} [A-Z][a-z]+`; // "Wednesday 16 December"
-const DAY_Y = String.raw`${DAY}(?: \d{4})?`; // "Tuesday 16 February 2027"
+// A day as the app writes it: "Friday 20 November"; in another year "Friday 1 January 2027" (BLD-G021).
+const DAY = String.raw`[A-Z][a-z]+day \d{1,2} [A-Z][a-z]+(?: \d{4})?`;
 const TIME = String.raw`\d{1,2}(?::\d{2})? (?:am|pm)`; // "11:20 am", "6 pm"
 /** When something is due (desk/when.py due()): "7 pm today", "6 pm tomorrow", else "Thursday 19 November, 6 pm". The
  * seed sets T6's deadline at the first 6 pm at least 2 hours after the load (BLD-E067), so "6 pm today" or "6 pm
@@ -458,7 +458,7 @@ step(
     // Not now names the date it comes back.
     await page.goto(ideaUrl(t8));
     await expect(
-      page.getByText(new RegExp(`^Not now\\. The review desk looks at it again on ${DAY_Y}\\.$`)).first(),
+      page.getByText(new RegExp(`^Not now\\. The review desk looks at it again on ${DAY}\\.$`)).first(),
     ).toBeVisible();
     await expect(
       page
@@ -480,6 +480,8 @@ step(
     const t9 = await seeded("T9");
     await signInAs(page, "tanvi");
     await page.goto(ideaUrl(t7));
+    // The seed's window ends 25 days after the run; in late December that is next year, which the page writes
+    // ("Friday 1 January 2027", desk/when.py day()).
     await expect(
       page
         .getByText(

@@ -17,6 +17,61 @@ To find what changed between two canvas versions, run `tools/changed_boards.py` 
 
 ---
 
+## D-0002 · 2026-12-07 · canvas v116 · The voice row: the recording bar only, then the note typed up in English
+
+Summary: While recording, the box's row is the recording bar only: "Stop" with its clock, then "Listening. Up to 3 minutes."; no send, no mic, no "+" and no words in the box. After Stop the row reads "Typing it up in English…" over a quiet bar, and the whole note lands in the box in English, editable (DEC-169, the product lead's decision P19). It ends D-0001's send while recording (DEC-167). Built for r9.2 (BLD-C286), so **Old** is what r9.1 does, as D-0001 drew it.
+
+| # | Type | ID | Old | New | Build impact |
+|---|---|---|---|---|---|
+| 1 | CHANGE | `C-PROMPT.voice` | Listening: "Stop, 0:14", "Listening. Up to 3 minutes." and the send button, on; words appear as recognised; send while listening stops, then sends | Listening: the recording bar only, "Stop" with its clock from 0:00 and "Listening. Up to 3 minutes."; no send, no mic, no "+", no words in the box. New state Typing it up: "Typing it up in English…", said once, over a quiet moving bar that stands still under reduced motion; then the English words land in the box, editable, the cursor at their end | FE |
+| 2 | CHANGE | `S-04.states` Speaking | The transcript growing in the box; the row of `C-PROMPT.voice` with the send button, on | No words in the box until Stop; then "Typing it up in English…" and the English words land in the box | FE |
+| 3 | CHANGE | `S-04.phone` | After Stop the words are in the box at once | After Stop, where "Stop, 0:14" was (the dock with S3 "Voice first", the box's row typing first), "Typing it up in English…" until the English words land in the box | FE |
+| 4 | CHANGE | `S-04B.layout/3` | While recording: "Stop, 0:14", the words as heard, then "Add to your draft", on | "Stop, 0:14" and "Listening. Up to 3 minutes." only; after Stop "Typing it up in English…", then the English words in the box, and "Add to your draft" sends them | FE, copy |
+| 5 | CHANGE | `S-03.hero/7` | A finished note waits in the box after any typed words | The same, in English; no "Continue" while recording or while the note is typed up | FE |
+| 6 | CHANGE | `L-DRAFT.voice/2` | Words appear in the box as recognised; the final transcript replaces the interim text | Nothing shows while recording; after Stop the whole note is typed up in English in one pass and put in the box, editable | FE, BE |
+| 7 | CHANGE | `L-DRAFT.voice/4` | A note in another language is kept as transcribed in that language as "your words" | A draft's note in any language comes back in English, and that English is "your words"; no copy in the spoken language and no fallback; an answer to the review desk keeps its language | BE |
+| 8 | CHANGE | `V-ACC.share/18` | The row reads "Stop" with its time, the listening line and the send button, on; after Stop the words wait in the box | No send while recording; after Stop "Typing it up in English…", then the English words wait in the box with the cursor at their end | test |
+
+Boards: `Compose`, `ComposeResume`, `PhoneCompose` and `PhoneComposeResume` changed on the canvas (v116); `reference/prototype/` still holds the v106 boards, as D-0001 says. The "Changed since generation" table at the top of each Tell it copy file carries the new voice rows and wins over its generated states. The Home boards do not draw recording on Home (BLD-C220), so `S-03.hero/7` has no board. "Typing it up in English…" is new copy under "To confirm later".
+
+Read: 02-components/C-PROMPT.md#voice; 04-screens/S-04.md#states, #phone; 04-screens/S-04B.md#layout; 04-screens/S-03.md#hero; 05-logic/L-DRAFT.md#voice; reference/copy/Compose.md, ComposeResume.md, PhoneCompose.md, PhoneComposeResume.md (the voice rows of the table at the top)
+Tests: `V-ACC.share/18`, `V-ACC.visual/4`, `V-ACC.visual/6`
+
+---
+
+## D-0001 · 2026-12-07 · canvas v115 · Tell it's bar, Stop while recording, the earlier draft under the box
+
+Summary: Tell it gets a bar on the screen's foot, "Clear" on the left and "Move to Review" on the right, and the first screen has none (DEC-166). While recording, the box's row reads "Stop" with its time, the listening line and the send button, and after Stop the words wait in the box (DEC-167). The card about an earlier draft stands under the box (DEC-168). Already built in r9.1 (BLD-C283, C284, C285), so **Old** is what the pack said before, not what the code does.
+
+| # | Type | ID | Old | New | Build impact |
+|---|---|---|---|---|---|
+| 1 | CHANGE | `S-04.rules/2` | "Move to Review" at the bottom right of the draft panel, on every Tell it screen | Never on the first screen, and Ctrl/⌘+Enter does nothing there; on `S-04B` it is on the right of Tell it's bar | FE |
+| 2 | CHANGE | `S-04.empty/2` | The draft's preview ends with "Your draft needs a little more first." and a disabled "Move to Review" | The preview has neither | FE |
+| 3 | ADD | `S-04B.bar/1–2` | none | A bar fixed to the screen's foot at every width (a desk: from the side bar's edge, 73px, the dock's fill; a phone: the dock): "Clear" left; the readiness line (desk only) and "Move to Review" right | FE |
+| 4 | ADD | `S-04B.bar/3–4` | none | "Clear" asks in place: "Clear this draft? You won’t be able to open it again." with "Keep it" and "Clear"; focus to "Keep it", back to "Clear" on Keep it or Escape; "Clear" archives the draft and goes Home | FE, BE |
+| 5 | CHANGE | `C-DRAFT-PANEL.anatomy` | Footer: a full-width "Move to Review" (56px) with its readiness line | No footer | FE |
+| 6 | CHANGE | `C-PROMPT.keys/2` | Ctrl/⌘+Enter moves to Check it when the draft is ready, in Tell it | Only in the conversation (`S-04B`); nothing on `S-04` or Home. `F-A11Y.shortcuts` says the same | FE |
+| 7 | CHANGE | `C-PROMPT.anatomy/2` | Silent on it; Capture first had put "Move to Review" there (DEC-125) | "Move to Review" is never in the tool row | FE |
+| 8 | CHANGE | `C-PROMPT.voice` | Listening: "the mic pulses"; "a stop control replaces send"; Stopped: the transcript stays | "Stop, 0:14" on the left (named "Stop"), "Listening. Up to 3 minutes.", the send button on at the right; no mic, no "+"; Stop leaves the words in the box with the cursor at their end; send while listening stops, then sends; no pause | FE |
+| 9 | CHANGE | `S-04.states` Speaking | The transcript growing in the box; "Listening. Up to 3 minutes." | The same, with the row of `C-PROMPT.voice` | FE |
+| 10 | CHANGE | `S-04B.layout/3` | While listening, the conversation's box showed a wave, the words and "Cancel"; help "Listening. Tap the mic again to stop. You can check the words before adding them." | "Stop, 0:14", the words, "Add to your draft" on; help "Listening. Up to 3 minutes." | FE, copy |
+| 11 | ADD | `S-03.hero/7` | A finished note on Home went at once | It waits in the box after any typed words; "Continue" sends the typed words and each note as its own message, then opens Tell it | FE |
+| 12 | CHANGE | `S-04.phone` | The dock holds the mic and "Move to Review" | The dock is Tell it's bar ("Clear", "Move to Review"); the mic is in the box's own row; typing first, a recording's Stop leads that row. S3 "Voice first" keeps "Type instead" and "Stop, 0:14" in the dock | FE |
+| 13 | CHANGE | `S-04.states` Existing draft prompt | A note above the box: "… or start a new one below." | A card under the box and its lines, on the box's edges: "… or start a new one above." Also `L-DRAFT.autosave/6`, `J-RESUME/4` | FE, copy |
+| 14 | ADD | `S-04B.layout/5` | none | The banner of `L-DRAFT.autosave/5` keeps 20px from the row under it | FE |
+| 15 | CHANGE | `L-DRAFT.autosave/8` | Drafts are archived only after 30 untouched days | "Clear" on Tell it's bar archives a draft at once | BE |
+| 16 | ADD | `P-ROUTES.graph` | none | `S-04B` "Clear", then "Clear" → `S-03`, the draft archived | FE |
+| 17 | CHANGE | `V-ACC.share/4` | "They look at the draft panel" | "They look at Tell it's bar" | test |
+| 18 | ADD | `V-ACC.share/16–19` | none | No "Move to Review" or Ctrl/⌘+Enter on the first screen; the Clear question; the recording row; Home's note waits | test |
+| 19 | CHANGE | `V-ACC.resume/3` | Offered "Continue that draft" or "Start a new one" | The same, in a card under the box and its lines | test |
+
+Boards: `Compose`, `ComposeResume`, `PhoneCompose` and `PhoneComposeResume` changed on the canvas (v115). `reference/prototype/` still holds the v106 boards and `manifest.json` their hashes: 21 boards moved on the canvas after v106 with no entry, and refreshing them is its own entry. Each Tell it copy file starts with a "Changed since generation (D-0001)" table that wins over its generated states. The Home boards do not draw recording on Home (BLD-C220), so `S-03.hero/7` has no board.
+
+Read: 04-screens/S-04.md#empty, #states, #rules, #phone; 04-screens/S-04B.md#layout, #bar; 02-components/C-PROMPT.md#anatomy, #keys, #voice; 02-components/C-DRAFT-PANEL.md#anatomy; 04-screens/S-03.md#hero; 05-logic/L-DRAFT.md#autosave; 01-foundations/F-A11Y.md#shortcuts; 00-overview/ROUTES.md#graph; reference/copy/Compose.md, ComposeResume.md, PhoneCompose.md, PhoneComposeResume.md (the D-0001 table at the top)
+Tests: `V-ACC.share/4`, `V-ACC.share/16–19`, `V-ACC.resume/3`, `V-ACC.visual/4`, `V-ACC.visual/12`
+
+---
+
 ## D-0000 · 2026-11-16 · canvas v106 · Baseline (draft 0)
 
 Summary: the whole pack. Everything in `manifest.json` is at `rev: 1`.

@@ -13,9 +13,14 @@
  * Voice is on at launch (DEC-108); the "By voice" variation is still left out on S-04, as are the S1 and S2
  * experiments and the phone layouts (V-ACC), apart from v6's one look at the phone's dock and v7's at Home's hint.
  * v7 is Home's mic (WF-02, BLD-C220): a tone for a microphone, which CI's fake speech route hears as its sample.
+ * Since DEC-169 (BLD-C286) nothing shows in the box while recording and there is no send: after Stop the note is
+ * typed up in English into the box, to change; Continue takes it on from Home, and v7d adds it with "Add to your
+ * draft" on Tell it. Sending while recording (BLD-C284, once v7c) is gone.
  * Walk items of 20 Nov: v4 and v5 are the "+" in the prompt box (DEC-124, WF-01) on Home, Share a problem and the
  * draft page; v6 is the Capture first draft page (DEC-125, WF-04), which switches `ai.all` off on the admin page and
- * always back on. v8 is a file while the assistant is off (BLD-C225 to BLD-C227): it waits for the personal details
+ * always back on. Since DEC-166 (BLD-C283) Move to Review is never on the first telling, and on the draft page it is
+ * in the bar at the screen's foot with "Clear"; v6 also checks the earlier draft's card under the box (BLD-C285), and
+ * v9 clears a draft. v8 is a file while the assistant is off (BLD-C225 to BLD-C227): it waits for the personal details
  * check, says so, and is checked once `ai.all` is back on. Each has its own new person, so the main path's draft is
  * not touched.
  */
@@ -31,6 +36,7 @@ import {
   openPicker,
   PLUS,
   runSeconds,
+  signInAs,
   step,
   SWITCH_CACHE_WAIT,
   withSwitchOff,
@@ -38,7 +44,8 @@ import {
 
 // --- Run-time patterns ----------------------------------------------------------------------------------------------
 
-const DAY = String.raw`[A-Z][a-z]+day \d{1,2} [A-Z][a-z]+`; // "Friday 20 November"
+// A day as the app writes it: "Friday 20 November"; in another year "Friday 1 January 2027" (BLD-G021).
+const DAY = String.raw`[A-Z][a-z]+day \d{1,2} [A-Z][a-z]+(?: \d{4})?`;
 const REF = String.raw`IDEA-\d{4}-\d{6}`;
 const WEB_HOST = new URL(process.env.E2E_BASE_URL || "http://localhost:3000").host;
 const OIDC_AUTHORIZE = `${(process.env.OIDC_ISSUER || "http://localhost:8090/default").replace(/\/$/, "")}/authorize`;
@@ -74,6 +81,10 @@ const CAPTURE = fresh(1600, "Capturefirst");
 const HOME_VOICE = fresh(1800, "Homevoice");
 const FILE_WAIT = fresh(1900, "Filewait");
 const HOME_HINT = fresh(1500, "Homehint");
+/** v7d: speaks a detail on Tell it, then adds it to their draft (BLD-C286). */
+const VOICE_ADD = fresh(1200, "Voiceadd");
+/** v9: clears a draft from Tell it's bar (BLD-C283). */
+const CLEARER = fresh(400, "Cleardraft");
 
 async function signInAsFresh(page: Page, who: Fresh): Promise<void> {
   await signIn(page, who.emp, { email: who.email, name: who.name });
@@ -445,6 +456,69 @@ step(
 
 // --- J-SHARE.variants ------------------------------------------------------------------------------------------------
 
+/** v10 (BLD-B298): a link the row-4 sender adds to their idea on Edit it, as the review desk reads it. The address
+ * is made up (non-negotiable 11), and nothing asks its host for anything (non-negotiable 8). */
+const LINK_HOST = "dashboards.example.org";
+const LINK = `https://${LINK_HOST}/sip/failed-debits?view=branch`;
+
+step(
+  "J-SHARE/v10",
+  "S-R2",
+  "A link added on Edit it is a row on the review desk: its address as plain text, who added it, nothing to open",
+  { needs: ["S-06B", "S-R2", "BLD-B298"], after: ["J-SHARE/11", "J-SHARE/12"] },
+  async ({ browser, page }) => {
+    const idea = need("idea", "J-SHARE/11");
+    const ref = idea.split("/").pop() ?? "";
+    const asked: string[] = [];
+    const ask = (r: { url(): string }) => asked.push(new URL(r.url()).hostname);
+
+    // S-06B while the edit window is open: the desk opening the idea closes it (J-REVIEW/1), so the link goes in first.
+    await signInAsFresh(page, SENDER);
+    page.on("request", ask);
+    await page.goto(`${idea}/edit`);
+    const linkBox = page.getByRole("textbox", { name: "Or paste a link to a report, dashboard or ticket" });
+    await linkBox.fill(LINK);
+    await page
+      .locator(".ck-linkrow", { has: linkBox })
+      .getByRole("button", { name: "Add link", exact: true })
+      .click();
+    await expect(linkBox, "the link went in").toHaveValue("", { timeout: 30_000 });
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByText("Saved. The review desk will see the latest version.")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expectNoSeriousAxeIssues(page);
+
+    // S-R2.left/2 and left/3: the review desk reads the link's row on Attachments and its name in the Attached part.
+    const desk = await browser.newContext();
+    try {
+      const d = await desk.newPage();
+      d.on("request", ask);
+      await signInAs(d, "lavanya");
+      await d.goto(`/desk/ideas/${ref}`);
+      const row = d.locator('section[aria-labelledby="arts-t"] li.ri-art', { hasText: LINK_HOST });
+      await expect(row).toHaveCount(1);
+      await expect(row.locator(".ri-art-ic")).toHaveText("Link");
+      await expect(row.locator("strong")).toContainText(`${LINK_HOST}/sip/failed-debits`);
+      await expect(row.locator("strong")).toContainText("view=branch");
+      await expect(row.locator(".meta")).toHaveText(`Attached by ${SENDER.first}. External link.`);
+      await expect(row.getByRole("link")).toHaveCount(0);
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await expect(row.locator(".pill")).toHaveCount(0);
+      await expect(
+        d.locator(".ri-part", { hasText: `One link: ${LINK_HOST}/sip/failed-debits.` }),
+      ).toHaveCount(1);
+      await expectNoSeriousAxeIssues(d);
+    } finally {
+      await desk.close();
+    }
+    expect(
+      asked.filter((h) => h === LINK_HOST),
+      "a link is never fetched",
+    ).toEqual([]);
+  },
+);
+
 step(
   "J-SHARE/v1",
   "S-04B",
@@ -612,6 +686,39 @@ async function emptyShare(page: Page): Promise<void> {
   await expect(composeBox(page)).toHaveValue("");
 }
 
+/**
+ * S-04 for a person with an earlier draft (BLD-C285): the card with "Continue that draft" ("Continue it" on a phone)
+ * sits under the prompt box, its left and right edges on the box's within 1px.
+ */
+async function expectEarlierDraftUnderBox(page: Page, width: 390 | 1440): Promise<void> {
+  const card = page.getByRole("region", { name: "Your earlier draft" });
+  await expect(card).toBeVisible();
+  const name = width === 390 ? "Continue it" : "Continue that draft";
+  await expect(card.getByRole("button", { name, exact: true })).toBeVisible();
+  const at = await page.evaluate(() => {
+    const r = (sel: string) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const b = el.getBoundingClientRect();
+      return { top: b.top, bottom: b.bottom, left: b.left, right: b.right };
+    };
+    return {
+      card: r('.cz .stage2 > .ban[aria-label="Your earlier draft"]'),
+      prompt: r(".cz .stage2 > .prompt"),
+    };
+  });
+  if (!at.card || !at.prompt) throw new Error(`BLD-C285 at ${width}px: S-04 has the card and the box`);
+  expect(at.card.top, `${width}px: the card is under the box`).toBeGreaterThanOrEqual(at.prompt.bottom);
+  expect(
+    Math.abs(at.card.left - at.prompt.left),
+    `${width}px: the card's left edge is the box's`,
+  ).toBeLessThanOrEqual(1);
+  expect(
+    Math.abs(at.card.right - at.prompt.right),
+    `${width}px: the card's right edge is the box's`,
+  ).toBeLessThanOrEqual(1);
+}
+
 step(
   "J-SHARE/v4",
   "S-03",
@@ -714,12 +821,24 @@ step(
 step(
   "J-SHARE/v6",
   "S-04B",
-  'Capture first (the assistant off): no draft panel, the conversation and the box at most 960px wide and centred, "+" then Move to Review with its line; the phone keeps its dock, and Full mode brings the panel back',
-  { needs: ["S-04", "S-04B", "C-PROMPT.attach", "C-DRAFT-PANEL", "L-DRAFT", "BLD-D032"] },
+  'Capture first (the assistant off): no draft panel, the conversation and the box at most 960px wide and centred; no Move to Review on the first telling, and on Tell it the one Move to Review in the bar at the foot with its line and "Clear" on its left; the earlier draft\'s card under the box on its edges; the phone keeps its dock, and Full mode brings the panel back',
+  {
+    needs: [
+      "S-04",
+      "S-04B",
+      "C-PROMPT.attach",
+      "C-DRAFT-PANEL",
+      "L-DRAFT",
+      "BLD-D032",
+      "BLD-C283",
+      "BLD-C285",
+    ],
+  },
   async ({ page, browser }, info) => {
-    // Two admin visits, three waits of up to 30 s and the 11 s below: the default 60 s is too short, and a step that
-    // times out must still reach its `finally` and put the switch back.
-    info.setTimeout(150_000);
+    // Two admin visits, three waits of up to 30 s, the 11 s below and two more loads of the first telling
+    // (BLD-C285): the default 60 s is too short, and a step that times out must still reach its `finally` and put
+    // the switch back.
+    info.setTimeout(180_000);
     const words =
       "Every month-end the branch prints the same SIP report three times because the export drops the last page.";
     let draft = "";
@@ -739,14 +858,21 @@ step(
           await expect(root).toHaveClass(/\bcapture\b/, { timeout: 2_000 });
         }).toPass({ timeout: 30_000 });
 
-        // DEC-125 (3) on the empty box: "+", then Move to Review, off until there is a draft to check.
+        // DEC-166 (BLD-C283) on the first telling: the box's row starts with the "+", and there is no Move to
+        // Review anywhere; "Start my draft" is the way on.
         await expect(tools(page).first()).toHaveAttribute("aria-label", PLUS);
-        await expect(tools(page).nth(1)).toHaveAccessibleName("Move to Review");
-        await expect(moveButton).toHaveAttribute("aria-disabled", "true");
+        await expect(moveLink.or(moveButton)).toHaveCount(0);
         await expect(page.getByRole("heading", { level: 2, name: "Your draft" })).toHaveCount(0);
         await expectNoSeriousAxeIssues(page);
 
         await composeBox(page).fill(words);
+        // Nor does Ctrl or Cmd and Enter go on to Check it from here: the words stay in the box on /share.
+        await composeBox(page).press("ControlOrMeta+Enter");
+        await expect(composeBox(page)).toHaveValue(words);
+        expect(new URL(page.url()).pathname, "Ctrl or Cmd and Enter stays on the first telling").toBe(
+          "/share",
+        );
+        await expect(moveLink.or(moveButton)).toHaveCount(0);
         await page.getByRole("button", { name: "Start my draft" }).click();
         await page.waitForURL(/\/share\/[0-9a-f-]{36}$/);
         draft = new URL(page.url()).pathname;
@@ -772,15 +898,46 @@ step(
         await expect(page.getByRole("heading", { level: 2, name: "Your draft" })).toHaveCount(0);
         await expect(page.getByText("Forms as you write")).toHaveCount(0);
         await expect(page.getByText(/^Couldn.t work this out\. Add it yourself\.$/)).toHaveCount(0);
-        // (3): "+", then Move to Review; DEC-118: on once the words are saved and nothing is building, with its
-        // readiness line tied to it for screen readers. Exactly one on the page.
+        // (3), as DEC-166 (BLD-C283) has it: the box's row starts with the "+" and holds no Move to Review. The
+        // one Move to Review is on the right of the bar fixed to the screen's foot, "Clear" on its left; DEC-118:
+        // on once the words are saved and nothing is building, with its readiness line tied to it for screen
+        // readers. Exactly one on the page.
+        const bar = page.locator(".dock.cbar");
         await expect(tools(page).first()).toHaveAttribute("aria-label", PLUS);
-        await expect(tools(page).nth(1)).toHaveAccessibleName("Move to Review");
-        await expect(moveLink).toHaveAttribute("href", new RegExp(`${esc(draft)}/check$`), {
-          timeout: 30_000,
-        });
+        await expect(
+          toolRow(page)
+            .getByRole("link", { name: "Move to Review" })
+            .or(toolRow(page).getByRole("button", { name: "Move to Review" })),
+        ).toHaveCount(0);
+        await expect(bar.getByRole("link", { name: "Move to Review" })).toHaveAttribute(
+          "href",
+          new RegExp(`${esc(draft)}/check$`),
+          { timeout: 30_000 },
+        );
         await expect(moveLink).toHaveAccessibleDescription("Looks right? Check the sorting and send it.");
         await expect(moveLink.or(moveButton)).toHaveCount(1);
+        const clear = bar.getByRole("button", { name: "Clear", exact: true });
+        await expect(clear).toBeVisible();
+        const onBar = await page.evaluate(() => {
+          // Plain numbers: a DOMRect's sides are getters, which do not come back out of the page.
+          const r = (el: Element | null) => {
+            if (!el) return null;
+            const b = el.getBoundingClientRect();
+            return { bottom: b.bottom, left: b.left, right: b.right };
+          };
+          const dock = r(document.querySelector(".dock.cbar"));
+          const clearAt = r(document.querySelector(".dock.cbar .cbar-clear"));
+          // Move to Review once it is on: the bar's one link, on to Check it (as the href check above).
+          const move = r(document.querySelector('.dock.cbar a[href$="/check"]'));
+          return { dock, clear: clearAt, move, height: window.innerHeight };
+        });
+        if (!onBar.dock || !onBar.clear || !onBar.move)
+          throw new Error("DEC-166: the bar has Clear and Move to Review");
+        expect(
+          Math.abs(onBar.dock.bottom - onBar.height),
+          "the bar is on the screen's foot",
+        ).toBeLessThanOrEqual(1);
+        expect(onBar.clear.right, '"Clear" is on the left of Move to Review').toBeLessThan(onBar.move.left);
         // (4): the rule-based hint chips stay.
         await expect(page.locator(".nexts .chip").first()).toBeVisible({ timeout: 30_000 });
         await expectNoSeriousAxeIssues(page);
@@ -789,12 +946,22 @@ step(
         await page.waitForURL(new RegExp(`${esc(draft)}/check$`));
         await expect(page.getByText(/^Check it, part \d+ of \d+$/)).toBeVisible();
 
+        // BLD-C285: back on the first telling, the person now has an earlier draft, and its card sits under the
+        // box in the 960px column, on its edges (it once sat 120px to the left of the box here).
+        await page.goto("/share");
+        await expect(root).toHaveClass(/\bcapture\b/);
+        await expectEarlierDraftUnderBox(page, 1440);
+        await expectNoSeriousAxeIssues(page);
+
         // (5): the phone is unchanged: no Capture first layout, and Move to Review stays in its dock.
         await page.setViewportSize({ width: 390, height: 844 });
         await page.goto(draft);
         await expect(page.getByText(words).first()).toBeVisible();
         await expect(root).not.toHaveClass(/\bcapture\b/);
         await expect(moveLink.or(moveButton).filter({ visible: true }).first()).toBeVisible();
+        // BLD-C285 on a phone: the card under the box too, after its count and before the privacy line.
+        await page.goto("/share");
+        await expectEarlierDraftUnderBox(page, 390);
         await page.setViewportSize({ width: 1440, height: 900 });
       },
       // The worker's own 10-second switch cache, waited out pass or fail, so the steps after this meet it on.
@@ -813,6 +980,50 @@ step(
 /** What CI's fake speech route hears for every 5 seconds of audio (services/worker/gateway/speech.py FAKE_SAMPLE). */
 const HEARD =
   "Branch staff type every change of bank form twice because the scanned copy is hard to read, and it adds a day to each request.";
+
+/** CI's browser has no microphone; this one plays a steady tone, which the fake route hears as HEARD. Synthetic. */
+async function toneMicrophone(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    if (!navigator.mediaDevices) return;
+    navigator.mediaDevices.getUserMedia = async () => {
+      const ctx = new AudioContext();
+      const tone = ctx.createOscillator();
+      const out = ctx.createMediaStreamDestination();
+      tone.connect(out);
+      tone.start();
+      return out.stream;
+    };
+  });
+}
+
+/** Since DEC-169 nothing shows in the box while recording, so the fake route has heard HEARD once Stop's clock
+ * ("Stop, 0:07"; the time is shown, not read) is past its 5 seconds, with room for audio still on its way. */
+async function heardEnough(stop: Locator): Promise<void> {
+  await expect(stop).toHaveText(/^Stop, 0:(?:0[7-9]|[1-5]\d)$/, { timeout: 30_000 });
+}
+
+/** What the row's status line says from now on (C-PROMPT.voice, DEC-169), kept as it changes: the fake route types a
+ * note up in moments, so "Typing it up in English…" can be gone before a look at the screen would find it. */
+async function statusSaid(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const w = window as Window & { journeySaid?: string[] };
+    const said: string[] = [];
+    w.journeySaid = said;
+    const read = () => {
+      for (const el of Array.from(document.querySelectorAll('[role="status"]'))) {
+        const text = (el.textContent ?? "").trim();
+        if (text && !said.includes(text)) said.push(text);
+      }
+    };
+    read();
+    new MutationObserver(read).observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+  });
+  return () => page.evaluate(() => (window as Window & { journeySaid?: string[] }).journeySaid ?? []);
+}
 
 /** axe without the reflow check's 320 px resize, for a state a resize would end: Home's box crosses its phone layout
  * at 640 px (compose.tsx `useIsPhone`) and would remount mid-recording. The same tags and bar as e2e/helpers. */
@@ -891,22 +1102,11 @@ async function homeBox(page: Page): Promise<{ hint: Rect; plus: Rect; round: Rec
 step(
   "J-SHARE/v7",
   "S-04B",
-  'Home\'s mic: the round button in the empty box, its hint over it on arrival and clear of the "+" on a phone; a tap makes the draft once, and the note lands on Share a problem',
-  { needs: ["S-03", "C-PROMPT.voice", "L-DRAFT.voice", "S-04B", "BLD-C220"] },
+  'Home\'s mic: the round button in the empty box, its hint over it on arrival and clear of the "+" on a phone; a tap makes the draft once; while recording only Stop and its clock, the box empty; after Stop the note is typed up in English into the box to change, and Continue takes it to Share a problem',
+  { needs: ["S-03", "C-PROMPT.voice", "L-DRAFT.voice", "S-04B", "BLD-C220", "BLD-C284", "BLD-C286"] },
   async ({ page }, info) => {
     info.setTimeout(120_000); // about 5 seconds of tone for the fake route to hear, then the note is finished
-    // CI's browser has no microphone; this one plays a steady tone, which the fake route hears as HEARD. Synthetic.
-    await page.addInitScript(() => {
-      if (!navigator.mediaDevices) return;
-      navigator.mediaDevices.getUserMedia = async () => {
-        const ctx = new AudioContext();
-        const tone = ctx.createOscillator();
-        const out = ctx.createMediaStreamDestination();
-        tone.connect(out);
-        tone.start();
-        return out.stream;
-      };
-    });
+    await toneMicrophone(page);
     // Reduced motion keeps the hint still (no slide in), so its place reads the same on every frame. It
     // still goes at 5.9 s (BLD-C240, which v7b times); the checks of its place below come in the first
     // seconds.
@@ -948,17 +1148,41 @@ step(
     await page.setViewportSize({ width: 1440, height: 900 });
     await expectNoSeriousAxeIssues(page);
 
-    // A tap makes Home's draft, before any audio, and records (C-PROMPT.voice).
+    // A tap makes Home's draft, before any audio, and records (C-PROMPT.voice). While recording (BLD-C284, DEC-169)
+    // the row is the recording bar only: "Stop" with its running time, not read, and "Listening. Up to 3 minutes.";
+    // no mic, no "+" and no send, and the box stays empty and can't be typed in.
+    const said = await statusSaid(page);
     await round.click();
-    const stop = page.getByRole("button", { name: "Stop, and use what you said" });
-    await expect(stop).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByText("Listening. Up to 3 minutes.")).toBeVisible();
+    const stop = page.getByRole("button", { name: "Stop", exact: true });
+    await expect(stop).toBeVisible();
+    await expect(stop).not.toHaveAttribute("aria-pressed");
+    await expect(page.getByRole("button", { name: "Speak instead" })).toHaveCount(0);
+    await expect(page.getByText("Listening. Up to 3 minutes.").first()).toBeVisible();
+    const send = page
+      .getByRole("button", { name: "Continue to Share a problem" })
+      .or(page.getByRole("link", { name: "Continue to Share a problem" }));
+    await expect(send).toHaveCount(0);
+    await expect(page.locator(".hm-prompt").getByRole("button", { name: PLUS })).toHaveCount(0);
+    await expect(box).toHaveValue("");
+    await expect(box).not.toBeEditable();
     await axeInPlace(page);
-    // About 5 seconds of tone is heard as HEARD, and what is heard comes into the box.
-    await expect(box).toHaveValue(new RegExp(esc(HEARD)), { timeout: 30_000 });
+    // About 5 seconds of tone is heard as HEARD; nothing of it shows until Stop.
+    await heardEnough(stop);
+    await expect(box).toHaveValue("");
     await stop.click();
 
-    // Once the note is finished the page goes on to Share a problem, with the note as the draft's message.
+    // DEC-169: "Typing it up in English…", then the note lands in Home's box in English, editable, with the small mic
+    // back; Home stays (BLD-C284).
+    await expect(box).toHaveValue(new RegExp(esc(HEARD)), { timeout: 30_000 });
+    expect(await said(), "the row said it was typing the note up").toContain("Typing it up in English…");
+    await expect(page.getByRole("button", { name: "Speak instead" })).toBeVisible({ timeout: 30_000 });
+    await expect(stop).toHaveCount(0);
+    await expect(box).toBeEditable();
+    expect(new URL(page.url()).pathname, "Stop leaves the note on Home").toBe("/home");
+    await axeInPlace(page);
+
+    // Continue takes the note on to Share a problem, as the draft's message, from the one draft the tap made.
+    await page.getByRole("link", { name: "Continue to Share a problem" }).click();
     await page.waitForURL(/\/share\/[0-9a-f-]{36}$/, { timeout: 30_000 });
     await expect(page.getByText(HEARD).first()).toBeVisible();
     expect(made, "Home makes one draft").toHaveLength(1);
@@ -1101,6 +1325,70 @@ step(
   },
 );
 
+step(
+  "J-SHARE/v7d",
+  "S-04B",
+  'Tell it\'s mic: no "Add to your draft" while recording; after Stop the note is typed up in English into the box, to change, and "Add to your draft" adds it to the draft as one message',
+  { needs: ["S-04B", "C-PROMPT.voice", "L-DRAFT.voice", "BLD-C284", "BLD-C286"] },
+  async ({ page }, info) => {
+    info.setTimeout(120_000); // the first run of the draft, then about 7 seconds of tone and the note
+    await toneMicrophone(page);
+    const words =
+      "Investors call the branch twice about a failed SIP debit because the message gives only a code.";
+    await signInAsFresh(page, VOICE_ADD);
+    await emptyShare(page);
+    await composeBox(page).fill(words);
+    await page.getByRole("button", { name: "Start my draft" }).click();
+    await page.waitForURL(/\/share\/[0-9a-f-]{36}$/);
+    const draft = new URL(page.url()).pathname;
+    await expect(page.getByText(words).first()).toBeVisible();
+    await expect(page.getByText("Up to date", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+    const added: string[] = [];
+    page.on("request", (r) => {
+      if (
+        r.method() === "POST" &&
+        new URL(r.url()).pathname === `/api${draft.replace(/^\/share/, "/drafts")}/messages`
+      ) {
+        added.push(r.url());
+      }
+    });
+
+    // The small mic records (DEC-169): the recording bar only, no "Add to your draft", the box empty and read-only.
+    const box = page.getByRole("textbox", {
+      name: "Add a detail, like how often it happens or what you tried",
+    });
+    const said = await statusSaid(page);
+    await page.getByRole("button", { name: "Speak instead" }).click();
+    const stop = page.getByRole("button", { name: "Stop", exact: true });
+    await expect(stop).toBeVisible();
+    const add = page.getByRole("button", { name: "Add to your draft" });
+    await expect(add).toHaveCount(0);
+    await expect(box).toHaveValue("");
+    await expect(box).not.toBeEditable();
+    await heardEnough(stop);
+    await stop.click();
+
+    // "Typing it up in English…", then the note in the box, editable, and nothing sent until the person sends it.
+    await expect(box).toHaveValue(new RegExp(esc(HEARD)), { timeout: 30_000 });
+    expect(await said(), "the row said it was typing the note up").toContain("Typing it up in English…");
+    await expect(box).toBeEditable();
+    expect(added, "nothing is added before the person sends it").toHaveLength(0);
+    await expect(add).toBeVisible();
+    await add.click();
+
+    // One message with the heard words, the box empty, still Tell it.
+    await expect(box).toHaveValue("", { timeout: 30_000 });
+    await expect(page.getByText(HEARD).first()).toBeVisible();
+    expect(added, "one message added to the draft").toHaveLength(1);
+    expect(new URL(page.url()).pathname, "it stays on Tell it").toBe(draft);
+    // Saved: a reload brings the message back.
+    await page.reload();
+    await expect(page.getByText(HEARD).first()).toBeVisible();
+    await expect(page.getByText(words).first()).toBeVisible();
+    await expectNoSeriousAxeIssues(page);
+  },
+);
+
 // --- A2: a file while the assistant is off (BLD-C225 to BLD-C227) -----------------------------------------------------
 
 /** BLD-C227: a checking file's line while its personal details check waits for the assistant (check/model.ts
@@ -1173,5 +1461,62 @@ step(
     }).toPass({ timeout: 150_000, intervals: [10_000] });
     await expect(waiting).toHaveCount(0);
     await expect(page.getByText(/^Didn.t upload\./)).toHaveCount(0);
+  },
+);
+
+// --- DEC-166: "Clear" on Tell it's bar (BLD-C283) --------------------------------------------------------------------
+
+/** The question "Clear" asks in place (lane E's words, To confirm later). */
+const CLEAR_ASK = "Clear this draft? You won’t be able to open it again.";
+
+step(
+  "J-SHARE/v9",
+  "S-04B",
+  "Clear on Tell it's bar: it asks in place, and Keep it keeps the draft; Clear puts it away and goes Home, and Share a problem no longer offers it",
+  { needs: ["S-03", "S-04", "S-04B", "L-DRAFT", "BLD-C283", "BLD-C285"] },
+  async ({ page }) => {
+    const words =
+      "Walk-in investors wait at the branch while staff print the same NAV report again, because the old one is never filed.";
+    await signInAsFresh(page, CLEARER);
+    await emptyShare(page);
+    await composeBox(page).fill(words);
+    await page.getByRole("button", { name: "Start my draft" }).click();
+    await page.waitForURL(/\/share\/[0-9a-f-]{36}$/);
+    const draft = new URL(page.url()).pathname;
+    await expect(page.getByText(words).first()).toBeVisible();
+
+    // Before: the first telling offers this draft, and its button opens it again.
+    await page.goto("/share");
+    const card = page.getByRole("region", { name: "Your earlier draft" });
+    await expect(card).toBeVisible();
+    await card.getByRole("button", { name: "Continue that draft", exact: true }).click();
+    await page.waitForURL(new RegExp(`${esc(draft)}$`));
+    await expect(page.getByText(words).first()).toBeVisible();
+
+    // Clear asks in place first: the question, with "Keep it" focused; "Keep it" leaves the draft as it was.
+    const bar = page.locator(".dock.cbar");
+    const clear = bar.getByRole("button", { name: "Clear", exact: true });
+    const ask = bar.getByRole("group", { name: CLEAR_ASK });
+    await clear.click();
+    await expect(ask).toBeVisible();
+    await expect(ask.getByRole("button", { name: "Keep it", exact: true })).toBeFocused();
+    await expectNoSeriousAxeIssues(page);
+    await ask.getByRole("button", { name: "Keep it", exact: true }).click();
+    await expect(ask).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByText(words).first()).toBeVisible();
+
+    // Clear, then Clear: the draft is put away and Home opens.
+    await clear.click();
+    await ask.getByRole("button", { name: "Clear", exact: true }).click();
+    await page.waitForURL((url) => url.pathname === "/" || url.pathname === "/home");
+
+    // After: the first telling starts empty and offers no earlier draft, once everything it asked for is in.
+    await page.goto("/share");
+    await expect(composeBox(page)).toHaveValue("");
+    await page.waitForLoadState("networkidle");
+    await expect(card).toHaveCount(0);
+    await expect(page.getByText(words)).toHaveCount(0);
+    await expectNoSeriousAxeIssues(page);
   },
 );

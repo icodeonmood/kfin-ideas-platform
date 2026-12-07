@@ -5,8 +5,8 @@
   "canvas_version": 106,
   "date": "2026-11-16"
  },
- "generated": "2026-11-16",
- "last_delta": null,
+ "generated": "2026-12-07",
+ "last_delta": "D-0002",
  "modules": [
   {
    "id": "P-DECISIONS",
@@ -112,8 +112,8 @@
    "id": "P-ROUTES",
    "title": "Screens, routes and navigation",
    "file": "00-overview/ROUTES.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "reference/prototype/canvas.json",
    "source_sha": "54bd41a462915528",
    "depends_on": [],
@@ -133,14 +133,14 @@
     "P-ROUTES.screens",
     "P-ROUTES.state"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0001"
   },
   {
    "id": "F-A11Y",
    "title": "Accessibility",
    "file": "01-foundations/F-A11Y.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "reference/css/kit.css",
    "source_sha": "001aef650dc8a98e",
    "depends_on": [
@@ -156,7 +156,7 @@
     "F-A11Y.rules",
     "F-A11Y.shortcuts"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0001"
   },
   {
    "id": "F-COLOR",
@@ -546,8 +546,8 @@
    "id": "C-DRAFT-PANEL",
    "title": "The draft, as a live document",
    "file": "02-components/C-DRAFT-PANEL.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "reference/css/boards/Compose.css",
    "source_sha": "1a6f672be71b3f66",
    "depends_on": [
@@ -568,7 +568,7 @@
     "C-DRAFT-PANEL.reference",
     "C-DRAFT-PANEL.states"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0001"
   },
   {
    "id": "C-DROPDOWN",
@@ -923,8 +923,8 @@
    "id": "C-PROMPT",
    "title": "Prompt box: type, speak, attach",
    "file": "02-components/C-PROMPT.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 3,
+   "status": "changed",
    "source": "reference/css/boards/Home.css",
    "source_sha": "b54a9b9a687c4e14",
    "depends_on": [
@@ -949,7 +949,7 @@
     "C-PROMPT.states",
     "C-PROMPT.voice"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0002"
   },
   {
    "id": "C-QCARD",
@@ -1411,8 +1411,8 @@
    "id": "J-RESUME",
    "title": "Start anywhere, finish anywhere",
    "file": "03-journeys/J-RESUME.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "reference/prototype/Home.dc.html",
    "source_sha": "829f665e2fced6b2",
    "depends_on": [
@@ -1429,7 +1429,7 @@
     "J-RESUME.boards",
     "J-RESUME.steps"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0001"
   },
   {
    "id": "J-REVIEW",
@@ -1655,8 +1655,8 @@
    "id": "S-03",
    "title": "Home",
    "file": "04-screens/S-03.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 3,
+   "status": "changed",
    "source": "reference/prototype/Home.dc.html",
    "source_sha": "829f665e2fced6b2",
    "depends_on": [
@@ -1708,14 +1708,14 @@
     "S-03.rules",
     "S-03.sections"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0002"
   },
   {
    "id": "S-04",
    "title": "Tell it (a new problem)",
    "file": "04-screens/S-04.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 3,
+   "status": "changed",
    "source": "reference/prototype/Compose.dc.html",
    "source_sha": "103ffbab3cd6a877",
    "depends_on": [
@@ -1768,14 +1768,14 @@
     "S-04.rules",
     "S-04.states"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0002"
   },
   {
    "id": "S-04B",
    "title": "Tell it: the conversation (from Home, or a saved draft)",
    "file": "04-screens/S-04B.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 3,
+   "status": "changed",
    "source": "reference/prototype/ComposeResume.dc.html",
    "source_sha": "b7edb23f22725fc4",
    "depends_on": [
@@ -1826,12 +1826,13 @@
     "V-FIELDS"
    ],
    "anchors": [
+    "S-04B.bar",
     "S-04B.layout",
     "S-04B.purpose",
     "S-04B.reference",
     "S-04B.rules"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0002"
   },
   {
    "id": "S-05",
@@ -2947,8 +2948,8 @@
    "id": "L-DRAFT",
    "title": "Building the draft from the person's words",
    "file": "05-logic/L-DRAFT.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 3,
+   "status": "changed",
    "source": "reference/css/draft-loader-module.js",
    "source_sha": "668c281ceec4814d",
    "depends_on": [
@@ -2987,7 +2988,7 @@
     "L-DRAFT.touchpoints",
     "L-DRAFT.voice"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0002"
   },
   {
    "id": "L-HIDE",
@@ -3620,8 +3621,8 @@
    "id": "V-ACC",
    "title": "Acceptance tests",
    "file": "07-validation/V-ACC.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 3,
+   "status": "changed",
    "source": "reference/prototype/Handoff.dc.html",
    "source_sha": "e0334143c46807a2",
    "depends_on": [
@@ -3658,7 +3659,7 @@
     "V-ACC.track",
     "V-ACC.visual"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0002"
   },
   {
    "id": "V-FIELDS",

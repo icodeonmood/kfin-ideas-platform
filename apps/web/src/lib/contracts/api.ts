@@ -1087,6 +1087,7 @@ export interface ReviewerQuestion {
     line: string; // "Kavya answered, today 4:32 pm"
     files: {
       id: string;
+      kind?: "file" | "link"; // BLD-B298: a link sent with the answer is named, never opened or checked
       name: string;
       hidden: string | null;
       customer_detail: boolean; // DEC-107
@@ -1127,9 +1128,9 @@ export interface WorthRevision {
   area: string | null;
 }
 export interface ReviewerArtefact {
-  kind: "file" | "own_words" | "similar_found" | "versions";
+  kind: "file" | "link" | "own_words" | "similar_found" | "versions";
   id?: string;
-  title: string;
+  title: string; // a link (BLD-B298): its whole address, masked, as plain text; never opened or fetched
   line: string;
   action: string; // "Open", "Read", "Compare", "See changes"
   customer_detail?: boolean; // a file: the scan found a customer detail (DEC-107); the desk opens it, marked
