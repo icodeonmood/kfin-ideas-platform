@@ -32,6 +32,13 @@ def test_bld_f126_a_conversation_file_keeps_its_rights_when_the_idea_closes(stat
     assert F.closed_to_crew({"purpose": "conversation", "idea_status": status}) is False
 
 
+@pytest.mark.parametrize("status", CLOSED)
+def test_bld_f126_an_answer_s_file_keeps_its_rights_when_the_idea_closes(status: str) -> None:
+    # S-08 lists an answer's checked files to the crew (convo/reads.py `_answer_files`, DEC-129); S-09 never does, so
+    # only the files S-09 lists close (lane B's review of a6e3018a, lane E's W-626)
+    assert F.closed_to_crew({"purpose": "idea", "answer_id": "an-answer", "idea_status": status}) is False
+
+
 def test_bld_f126_the_route_closes_on_the_same_statuses_that_close_s09_s_team_up_card() -> None:
     # S-09 gives the crew no files on exactly these (colleague.py, BLD-F125); the route must never drift from it.
     assert set(F.CREW_CLOSED) == set(colleague.CLOSED_FOR_TEAM_UP) == set(CLOSED)

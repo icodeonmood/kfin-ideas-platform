@@ -356,11 +356,14 @@ def file_check(row: dict[str, Any]) -> str | None:
 
 def closed_to_crew(row: dict[str, Any]) -> bool:
     """BLD-F126 (DEC-170, W-624): whether the idea closed under this file, so its crew no longer open it: one of the
-    idea's own files (`purpose` "idea") on an idea not picked, withdrawn or merged (`CREW_CLOSED`). A crew member's
-    earlier "View" link then gets not found, as anyone off the crew does, and never opens after S-09 says "nobody
-    else can see it now". A conversation file keeps its rights (S-08). The sharer, the person who added the file,
-    the review desk and the Ones Committee keep theirs."""
-    return row.get("purpose") == IDEA and row.get("idea_status") in CREW_CLOSED
+    idea's own files as S-09 lists them (`purpose` "idea", on no answer) on an idea not picked, withdrawn or merged
+    (`CREW_CLOSED`). A crew member's earlier "View" link then gets not found, as anyone off the crew does, and never
+    opens after S-09 says "nobody else can see it now". An answer's file and a conversation file keep their rights,
+    as S-08 lists them to the crew (`convo/reads.py`, DEC-129; lane B's review, W-626). The sharer, the person who
+    added the file, the review desk and the Ones Committee keep theirs."""
+    return (
+        row.get("purpose") == IDEA and row.get("answer_id") is None and row.get("idea_status") in CREW_CLOSED
+    )
 
 
 def _rights(conn: Conn, row: dict[str, Any], user_id: str) -> tuple[Viewer, bool, bool]:
