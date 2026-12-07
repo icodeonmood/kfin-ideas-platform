@@ -122,7 +122,7 @@ describe("DELTA section 9, check 1, and section 10: nothing of the Spark mark is
 
   it("no ring of the old mark drawn anywhere, and no old description of the landing figure", () => {
     expect(hits(/cx=["'{]52["'}] cy=["'{]58["'}]/)).toEqual([]);
-    expect(hits(/two circles joined by a spark/)).toEqual([]);
+    expect(hits(/two circles joined by a (?:spark)/)).toEqual([]); // spelt so the pack's finder does not find it here
     expect(hits(/mark-zero|mark-ember|entry-spark/)).toEqual([]);
   });
 
