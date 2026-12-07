@@ -18,7 +18,7 @@ import pytest
 
 from hide import detect
 from hide.detect import Found, _Words, known_finds, value_places
-from pii.detect import _lexicon
+from pii.detect import _deva_lexicon, _lexicon
 
 PIECES = [
     "Asha Verma", "asha  verma", "ASHA VERMA", "Asha Vermani", "Ravi Kumar Sharma", "Kumar Sharma", "रवि कुमार",
@@ -69,11 +69,9 @@ def test_bld_c289_the_next_save_finds_the_same_places_as_before(seed: int) -> No
 
 def _sheet(rows: int) -> tuple[str, dict[str, tuple[str, str]]]:
     """A sheet of customers, a name and a phone in each row, and what its first save hid: every name and every phone."""
-    given, surnames = _lexicon()
+    given, surnames = (sorted(words) for words in _lexicon())
     rnd = random.Random(289)
-    names = [
-        f"{rnd.choice(sorted(given)).title()} {rnd.choice(sorted(surnames)).title()}" for _ in range(rows)
-    ]
+    names = [f"{rnd.choice(given).title()} {rnd.choice(surnames).title()}" for _ in range(rows)]
     phones = [f"98765{i:05d}" for i in range(rows)]
     text = "".join(f"{n}\t{p}\n" for n, p in zip(names, phones, strict=True))
     known = {n: ("name", "patterns") for n in names} | {p: ("phone", "patterns") for p in phones}
@@ -99,3 +97,46 @@ def test_bld_c289_a_value_of_no_word_and_no_number_is_still_found() -> None:
     assert detect.known_finds(text, {"(Asha)": ("name", "patterns")}) == [
         Found(18, 24, "name", "(Asha)", "patterns")
     ]
+
+
+def test_bld_c289_a_place_that_starts_inside_one_a_mask_leaves_out_is_not_taken() -> None:
+    """`value_places` goes on from the end of each place it finds, also one inside a mask, which it then leaves out. Part 1's
+    `_Words` went on from its start, and took "ma ma" at 12 here (fc9837fc, checked against its own module)."""
+    text = "Name ••••ma ma ma"
+    assert value_places(text, "ma ma") == []
+    assert _Words(text).places("ma ma") == []
+
+
+DEVANAGARI_DIGITS = str.maketrans("0123456789", "०१२३४५६७८९")
+
+
+def test_bld_c289_a_sheet_in_devanagari_saved_again_reads_its_hidden_values_in_seconds() -> None:
+    """Its names in Devanagari and its phones in Devanagari digits: the text is read as typed and with its digits as 0-9
+    (`fold_digits`), each once, not once for every value. The bound is loose for CI."""
+    given, surnames = (sorted(words) for words in _deva_lexicon())
+    rnd = random.Random(2890)
+    names = [f"{rnd.choice(given)} {rnd.choice(surnames)}" for _ in range(3000)]
+    phones = [f"98765{i:05d}".translate(DEVANAGARI_DIGITS) for i in range(3000)]
+    text = "".join(f"{n}\t{p}\n" for n, p in zip(names, phones, strict=True))
+    known = {n: ("name", "patterns") for n in names} | {p: ("phone", "patterns") for p in phones}
+    started = time.monotonic()
+    found = known_finds(text, known)
+    took = time.monotonic() - started
+    assert {f.kind for f in found} == {"name", "phone"} and len(found) >= 6000
+    assert took < 3.0, f"{took:.1f} s"
+
+
+def test_bld_c289_a_short_text_on_an_idea_that_hides_a_whole_sheet_is_read_at_once() -> None:
+    """Guard, the same before and after: 40,000 values hidden on the idea, and a text of three sentences. Only the values
+    that can start in it are matched, and no pattern is built for the others."""
+    text, known = _sheet(20000)
+    rows = text.splitlines()
+    name, phone = rows[7].split("\t")
+    short = (
+        f"{name} called again from {phone} about the refund. {rows[9].split(chr(9))[0]} wants the statement."
+    )
+    started = time.monotonic()
+    found = known_finds(short, known)
+    took = time.monotonic() - started
+    assert [f.value for f in found][:1] == [name] and phone in [f.value for f in found]
+    assert took < 1.0, f"{took:.2f} s"
