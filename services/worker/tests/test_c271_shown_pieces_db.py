@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from hide import backfill, detect, hide_message, recheck, show
+from hide import backfill, core, detect, hide_message, recheck, show
 from hide.core import details_for
 from hide.detect import mask
 from tests.test_hide_store import hdb, idea, made_up, masked_message, message, person
@@ -101,3 +101,24 @@ def test_bld_c271_a_name_with_a_piece_the_person_does_not_show_is_hidden_as_befo
     with db.transaction():
         out = hide_message(db, iid, longer, by=uid, source_id=mid, gatekeeper=False)
     assert "Sunita" not in out.masked and "Joshi" not in out.masked and "Verma" not in out.masked
+
+
+def test_bld_c271_a_name_an_earlier_pass_hid_over_the_shown_pieces_reads_as_shown_at_the_next_save(
+    hdb: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A server that ran the pass before this one (r9) hid "Sunita Joshi" whole over the two pieces the person shows. The
+    pass only adds, so this one leaves that row; the person's next save of the text reads the name as they show it."""
+    db = hdb
+    uid, iid, mid, words = _both_pieces_shown(db)
+    shown = masked_message(db, mid)
+    with monkeypatch.context() as r9:  # the rules as they were: the whole name is a find like any other
+        r9.setattr(core, "_of_shown_parts", lambda *_: False, raising=False)
+        backfill.run(db, {"ideas": [iid]})
+    hidden = masked_message(db, mid)
+    assert "Sunita" not in hidden and "Joshi" not in hidden
+    backfill.run(db, {"ideas": [iid]})
+    assert masked_message(db, mid) == hidden
+    with db.transaction():
+        out = hide_message(db, iid, words, by=uid, source_id=mid, gatekeeper=False)
+    assert out.masked == shown
+    assert _rows(db, iid, mid) == SHOWN_ROWS
