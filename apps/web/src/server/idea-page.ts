@@ -8,7 +8,8 @@
  * Defence in depth (DEC-104, P-PRODUCT.privacy, non-negotiable 7): whatever the worker sends, the sharer's page
  * (S-06) leaves only when it names the signed-in person as its sharer, a colleague's view (S-09) leaves with the
  * public fields only, a withdrawn idea's S-09 with its reference and one line (BLD-E011), and a redirect carries
- * nothing but where to go. Nothing here logs a body (non-negotiable 3).
+ * nothing but where to go. S-09's "Attached" leaves to the crew alone, checked files only (BLD-F125, DEC-107). Nothing
+ * here logs a body (non-negotiable 3).
  */
 import { NextResponse, type NextRequest } from "next/server";
 
@@ -58,6 +59,26 @@ const COLLEAGUE_PAGE_FIELDS = [
   "team_up",
 ] as const;
 
+/** BLD-F125: S-09's "Attached", for the crew alone (P-PRODUCT.privacy: "Attached files (after checking)"). The kinds
+ * the crew see (links wait for the lead, P18: adding "link" here and to the worker's `CREW_SEES_KINDS` is the change),
+ * the states they may open (DEC-107: never a file with a customer detail found) and the tile's fields (C-FILE). */
+const CREW_SEES_KINDS: readonly unknown[] = ["file"];
+const CREW_FILE_STATES: readonly unknown[] = ["checked", "hidden_checked"];
+const CREW_FILE_FIELDS = [
+  "id",
+  "kind",
+  "name",
+  "type",
+  "size",
+  "pages",
+  "state",
+  "state_label",
+  "meta",
+  "hidden_note",
+  "added_at",
+  "view_url",
+] as const;
+
 type Json = Record<string, unknown>;
 
 function pick(obj: unknown, keys: readonly string[]): Json {
@@ -65,6 +86,27 @@ function pick(obj: unknown, keys: readonly string[]): Json {
   if (!obj || typeof obj !== "object") return out;
   for (const k of keys) if (k in obj) out[k] = (obj as Json)[k];
   return out;
+}
+
+/** BLD-F125: the files S-09 may carry, only while its card says the person is on the crew (`on_crew`, as the worker
+ * decides it), only checked files with the tile's fields, and View only as the file's own masked copy. */
+function crewFiles(page: Json): Json[] | undefined {
+  const team = page.team_up as Json | undefined;
+  if (team?.state !== "on_crew" || !Array.isArray(page.files)) return undefined;
+  return page.files.flatMap((f: unknown) => {
+    if (!f || typeof f !== "object") return [];
+    const x = f as Json;
+    if (
+      !CREW_SEES_KINDS.includes(x.kind) ||
+      !CREW_FILE_STATES.includes(x.state) ||
+      x.customer_detail === true
+    ) {
+      return [];
+    }
+    const out = pick(x, CREW_FILE_FIELDS);
+    if (out.view_url !== `/api/files/${String(x.id)}/view`) delete out.view_url;
+    return [out];
+  });
 }
 
 /** A withdrawn idea's S-09 (BLD-E011): the reference and one line, no title, summary, crew, track or name. */
@@ -104,11 +146,13 @@ export function guardView(body: unknown, me: CurrentUser): unknown {
     };
   }
   if (v.view === "colleague") {
+    const page = pick(v.page, COLLEAGUE_PAGE_FIELDS);
+    const files = crewFiles((v.page ?? {}) as Json);
     return {
       view: "colleague",
       screen: "S-09",
       idea: pick(v.idea, COLLEAGUE_IDEA_FIELDS),
-      page: pick(v.page, COLLEAGUE_PAGE_FIELDS),
+      page: files ? { ...page, files } : page,
     };
   }
   if (v.view === "desk" || v.view === "draft") return { view: v.view, to: v.to };

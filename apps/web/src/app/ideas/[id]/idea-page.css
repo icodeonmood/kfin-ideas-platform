@@ -928,7 +928,8 @@
   grid-template-areas:
     "problem team"
     "where where"
-    "about .";
+    "about ."
+    "attached .";
   gap: 0 48px;
   align-items: start;
 }
@@ -943,6 +944,11 @@
 
 .ip-about {
   grid-area: about;
+}
+
+/* BLD-F125: the crew's "Attached", under About this idea, in its column */
+.ip-attached {
+  grid-area: attached;
 }
 
 .ip-team {
@@ -1099,7 +1105,8 @@
       "problem"
       "team"
       "where"
-      "about";
+      "about"
+      "attached";
   }
 
   .ip-team {

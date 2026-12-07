@@ -729,6 +729,10 @@ export interface ColleagueView {
       link?: LinkWords;
       can_team_up: boolean;
     };
+    /** BLD-F125: the crew alone, while `team_up.state` is "on_crew": the idea's own checked files under "Attached",
+     * as S-06's tiles carry them (no `added_by`, no `problem`). Never a link yet (P18), never a file with a customer
+     * detail found (DEC-107). */
+    files?: FileItem[];
   };
 }
 /** A reviewer lands on S-R2; the owner's draft opens where it was left (S-04B). */
