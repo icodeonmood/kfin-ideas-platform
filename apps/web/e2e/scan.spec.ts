@@ -86,7 +86,8 @@ test("an investor block is edited out; it can no longer be contested (DEC-106, R
     page,
     "The investor Pranav Menon called five times because the SIP registration slipped twice this month.",
   );
-  await scanSettles(page, id, "blocked");
+  // RED COPY (BLD-A269, never to land): the investor scan ends blocked, so this wait must fail with its result.
+  await scanSettles(page, id, "ready");
   const blocked = page.getByRole("heading", { level: 3, name: "Please take out some details first" });
   await expect(blocked).toBeVisible({ timeout: PAGE_MS });
   await expect(page.getByRole("button", { name: "Edit my idea" })).toBeVisible();
