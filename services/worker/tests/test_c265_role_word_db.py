@@ -41,18 +41,19 @@ def test_bld_c265_a_name_with_a_gap_in_it_after_a_role_word_saves_and_is_hidden(
 
 
 @GAPS
-def test_bld_c265_the_first_place_is_hidden_and_both_are_tagged_when_the_name_comes_again(
-    hdb: Any, gap: str
-) -> None:
-    """The second sentence has no detail of its own, so the rules leave the name there, as they do with one space: the
-    assistant finds that one. No model gets either."""
+def test_bld_c265_both_places_are_hidden_and_tagged_when_the_name_comes_again(hdb: Any, gap: str) -> None:
+    """The second sentence has no detail of its own. The rules left the name there, as they did with one space, until the
+    person's next save; since BLD-C269 the name hidden in the first sentence is hidden where the text says it again, whatever
+    the gap in it. No model gets either."""
     db = hdb
     uid, code = person(db)
     iid = idea(db, code)
     phone = made_up()[2]
     text = f"Customer Sunita{gap}Joshi called from {phone}. We told {NAME} to wait."
     _, out = message(db, iid, uid, text)
-    assert out.masked == f"Customer {MASKED} called from {mask('phone', phone)}. We told {NAME} to wait."
+    assert out.masked == (
+        f"Customer {MASKED} called from {mask('phone', phone)}. We told {mask('name', NAME)} to wait."
+    )
 
     sent = str(tag_payload(db, scope_for(iid), {"text": text}, d=Directory().compile()).payload["text"])
     assert "Sunita" not in sent and "Joshi" not in sent

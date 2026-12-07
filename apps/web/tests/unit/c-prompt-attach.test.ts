@@ -6,9 +6,10 @@
  * added shows as a row in the box with "Remove {name}"; on Home and an empty S-04 the first file makes the draft once
  * (POST /api/drafts, the same call as the first send), a second file does not make another, and Home's send continues
  * into THAT draft; the draft page puts the draft's files back in the box.
- * S-04B in Capture first (`ai.all` off): no draft panel and no "Forms as you write", the full width, and the tool row
- * "+", Move to Review, its readiness line (tied with aria-describedby); the hint chips stay. Full mode keeps today's
- * design plus "+". The phone is unchanged except "+". axe on each state. Synthetic words and files only.
+ * S-04B in Capture first (`ai.all` off): no draft panel and no "Forms as you write", the full width; Move to Review
+ * and its readiness line (tied with aria-describedby) are in Tell it's bar, as in every mode since DEC-166 (BLD-C283),
+ * never in the tool row; the hint chips stay. Full mode keeps today's design plus "+". The phone is unchanged except
+ * "+". axe on each state. Synthetic words and files only.
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -210,7 +211,6 @@ function toolRow(): string[] {
   return [...foot.children].map((el) => {
     const c = el.className;
     if (c.includes("attach-w")) return "+";
-    if (c.includes("cmove")) return "move";
     if (c.includes("mic2")) return "mic";
     if (c.includes("sendw")) return "send";
     if (c.includes("cnt")) return "hint";
@@ -624,21 +624,20 @@ describe("C-PROMPT.attach on Share a problem and the draft page (S-04, S-04B; DE
 });
 
 describe("S-04B in Capture first (DEC-125, BLD-C212)", () => {
-  it('V-ACC S-04B Capture first: no draft panel and no Forms as you write, full width, "+" then Move to Review and its readiness line', async () => {
+  it("V-ACC S-04B Capture first: no draft panel and no Forms as you write, full width; Move to Review and its line in the bar (DEC-166)", async () => {
     await showCompose({ draftId: DRAFT, captureFirst: true });
     expect(host.querySelector(".cz.capture")).toBeTruthy();
     expect(host.querySelector(".canvas")).toBeNull();
     expect(text()).not.toContain(PANEL_COPY.forms);
     expect(text()).not.toContain(PANEL_COPY.failed); // no "Couldn't work this out" parts
     expect([...host.querySelectorAll("h2")].map((h) => h.textContent)).not.toContain(PANEL_COPY.heading);
-    expect(toolRow()).toEqual(["+", "move", "hint", "status", "mic", "send"]);
-    const move = host.querySelector(".cmove")!;
-    const go = move.querySelector("a")!;
+    expect(toolRow()).toEqual(["+", "hint", "status", "mic", "send"]);
+    const go = host.querySelector(".dock.cbar a")!;
     expect(go.textContent).toBe(PANEL_COPY.move);
     expect(go.getAttribute("href")).toBe(`/share/${DRAFT}/check`);
     const line = document.getElementById(go.getAttribute("aria-describedby")!)!;
     expect(line.textContent).toBe(READINESS.ready);
-    expect(line.classList.contains("cmove-l")).toBe(true);
+    expect(line.classList.contains("cbar-l")).toBe(true);
     // The rule-based hint chips stay (lib/canvas rules on the worker; no model call).
     expect(named("Say how often it happens")).toBeTruthy();
     expect(named("Say who feels it most")).toBeTruthy();
@@ -654,7 +653,9 @@ describe("S-04B in Capture first (DEC-125, BLD-C212)", () => {
       { draftId: DRAFT, captureFirst: true },
       draft({ char_count: 12, messages: [{ ...draft().messages[0]!, text: "Calls double." }] }),
     );
-    const btn = host.querySelector<HTMLButtonElement>(".cmove button")!;
+    const btn = [...host.querySelectorAll<HTMLButtonElement>(".dock.cbar button")].find(
+      (b) => b.textContent === PANEL_COPY.move,
+    )!;
     expect(btn.textContent).toBe(PANEL_COPY.move);
     expect(btn.getAttribute("aria-disabled")).toBe("true");
     expect(document.getElementById(btn.getAttribute("aria-describedby")!)?.textContent).toBe(READINESS.more);
@@ -663,7 +664,7 @@ describe("S-04B in Capture first (DEC-125, BLD-C212)", () => {
     expect(await axeSerious()).toEqual([]);
   });
 
-  it('V-ACC S-04B Capture first, the phone: unchanged except "+" (the sheet and the dock\'s Move to Review stay)', async () => {
+  it('V-ACC S-04B Capture first, the phone: unchanged except "+" (the sheet stays; Move to Review is in the bar)', async () => {
     phone = true;
     await showCompose({ draftId: DRAFT, captureFirst: true });
     expect(host.querySelector(".cz.capture")).toBeNull();
@@ -715,6 +716,8 @@ describe('The "+" and the Capture first layout in CSS (WCAG 2.1 AA; BLD-C212, C2
     expect(rule(".cz.capture .cmain")).toContain("grid-template-columns: minmax(0, 960px);");
     expect(rule(".cz.capture .cmain")).toContain("justify-content: center;");
     expect(rule(".cz.capture.has .tin,\n.cz.capture.has .cdock > *")).toContain("max-width: none;");
-    expect(rule(".cz .cmove-l")).toContain("color: var(--mute);");
+    // DEC-166 (BLD-C283): the readiness line is the bar's now, in its own class outside the page (the shell's slot).
+    expect(css).not.toMatch(/\.cmove/);
+    expect(rule(".dock.cbar .cbar-l")).toContain("color: var(--mute2);");
   });
 });

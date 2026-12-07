@@ -91,7 +91,7 @@ export function OneDashboard({ one }: { one: MyOne }) {
           <span className="jersey-bar" aria-hidden="true" />
         </div>
         <div className="one-hero-copy">
-          <OneSpark inductionNo={one.induction_no} colour={one.tier_colour} size={72} zeros />
+          <OneSpark inductionNo={one.induction_no} colour={one.tier_colour} size={72} />
           <h2 id="od-title" className="t-display">
             You&apos;re No. {one.number}
           </h2>

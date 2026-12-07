@@ -585,8 +585,19 @@ describe("S-06B screen: hidden details (C-HIDDEN, L-HIDE.rules/6)", () => {
   const HID = "a1b2c3d4-0000-4000-8000-000000000001";
   const SHOW = `/api/drafts/${REF}/hidden/${HID}/show`;
 
+  /** The server keeps what its answer to "Show it" says, so the page read again after it (BLD-C268) shows that. */
   async function showWith(answer: Answer) {
-    await mount([(m, u) => (m === "POST" && u === SHOW ? answer : undefined), ...base()]);
+    let now = page();
+    await mount([
+      (m, u) => {
+        if (m !== "POST" || u !== SHOW) return undefined;
+        if (!answer.fail && (answer.status ?? 200) < 300) {
+          now = { ...now, hidden: [answer.body as EditPageResponse["hidden"][number]] };
+        }
+        return answer;
+      },
+      ...base(() => now),
+    ]);
     await click(button("Show it"));
     await click(all('[role="radio"]').find((r) => /made up for the example/.test(text(r))));
     const confirm = all("button").filter((b) => nameOf(b) === "Show it");

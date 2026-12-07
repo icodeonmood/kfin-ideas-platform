@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useId, useState, useSyncExternalStore } from "react";
 
-import { SparkMark } from "@/components/spark-mark";
+import { Logo } from "@/components/logo";
 import type { NavItem } from "@/lib/rbac";
 import type { ShellData, ShellRow } from "@/server/shell";
 
@@ -142,10 +142,8 @@ export function Sidebar({
       <div className="sb-in">
         <div className="sb-top">
           <Link href={home?.href ?? "/"} className="sb-brand" aria-label="1% Club, Home">
-            <SparkMark height={26} />
-            <span className="sb-word" aria-hidden="true">
-              1% Club
-            </span>
+            <Logo height={24} className="sb-logo-full" />
+            <Logo lockup="symbol" height={28} className="sb-logo-mark" />
           </Link>
           <button
             type="button"

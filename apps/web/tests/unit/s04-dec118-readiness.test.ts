@@ -2,9 +2,9 @@
 /**
  * DEC-118 (BLD-C195): "Move to Review" turns on once the words reach the minimum to check and no run is still building;
  * title, summary and area are no longer waited for, and a run that failed, or that the page gave up on, counts as
- * finished. V-ACC for S-04 and S-04B readiness and the C-DRAFT-PANEL states, on a desktop (the panel's footer and its
- * line, S-04.rules/2) and on a phone (the dock's button), against a mocked A-API. "All 6 parts are in" stays the
- * loader's line for all six (BLD-C157). Synthetic words only.
+ * finished. V-ACC for S-04B readiness and the C-DRAFT-PANEL states, on a desktop (Tell it's bar with its line beside
+ * the button, S-04.rules/2, DEC-166) and on a phone (the bar's button alone), against a mocked A-API. "All 6 parts
+ * are in" stays the loader's line for all six (BLD-C157). Synthetic words only.
  */
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -177,18 +177,18 @@ async function mount(...shapes: Draft[]) {
 
 const moves = () =>
   [...host.querySelectorAll("button, a")].filter((b) => b.textContent?.trim() === "Move to Review");
-/** The one "Move to Review" of the layout: the panel's footer on a desktop, the dock on a phone. */
+/** The one "Move to Review" of the layout: in Tell it's bar at every width (DEC-166, BLD-C283). */
 function move(): HTMLElement {
   const all = moves();
   expect(all).toHaveLength(1);
   return all[0] as HTMLElement;
 }
-const footLine = () => host.querySelector(".cvfn")?.textContent ?? null;
+const footLine = () => host.querySelector(".dock.cbar .cbar-l")?.textContent ?? null;
 
 function expectOff(line: string) {
   expect(move().tagName).toBe("BUTTON");
   expect(move().getAttribute("aria-disabled")).toBe("true");
-  // The line under the button is the desktop panel's; the phone's dock has the button alone (S-04.phone).
+  // The line beside the button is the desktop bar's; the phone's bar has the button alone (S-04.phone).
   expect(footLine()).toBe(phone ? null : line);
 }
 
@@ -290,27 +290,26 @@ function panel(live: ReturnType<typeof streamed>, isPhone: boolean) {
     running: live.running,
     saved: true,
   });
-  act(() =>
-    root.render(
-      createElement(DraftPanel, { live, readiness, moveHref: CHECK, hidden: null, phone: isPhone }),
-    ),
-  );
+  act(() => root.render(createElement(DraftPanel, { live, hidden: null, phone: isPhone })));
+  return readiness;
 }
 
 describe("V-ACC C-DRAFT-PANEL, DEC-118: the panel's states", () => {
-  it("desktop: all six in: 'All 6 parts are in', the ready line, Move to Review on", () => {
-    panel(streamed(), false);
+  it("desktop: all six in: 'All 6 parts are in'; ready for the bar, and the panel has no button (DEC-166)", () => {
+    const readiness = panel(streamed(), false);
     expect(host.textContent).toContain(LOADER_ALL_IN);
     expect(LOADER_ALL_IN).toBe("All 6 parts are in");
-    expect(footLine()).toBe("Looks right? Check the sorting and send it.");
-    expect(move().tagName).toBe("A");
+    expect(readiness).toBe("ready");
+    expect(READINESS.ready).toBe("Looks right? Check the sorting and send it.");
+    expect(moves()).toHaveLength(0);
+    expect(host.textContent).not.toContain(READINESS.ready);
   });
 
-  it("desktop: the area waiting: no all-in line, and Move to Review on all the same", () => {
-    panel(streamed({ area: null }), false);
+  it("desktop: the area waiting: no all-in line, and ready all the same", () => {
+    const readiness = panel(streamed({ area: null }), false);
     expect(host.textContent).not.toContain(LOADER_ALL_IN);
-    expect(footLine()).toBe(READINESS.ready);
-    expect(move().tagName).toBe("A");
+    expect(readiness).toBe("ready");
+    expect(moves()).toHaveLength(0);
   });
 
   it("phone: the tube fills for all six only; the sheet holds no button of its own", () => {
@@ -319,7 +318,7 @@ describe("V-ACC C-DRAFT-PANEL, DEC-118: the panel's states", () => {
     panel(streamed(), true);
     expect(tube().classList.contains("ph")).toBe(true);
     expect(tube().classList.contains("all")).toBe(true);
-    expect(moves()).toHaveLength(0); // the dock holds it (S-04.phone), as checked above
+    expect(moves()).toHaveLength(0); // the bar holds it (DEC-166), as checked above
     act(() => root.unmount());
     host.remove();
     panel(streamed({ area: null }), true);

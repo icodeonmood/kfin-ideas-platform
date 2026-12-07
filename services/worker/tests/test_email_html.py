@@ -273,17 +273,26 @@ def test_text_colours_meet_aa(theme: str) -> None:
     assert _contrast(email_html.PANEL_MUTED, email_html.INK) >= 4.5
 
 
-def test_the_mark_is_ink_on_paper_and_white_only_in_dark_mode() -> None:
+def test_the_logo_is_on_its_paper_tile_and_on_dark_only_in_dark_mode() -> None:
+    """DEC-172 (BLD-D058, BLD-G023): the header is the 1% Club logo, the Balance Mark lock-up, as a hosted PNG: on its
+    own paper tile, and the supplied on-dark lock-up only for mail apps in dark mode. Its alt is the name, and nothing
+    types the name beside it (one logo per view, 1pc-logo-handoff DELTA.md L9)."""
     auto = email_html.compose(_load(REPO, "reviewed"), SAMPLE, BASE).html
-    assert "email-mark-ink@2x.png" in auto
-    # The white mark is only for mail apps in dark mode, and Outlook desktop never sees it.
+    assert "email-logo-on-paper@2x.png" in auto
+    # The on-dark logo is only for mail apps in dark mode, and Outlook desktop never sees it.
     head, dark = auto.split("<!--[if !mso]><!-->", 1)
     assert (
-        "email-mark-white@2x.png" not in head
-        and "email-mark-white@2x.png" in dark.split("<!--<![endif]-->")[0]
+        "email-logo-on-dark@2x.png" not in head
+        and "email-logo-on-dark@2x.png" in dark.split("<!--<![endif]-->")[0]
     )
     dark_preview = email_html.compose(_load(REPO, "reviewed"), SAMPLE, BASE, theme="dark").html
-    assert "email-mark-white@2x.png" in dark_preview and "email-mark-ink@2x.png" not in dark_preview
+    assert "email-logo-on-dark@2x.png" in dark_preview and "email-logo-on-paper@2x.png" not in dark_preview
+    for page, count in ((auto, 2), (dark_preview, 1)):
+        header = page.split('class="em-card"', 1)[0].split("<body", 1)[1]
+        logos = re.findall(r"<img\b[^>]*>", header)
+        assert len(logos) == count
+        assert all('width="82" height="24" alt="1% Club"' in tag for tag in logos), logos
+        assert ">1% Club<" not in header and "email-mark" not in page
 
 
 def _classes(html: str) -> set[str]:

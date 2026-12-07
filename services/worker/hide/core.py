@@ -180,18 +180,34 @@ def details_for(conn: Conn, idea_uuid: str, source: str, source_id: str) -> list
     return [dict(r) for r in rows]
 
 
+# A detail the review desk hid on this idea: it hid something here (its `hide.desk_hidden` audit row), and not only a team-up
+# text. Its hide on another idea also marks 'reviewer' the ask a draft sent there, kept under the draft. The desk never looked
+# at that draft, so what its sharer shows there stays their choice (BLD-C264, BLD-C267). Params: `entity` (`idea:<uuid>`).
+BY_DESK = (
+    "found_by = 'reviewer' AND source <> 'teamup' AND EXISTS (SELECT 1 FROM audit_log "
+    "WHERE entity = %(entity)s AND action = 'hide.desk_hidden')"
+)
+
+
 def known_values(
     conn: Conn, idea_uuid: str, extra_tags: set[str] | None = None, agreed: Iterable[str] = ()
 ) -> dict[str, tuple[str, str]]:
     """Values hidden on this idea by a reviewer or the gatekeeper (and `extra_tags`), to hide again wherever they
-    appear: value -> (kind, found_by). With a name the rules found, the full names in it (`detect.names_in`). `agreed`: the
-    names both the rules and the gatekeeper found in other people's texts (`agreed_names`). Read from the vault; never
-    leaves the worker."""
+    appear: value -> (kind, found_by). One the desk hid on another idea only is hidden too, as a find of the rules, so
+    that the person can show it (`BY_DESK`). With a name the rules found, the full names in it (`detect.names_in`).
+    `agreed`: the names both the rules and the gatekeeper found in other people's texts (`agreed_names`). Read from the
+    vault; never leaves the worker."""
     both = dict.fromkeys(agreed, ("name", "gatekeeper"))
     rows = conn.execute(
-        "SELECT DISTINCT vault_tag, kind, found_by FROM hidden_details WHERE idea_uuid = %s AND vault_tag IS NOT NULL "
-        "AND state = 'hidden' AND (found_by IN ('reviewer', 'gatekeeper') OR vault_tag = ANY(%s::text[]))",
-        (idea_uuid, sorted(extra_tags or set())),
+        f"SELECT DISTINCT vault_tag, kind, CASE WHEN found_by = 'reviewer' AND NOT ({BY_DESK}) THEN 'patterns' "  # noqa: S608
+        "ELSE found_by END AS found_by FROM hidden_details WHERE idea_uuid = %(idea)s AND vault_tag IS NOT NULL "
+        "AND state = 'hidden' AND (found_by IN ('reviewer', 'gatekeeper') OR vault_tag = ANY(%(tags)s::text[])) "
+        "ORDER BY found_by, kind",
+        {
+            "idea": idea_uuid,
+            "entity": f"idea:{uuid.UUID(idea_uuid)}",
+            "tags": sorted(extra_tags or set()),
+        },
     ).fetchall()
     if not rows:
         return both
@@ -200,13 +216,39 @@ def known_values(
     for r in rows:
         if r["vault_tag"] in mapping:
             value = mapping[r["vault_tag"]][1]
-            found_by = "reviewer" if r["found_by"] == "reviewer" else str(r["found_by"])
+            found_by = str(r["found_by"])
             if value and (value not in out or found_by == "reviewer"):
                 out[value] = (str(r["kind"]), found_by)
     for value, hidden in list(out.items()):
         for name in detect.names_in(value) if hidden == ("name", "patterns") else ():
             out.setdefault(name, hidden)
     return both | out
+
+
+# A value someone chose to hide: any row the desk stored (`BY_DESK` or not, a team-up text's included), and one hidden with
+# "Hide it" or carried as such a choice. Params: `idea`, `entity` (`idea:<uuid>`).
+_CHOSEN_SQL = """
+SELECT DISTINCT vault_tag, kind FROM hidden_details WHERE idea_uuid = %(idea)s AND vault_tag IS NOT NULL
+  AND state = 'hidden' AND (found_by = 'reviewer' OR id::text IN (
+    SELECT after->>'hidden_id' FROM audit_log WHERE entity = %(entity)s
+    AND (action = 'hide.rehidden' OR (action = 'hide.carried' AND after->>'chosen' = 'true'))))
+"""
+
+
+def chosen_values(conn: Conn, idea_uuid: str, agreed: Iterable[Agreed] = ()) -> tuple[str, ...]:
+    """The values `detect.find` looks for in a colleague's or a client's name too (`everywhere`), as the sweeps hide them
+    there (BLD-C264, BLD-C277, BLD-C287): what the desk hid, on this idea or another, also in a row stored before BLD-C267
+    that `known_values` reads as a find of the rules; what someone hid with "Hide it"; and the names both the rules and the
+    assistant found (`agreed`, DEC-163). With a name, the full names inside it, which "Hide it" hides too (`desk._sweep`).
+    Any other name the rules found is not looked for there (BLD-C269, part 2). Read from the vault; never leaves the
+    worker."""
+    out = [v for a in agreed for v in a.values]
+    rows = conn.execute(_CHOSEN_SQL, {"idea": idea_uuid, "entity": f"idea:{idea_uuid}"}).fetchall()
+    real = vault.mapping(conn, scope_for(idea_uuid)) if rows else {}
+    for r in rows:
+        value = real[str(r["vault_tag"])][1] if str(r["vault_tag"]) in real else ""
+        out += [value, *detect.names_in(value)] if value and r["kind"] == "name" else [value]
+    return tuple(v for v in dict.fromkeys(out) if v)
 
 
 # ---- what a person's other texts on the idea hide here (BLD-C265) --------------------------------------------
@@ -765,6 +807,113 @@ def _in_a_shown_name(rows: list[dict[str, Any]], f: detect.Found) -> bool:
     )
 
 
+def _old_names(
+    conn: Conn, idea_uuid: str, text: str, *, source: str, source_id: str, before: list[dict[str, Any]]
+) -> list[str]:
+    """At a save that replaces a text: the names in its old words as r8 read them (`detect.first_names`) that meet a detail
+    still hidden there and no part the person shows, to look for in the new words, for this save alone (BLD-C279). The
+    customers typed in a row are one longer value now, and "Nitin" of "Nitin smita Syiemlieh Salma", said alone in the new
+    words, was not looked for. Nothing new is stored, and the old words are read only when a name was hidden in them."""
+    spans = [
+        (int(d["span_start"]), int(d["span_end"]), d["state"]) for d in before if d["span_start"] is not None
+    ]
+    if not any(
+        d["kind"] == "name" and d["state"] == "hidden" and d["span_start"] is not None for d in before
+    ):
+        return []
+    old = own_words(conn, source, source_id, idea_uuid=idea_uuid)
+    if not old or old == text:
+        return []
+
+    def meets(s: int, e: int, state: str) -> bool:
+        return any(e > a and s < b for a, b, st in spans if st == state)
+
+    return list(
+        dict.fromkeys(
+            old[s:e]
+            for s, e in detect.first_names(conn, old)
+            if meets(s, e, "hidden") and not meets(s, e, "shown")
+        )
+    )
+
+
+@dataclass(frozen=True)
+class _Shown:
+    """A part the person shows in a text, where it stands in the words saved now (`_shown_places`)."""
+
+    start: int
+    end: int
+    value: str  # as it was hidden (the vault's)
+    find: detect.Found  # the part, found whole as it is written here
+
+
+def _shown_places(text: str, before: list[dict[str, Any]], shown: dict[str, str]) -> list[_Shown]:
+    """Where each part the person shows in this text stands in `text` now: the place nearest the one it had. `shown`: vault
+    tag -> value of what they show (`Carried.shown`)."""
+    out: list[_Shown] = []
+    for d in before:
+        value = shown.get(str(d["vault_tag"]), "")
+        if d["state"] != "shown" or d["span_start"] is None or not value:
+            continue
+        places = detect.value_places(text, value)
+        if places:
+            s, e = min(places, key=lambda place: abs(place[0] - int(d["span_start"])))
+            out.append(_Shown(s, e, value, detect.Found(s, e, str(d["kind"]), text[s:e], str(d["found_by"]))))
+    return out
+
+
+def _of_shown_parts(text: str, f: detect.Found, shown: list[_Shown]) -> bool:
+    """A name whose every word stands in parts the person shows here, two or more of them: "Sunita Joshi", found whole
+    now, where "Sunita" and "Joshi" were found apart and the person showed each (BLD-C271, the limit (c) of BLD-C270).
+    The person reads it as they show it, and so does everyone else: the stored-words pass and a save with the assistant
+    off no longer hide it, or a piece of it, again. A part found whole is its own row (`_prior`), and a piece of one shown name
+    is `_in_a_shown_name`. The desk's value never shows (BLD-C267), and one carried from the person's other texts keeps
+    today's way (BLD-C265)."""
+    if f.kind != "name" or f.found_by == "reviewer" or f.carried:
+        return False
+    parts = [p for p in shown if p.start < f.end and f.start < p.end]
+    words = [(f.start + m.start(), f.start + m.end()) for m in re.finditer(r"\S+", text[f.start : f.end])]
+    return len(parts) > 1 and all(any(p.start <= s and e <= p.end for p in parts) for s, e in words)
+
+
+def _beside_shown(found: list[detect.Found], shown: list[_Shown]) -> list[detect.Found]:
+    """Where a value the desk hid meets a part the person shows here, the shown part stays and the rest of the value is
+    hidden beside it (lane E, 5 Dec; BLD-C279). The desk's find stays whole, with its own row and value, and the copy
+    masks what is left of it after the shown part (`layout`, BLD-F121): no word of it becomes a value of its own, and it
+    stays the desk's, so "Show it" is refused on it. A desk's value that starts before the part is masked over it. Another
+    find that runs into such a part keeps its words outside it, and the part is found whole, so it keeps its row and stays
+    shown. The desk's value itself never shows (lane E, 6 Dec): a part that holds the whole of one, or that the desk hid
+    itself, is hidden with it, as before (`desk._sweep_places`)."""
+
+    def meets(f: detect.Found, p: _Shown) -> bool:
+        return f.start < p.end and p.start < f.end
+
+    def desk_values(p: _Shown) -> list[detect.Found]:
+        return [f for f in found if f.found_by == "reviewer" and meets(f, p)]
+
+    held = [
+        p
+        for p in shown
+        if (values := desk_values(p))
+        and all(f.start < p.start or f.end > p.end for f in values)
+        and not any(detect.same_value(p.value, f.value) for f in values)
+    ]
+    if not held:
+        return found
+    out: list[detect.Found] = [p.find for p in held]
+    for f in found:
+        over = [p for p in held if meets(f, p)]
+        if not over or f.found_by == "reviewer":
+            out.append(f)
+            continue
+        out += [
+            dataclasses.replace(f, start=f.start + m.start(), end=f.start + m.end(), value=m.group())
+            for m in re.finditer(r"\S+", f.value)
+            if all(f.start + m.end() <= p.start or f.start + m.start() >= p.end for p in over)
+        ]
+    return sorted(out, key=lambda f: f.start)
+
+
 def _hide(
     conn: Conn,
     idea_uuid: str,
@@ -816,15 +965,32 @@ def _hide(
             _hidden_by_a_text(conn, idea_uuid, found_here),
             others_agreed(agreed, by, shown_here),
         )
+        if read is detect:
+            for value in _old_names(conn, idea_uuid, text, source=source, source_id=source_id, before=before):
+                known.setdefault(value, ("name", "patterns"))
         found = read.find(
-            conn, text, scope=scope, known=known, gatekeeper=False, gate=gate.finds, carried=carried.values
+            conn,
+            text,
+            scope=scope,
+            known=known,
+            gatekeeper=False,
+            gate=gate.finds,
+            carried=carried.values,
+            everywhere=chosen_values(conn, idea_uuid, agreed),
         )
+        shown_now: list[_Shown] = []
+        if read is detect:  # a part shown only against the carrying (`carried_marks`) is left as it was
+            unmarked = [d for d in before if str(d["id"]) not in marks]
+            shown_now = _shown_places(text, unmarked, carried.shown)
+            found = _beside_shown(found, shown_now)
         by_tag: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for d in before:
             by_tag[str(d["vault_tag"])].append(d)
         kept: list[dict[str, Any]] = []
         for f in sorted(found, key=lambda f: f.carried):  # what the text has by itself first, as before
             if add_only and _in_a_shown_name(before, f):
+                continue
+            if _of_shown_parts(text, f, shown_now):
                 continue
             tag = vault.assign(conn, scope, VAULT_TYPE[f.kind], f.value)
             masked_form = detect.mask(f.kind, f.value)
@@ -924,6 +1090,18 @@ def _hide(
     return summary(masked, kept, gatekeeper_checked=gate.checked), kept
 
 
+def read_again(
+    conn: Conn, idea_uuid: str, text: str, *, by: str, source: str, source_id: str
+) -> list[dict[str, Any]]:
+    """`text` read as its next save will read it, by the person who typed it, and its details stored so; returns them
+    (BLD-C279). The assistant is not asked (what it found is hidden on the idea, and is known), and the words are not sealed
+    again: they have not changed. For the desk's "Hide this" where a place of its value meets a detail already there
+    (`desk._sweep_places`). Under hide's lock on the idea, taken first."""
+    return _hide(
+        conn, idea_uuid, text, by=by, source=source, source_id=source_id, gatekeeper=False, seal=False
+    )[1]
+
+
 RECHECK_JOB = "hide.recheck"
 
 
@@ -962,6 +1140,7 @@ class CopyReader:
     shows: dict[str, bool]  # value the message shows -> only against the carrying
     read: ModuleType = detect  # `hide.links` for the name of a file or a link
     names: bool = True  # whether a name is looked for beside a detail
+    everywhere: tuple[str, ...] = ()  # `chosen_values`
 
     def __call__(self, text: str) -> list[detect.Found]:
         """What to hide in `text`, which may be masked already; a mask in it stays as it is."""
@@ -973,6 +1152,7 @@ class CopyReader:
             names=self.names,
             carried=self.carried.values,
             masked=True,
+            everywhere=self.everywhere,
         )
         return [f for f in found if not self._open(f)]
 
@@ -1009,7 +1189,7 @@ def copy_reader(
         if places and all(d["state"] == "shown" for d in places):
             shows[value] = all(str(d["id"]) in marks for d in places)
     known = known_values(conn, idea_uuid, agreed=others_agreed(agreed, by, shows))
-    return CopyReader(conn, known, carried, shows)
+    return CopyReader(conn, known, carried, shows, everywhere=chosen_values(conn, idea_uuid, agreed))
 
 
 def preview(

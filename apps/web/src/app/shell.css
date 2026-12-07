@@ -125,24 +125,16 @@
   padding-left: 8px;
 }
 
+/* L1: the horizontal lock-up when the bar is open, the symbol alone when it is folded (DEC-172) */
 .sb-brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
   min-height: 44px;
-  color: var(--ink);
   text-decoration: none;
-  font: 600 18px/1 var(--fd);
-  letter-spacing: -0.02em;
-  white-space: nowrap;
 }
 
-.sb-brand:hover {
-  color: var(--ink);
-}
-
-.sb-brand svg {
-  flex: none;
+.sb-brand .sb-logo-mark {
+  display: none;
 }
 
 .sb-fold {
@@ -575,7 +567,6 @@
 
 /* Folded: the bar narrows to icons; labels, the key hint and the sections slide 8px left and fade (C-SIDEBAR.fold) */
 .sb-l,
-.sb-word,
 .sb-k,
 .sb-n,
 .sb-sec {
@@ -590,7 +581,6 @@
   }
 
   .sb-l,
-  .sb-word,
   .sb-k,
   .sb-sec {
     opacity: 0;
@@ -611,8 +601,12 @@
     padding-left: 0;
   }
 
-  .sb-word {
+  .sb-brand .sb-logo-full {
     display: none;
+  }
+
+  .sb-brand .sb-logo-mark {
+    display: block;
   }
 
   .sb-fold-ic {
@@ -690,7 +684,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .sb-l,
-  .sb-word,
   .sb-k,
   .sb-n,
   .sb-sec,
@@ -784,17 +777,8 @@
 .ptop-brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
   min-height: 44px;
-  color: var(--ink);
   text-decoration: none;
-  font: 600 21px/1 var(--fd);
-  letter-spacing: -0.03em;
-}
-
-.pub-brand:hover,
-.ptop-brand:hover {
-  color: var(--ink);
 }
 
 /* ---------- C-TASKBAR ---------- */
@@ -1062,8 +1046,8 @@
     backdrop-filter: blur(12px);
   }
 
-  .ptop-brand {
-    font-size: 18px;
+  .pub-brand .logo {
+    height: 22px;
   }
 
   .ptop-me {
@@ -1254,6 +1238,14 @@
   .saved {
     min-width: 0;
     white-space: normal;
+  }
+}
+
+/* A desk with a fixed dock (Dock `fixed`; Tell it's bar, DEC-166, BLD-C283): the browser scrolls a focused or
+   scrolled-to target clear of the dock's measured height below, and of the sticky task bar above */
+@media (min-width: 640.02px) {
+  html[data-dock] {
+    scroll-padding-block: calc(var(--taskbar-h) + 12px) var(--dock-h);
   }
 }
 

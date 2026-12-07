@@ -28,13 +28,21 @@ from pii.detect import Directory, _lexicon
         ("Asha Farhan Qureshi", ["Farhan Qureshi"]),
         (
             "Sunita Joshi Asha Ravi Kumar Sharma",
-            ["Sunita Joshi", "Asha Ravi Kumar Sharma", "Ravi Kumar Sharma", "Joshi Asha", "Joshi Asha Ravi"],
+            # and "Kumar Sharma", the words after the last given name (BLD-C269, part 2, item 175)
+            [
+                "Sunita Joshi",
+                "Asha Ravi Kumar Sharma",
+                "Ravi Kumar Sharma",
+                "Joshi Asha",
+                "Joshi Asha Ravi",
+                "Kumar Sharma",
+            ],
         ),
         ("आशा रवि शर्मा", ["रवि शर्मा"]),
         ("Ravi Shankar Sharma", ["Shankar Sharma"]),
-        # The name is all of it.
+        # The name is all of it, but for the words after its last given name when they are two (BLD-C269, item 175).
         ("Sunita Joshi", []),
-        ("Ravi Kumar Sharma", []),
+        ("Ravi Kumar Sharma", ["Kumar Sharma"]),
         ("सुनीता जोशी", []),
         # A place, a fund house or a first name alone is never looked for.
         ("Jaipur Sunita", []),
@@ -71,7 +79,10 @@ def test_bld_c272_a_full_name_is_not_cut_in_two(text: str, values: list[str]) ->
     no value held "Ravi Kumar Sharma"."""
     found = detect.find(None, text, gatekeeper=False, directory=Directory().compile())
     assert [f.value for f in found] == values
-    assert detect.names_in("Kiran Raxqzv Ravi Kumar Sharma") == ["Ravi Kumar Sharma"]
+    assert detect.names_in("Kiran Raxqzv Ravi Kumar Sharma") == [
+        "Ravi Kumar Sharma",
+        "Kumar Sharma",
+    ]  # BLD-C269, 175
 
 
 def test_bld_c272_a_name_inside_one_the_person_shows_is_not_looked_for() -> None:

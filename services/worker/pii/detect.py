@@ -236,10 +236,10 @@ def _lexicon_people(text: str, stop: frozenset[str], *, core: bool = False) -> l
         first, last = hits[0], hits[-1]
         # "Ramanathan Iyer": a known surname takes the capitalised word before it; "Ravi Ramanathan": a known
         # given name takes the one after it. Common words ("Ask", "The") are never pulled in.
-        if tokens[first][2].casefold() in surnames and tokens[first][2].casefold() not in given:
+        if tokens[first][2].casefold() in surnames and (not core or tokens[first][2].casefold() not in given):
             while first > 0 and tokens[first - 1][2].casefold() not in stop:
                 first -= 1
-        if tokens[last][2].casefold() in given and tokens[last][2].casefold() not in surnames:
+        if tokens[last][2].casefold() in given and (not core or tokens[last][2].casefold() not in surnames):
             while last < len(tokens) - 1 and tokens[last + 1][2].casefold() not in stop:
                 last += 1
         both = any(tokens[i][2].casefold() in given for i in hits) and any(
@@ -733,9 +733,12 @@ def detect(
     kfin_domains: list[str] | None = None,
     people: bool = True,
     births: bool = True,
+    more: bool = True,
 ) -> list[Found]:
     """Every value to tag in `text`, non-overlapping, in text order. `births`: False for hiding, which has no such kind: a
-    date of birth read as part of a name stays in it, and hides with it (BLD-F119)."""
+    date of birth read as part of a name stays in it, and hides with it (BLD-F119). `more`: False leaves out what only the
+    second tables find (`_more_people`), to read old words as r8 read names (BLD-C279). A web address read as a name is
+    still cut with all the tables."""
     domains = kfin_domains if kfin_domains is not None else get_settings().kfin_domains
     found: list[Found] = []
     for pm in scan(text, kfin_domains=domains):
@@ -779,6 +782,6 @@ def detect(
             # Hindi in Devanagari has no capital letters, so the gate above never opens for it (the review of BLD-C247):
             # the table alone, without the English NER model, which reads nothing in this script but noise.
             names += _deva_found(text, d.never_person)
-        found += names + _more_people(text, d.never_person, names)
+        found += names + (_more_people(text, d.never_person, names) if more else [])
 
     return settle(_people_first(found), lambda f: f.priority, lambda f, over: _parts(f, over, d))

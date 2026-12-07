@@ -3,6 +3,14 @@
 Generated from the prototype board `reference/prototype/PhoneIdea.dc.html`, rendered at 390px wide with reduced motion on.
 Each state is one tweak option on the board, changed one at a time from the default. Text is exactly what the board shows.
 
+## Changed since generation (D-0003, no board change)
+
+No board draws this; it follows `S-09.layout/7` and `S-06`'s tile (DEC-170).
+
+| Where | Copy, exactly | Control |
+|---|---|---|
+| State On the crew, after About this idea, when the idea has a checked file | Attached, then each file: its type (for example PDF), its name, its size and Checked, with what was hidden after a dot (for example "220 KB · Checked · Folio hidden"), then View | h2; list; a, named "View" and the file's name |
+
 ## Default state
 
 Screenshot: `reference/shots/PhoneIdea.jpg`

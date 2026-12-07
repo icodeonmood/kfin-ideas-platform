@@ -125,15 +125,16 @@ step(
   "J-RESUME/4",
   "S-04",
   "Starting fresh while the draft exists: S-04 offers it back, and Continue that draft opens the same one",
-  { needs: ["S-04", "S-04B", "L-DRAFT"], after: ["J-RESUME/3"] },
+  { needs: ["S-04", "S-04B", "L-DRAFT", "BLD-C285"], after: ["J-RESUME/3"] },
   async ({ page }) => {
     await signInMe(page);
     await page.goto("/share");
     await expect(page.getByText(/^You have a draft from [^:]+: .+\.$/).first()).toBeVisible();
+    // BLD-C285: the card is under the box now, so the new one is started "above" it (the pack said "below").
     await expect(
       page
         .getByText(
-          new RegExp(`^Last saved on your phone, ${TIME}\\. Continue it here, or start a new one below\\.$`),
+          new RegExp(`^Last saved on your phone, ${TIME}\\. Continue it here, or start a new one above\\.$`),
         )
         .first(),
     ).toBeVisible();

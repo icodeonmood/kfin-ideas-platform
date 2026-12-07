@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import { SparkMark } from "@/components/spark-mark";
+import { Logo } from "@/components/logo";
 import type { NavItem } from "@/lib/rbac";
 import type { ShellData } from "@/server/shell";
 
@@ -72,8 +72,7 @@ export function PhoneTop({
   return (
     <div className="ptop">
       <Link href={homeHref} className="ptop-brand" aria-label="1% Club, Home">
-        <SparkMark height={26} />
-        <span aria-hidden="true">1% Club</span>
+        <Logo height={22} />
       </Link>
       <AccountMenu data={data} items={account} placement="down" />
     </div>
@@ -118,8 +117,10 @@ const onPhoneChange = (cb: () => void) => {
 };
 const phoneNow = () => typeof window.matchMedia === "function" && window.matchMedia(DOCK_PHONE).matches;
 const phoneOnServer = () => false;
+/** The shell's slot for the dock, last in main; null without the shell. */
+const shellSlot = () => document.querySelector<HTMLElement>("main#main > .dock-root");
 /** The shell's slot for a phone's dock; null on a desk, on the server and without the shell. */
-const dockSlot = () => (phoneNow() ? document.querySelector<HTMLElement>("main#main > .dock-root") : null);
+const dockSlot = () => (phoneNow() ? shellSlot() : null);
 const noSlotOnServer = () => null;
 
 /** Every phone dock on screen with its height. The page keeps room for the tallest: `--dock-h` on <html>, with
@@ -147,25 +148,34 @@ function publishDockHeight() {
  * own height for the page's room under it and for where the browser scrolls a focused field (`--dock-h`). Without the
  * shell (a test, a public page) it stays where it is. Its contents leave the page's own elements: style them by their
  * own class, never under a page class, and give a submit button `form=` if the dock is ever inside a form.
+ *
+ * `fixed` (DEC-166, BLD-C283; Tell it's bar): a dock fixed to the screen at every width. On a desk too it renders in
+ * the shell's slot and measures itself (`--dock-h`, `data-dock`), so no transformed or blurred box above can unfix
+ * it, and the page keeps room for its real height at any zoom. The page places it with its own class. Without
+ * `fixed` a desk's dock stays in the page's flow, exactly as before.
  */
 export function Dock({
   children,
   label,
   className,
+  fixed = false,
 }: {
   children: ReactNode;
   label?: string;
   /** A page's own name for its dock (S-06B's `ed-dock`), added to `dock`. */
   className?: string;
+  /** Fixed to the screen on a desk too: in the shell's slot and measured at every width (DEC-166). */
+  fixed?: boolean;
 }) {
   const phone = useSyncExternalStore(onPhoneChange, phoneNow, phoneOnServer);
-  const slot = useSyncExternalStore(onPhoneChange, dockSlot, noSlotOnServer);
+  const slot = useSyncExternalStore(onPhoneChange, fixed ? shellSlot : dockSlot, noSlotOnServer);
   const box = useRef<HTMLDivElement>(null);
   const away = slot !== null;
-  // On a phone the dock measures itself, and again whenever it moves into or out of the slot (a new element)
+  const measured = phone || fixed;
+  // On a phone, or fixed, it measures itself, and again whenever it moves into or out of the slot (a new element)
   useEffect(() => {
     const el = box.current;
-    if (!phone || !el) return;
+    if (!measured || !el) return;
     const key = Symbol("dock");
     const measure = () => {
       heights.set(key, el.getBoundingClientRect().height);
@@ -179,7 +189,7 @@ export function Dock({
       heights.delete(key);
       publishDockHeight();
     };
-  }, [phone, away]);
+  }, [measured, away]);
 
   const dock = (
     <div ref={box} className={className ? `dock ${className}` : "dock"} role="group" aria-label={label}>

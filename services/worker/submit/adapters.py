@@ -184,13 +184,18 @@ def _is_uuid(value: object) -> bool:
     return True
 
 
-def mask_text(conn: Conn, idea_uuid: str, text: str, *, by: str, source_id: str | None) -> Masked:
+def mask_text(
+    conn: Conn, idea_uuid: str, text: str, *, by: str, source_id: str | None, line: str | None = None
+) -> Masked:
     """Hide customers' details in a text written on a shared idea (DEC-103), inside the caller's transaction.
 
     `by` is the users.id of the person whose words these are. With a `source_id` (an edit's new words) the person's
     own words are sealed for them alone; without one (the check's final pass over text already stored) nothing is
     sealed. Either way each value goes to the vault under `DRAFT-<idea uuid>` with a `hidden_details` row, and the
-    caller stores only the masked copy it gets back."""
+    caller stores only the masked copy it gets back. `line`: the idea's column the check's pass reads, named in each
+    detail's id so that "Show it" knows its line (BLD-C268)."""
+    # "<idea>:sent:<column>:<n>", read by `hide.lines`
+    sent = f"{uuid.UUID(idea_uuid)}:sent:{line}:{uuid.uuid4().hex}" if source_id is None and line else None
     mod = _module("hide")
     if mod is not None and source_id is not None and hasattr(mod, "hide_message"):
         done = mod.hide_message(
@@ -198,7 +203,8 @@ def mask_text(conn: Conn, idea_uuid: str, text: str, *, by: str, source_id: str 
         )
         return Masked(str(done.masked), list(done.spans), int(done.hidden_count))
     if mod is not None and source_id is None and hasattr(mod, "hide_text"):
-        masked, count = mod.hide_text(conn, idea_uuid, text, by=by, source="edit")
+        named = {"source_id": sent, "seal": False} if sent else {}
+        masked, count = mod.hide_text(conn, idea_uuid, text, by=by, source="edit", **named)
         return Masked(str(masked), [], int(count))
     out, found = pattern_mask(text)
     if source_id is not None:
@@ -216,7 +222,7 @@ def mask_text(conn: Conn, idea_uuid: str, text: str, *, by: str, source_id: str 
                 (idea_uuid, source_id),
             )
         return Masked(out, [], 0)
-    sid = source_id or str(uuid.uuid4())
+    sid = source_id or sent or str(uuid.uuid4())
     scope = f"DRAFT-{uuid.UUID(idea_uuid)}"
     spans: list[dict[str, Any]] = []
     for f in found:

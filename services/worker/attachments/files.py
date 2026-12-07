@@ -64,7 +64,7 @@ import hashlib
 import re
 import unicodedata
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -107,6 +107,10 @@ IDEA, CONVERSATION = "idea", "conversation"  # attachments.purpose (BLD-C216)
 # The idea's own files: never one added for the conversation, sent or not (both conditions, so a row that is half
 # one and half the other is never shown as the idea's). Callers prefix the columns when they join.
 IDEA_OWN = "purpose = 'idea' AND conversation_entry_id IS NULL"
+# BLD-F126 (DEC-170): the idea statuses on which the crew's rights to the idea's own files end. S-09 gives the crew no
+# files on exactly these (`CLOSED_FOR_TEAM_UP` in ideapage/colleague.py, BLD-F125), so an earlier link stops opening.
+CREW_CLOSED: tuple[str, ...] = ("not_picked", "withdrawn", "merged")
+WITHDRAWN = "withdrawn"  # BLD-F127 (DEC-171): closes every file of the idea to its crew, not only S-09's
 # A conversation file not on an entry this long after its last change is removed, never while it is still being
 # checked (BLD-C216, BLD-A256).
 UNSENT_CONVERSATION_HOURS = 24
@@ -351,11 +355,29 @@ def file_check(row: dict[str, Any]) -> str | None:
     return "checked" if shown and gatekeeper_ran(row) else None
 
 
+def closed_to_crew(row: dict[str, Any]) -> bool:
+    """BLD-F126 (DEC-170, W-624): whether the idea closed under this file, so its crew no longer open it: one of the
+    idea's own files as S-09 lists them (`purpose` "idea", on no answer) on an idea not picked, withdrawn or merged
+    (`CREW_CLOSED`). A crew member's earlier "View" link then gets not found, as anyone off the crew does, and never
+    opens after S-09 says "nobody else can see it now". An answer's file and a conversation file keep their rights,
+    as S-08 lists them to the crew (`convo/reads.py`, DEC-129; lane B's review, W-626). The sharer, the person who
+    added the file, the review desk and the Ones Committee keep theirs. BLD-F127 (DEC-171): a withdrawn idea is closed
+    to its crew, so every file of it closes to them, the conversation's and an answer's too, until the sharer restores
+    it (`convo.access.reader` closes its conversation the same way)."""
+    status = row.get("idea_status")
+    if status == WITHDRAWN:
+        return True
+    return row.get("purpose") == IDEA and row.get("answer_id") is None and status in CREW_CLOSED
+
+
 def _rights(conn: Conn, row: dict[str, Any], user_id: str) -> tuple[Viewer, bool, bool]:
     """`rights` for a loaded row (`_ROW`, every column): every route here decides through this. A conversation file
     on no entry yet (`conversation_entry_id` NULL) is unsent: a non-uploader gets not found for its row and its
-    copy, exactly as for an id that does not exist (BLD-C222)."""
+    copy, exactly as for an id that does not exist (BLD-C222). The crew of a closed idea are no longer its crew for
+    its own files (`closed_to_crew`, BLD-F126)."""
     v = _viewer(conn, row, user_id)
+    if v.crew and closed_to_crew(row):
+        v = replace(v, crew=False)
     conversation = row.get("purpose") == CONVERSATION
     see, opens = rights(
         effective_state(row), str(row.get("kind") or "file"), draft=row["idea_status"] == "draft",
@@ -388,6 +410,13 @@ def _shown_url(conn: Conn, row: dict[str, Any], raw: str | None) -> str:
         return str(row["name"])
     details = details_for(conn, str(row["idea_uuid"]), "file", f"{row['id']}{hide_files.NAME_SUFFIX}")
     return layout(raw, details)[0]
+
+
+def masked_address(conn: Conn, row: dict[str, Any]) -> str:
+    """A link's whole address as the review desk and the Ones Committee read it on the idea's page (BLD-B298): the
+    one `GET /files/:id` gives them, hidden details masked. `row` needs `id`, `idea_uuid`, `name` and
+    `url_encrypted`. Plain text for the page: never opened or fetched here (non-negotiable 8)."""
+    return _shown_url(conn, row, _url(row))
 
 
 def item_json(conn: Conn, row: dict[str, Any], *, uploader: bool, opens: bool) -> dict[str, Any]:

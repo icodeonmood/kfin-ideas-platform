@@ -65,7 +65,9 @@ BASE = "https://api.sarvam.ai"
 STT_MODEL = "saaras:v4"
 TRANSLATE_MODEL = "mayura:v1"
 TTS_MODEL = "bulbul:v4-flash"
-STT_MODES = frozenset({"codemix", "transcribe"})
+STT_MODES = frozenset({"codemix", "transcribe"})  # the setting: a person's own words, as spoken
+# Never a setting: only a draft's own stream asks for its words in English (DEC-169)
+STT_TRANSLATE = "translate"
 REST_MAX_SECONDS = 30  # the REST endpoint is for short clips; longer notes stream
 PCM_RATE = 16000
 PCM_BYTES_PER_SECOND = PCM_RATE * 2  # 16-bit mono
@@ -560,18 +562,21 @@ class SttStream(Protocol):
 
 
 def stt_stream(
-    *, conn: Conn | None = None, ref_id: str | None = None, language: str = "unknown"
+    *, conn: Conn | None = None, ref_id: str | None = None, language: str = "unknown", translate: bool = False
 ) -> SttStream:
-    """Open one streaming speech-to-text session through the configured route."""
+    """Open one streaming speech-to-text session through the configured route. `translate`: saaras:v4 hears the
+    words in English (its translate mode), for a draft's note (DEC-169, BLD-C286); otherwise the setting's mode
+    (`_stt_mode`). There is no second try in another mode: a stream that cannot open fails as any outage does."""
+    mode = STT_TRANSLATE if translate else _stt_mode()
     if _fake():
-        return FakeStream()
+        return FakeStream(mode=mode)
     s = get_settings()
     if s.speech_mode != "sarvam":
         raise SarvamFailed("stream_route_unavailable")  # the on-server engine does not stream (DEC-108)
     allowed(conn)
     started = time.monotonic()
     try:
-        return SarvamStream(ref_id=ref_id, language=language)
+        return SarvamStream(ref_id=ref_id, language=language, mode=mode)
     except SarvamFailed as exc:  # an outage on the streaming path counts toward the switch-off too (BLD-C117)
         meter(
             conn,
@@ -625,15 +630,16 @@ class SarvamStream(_Counted):
     decoded, kept or logged. A reader thread collects what Sarvam hears. `finish` flushes, waits briefly for the
     last words and closes."""
 
-    def __init__(self, *, ref_id: str | None, language: str = "unknown") -> None:
+    def __init__(self, *, ref_id: str | None, language: str = "unknown", mode: str = "codemix") -> None:
         super().__init__()
         self.ref_id = ref_id
+        self.mode = mode
         self._closing = threading.Event()
         self._ws = _ws_open(
             "/speech-to-text/ws",
             {
                 "model": STT_MODEL,
-                "mode": _stt_mode(),
+                "mode": mode,
                 "language-code": language,
                 "sample_rate": str(PCM_RATE),
                 "input_audio_codec": "pcm_s16le",
@@ -718,8 +724,9 @@ class FakeStream(_Counted):
     """Dev and tests only (refused outside them, BLD-C007). A chunk that carries `FAKE-TRANSCRIPT:<words>` is heard
     as those words; otherwise every 5 seconds of audio is heard as the fixed sample. No audio is decoded."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, mode: str = "codemix") -> None:
         super().__init__()
+        self.mode = mode  # heard as written either way: the fake's words are already the test's own
         self._unheard = 0
 
     def send(self, pcm: bytes) -> None:

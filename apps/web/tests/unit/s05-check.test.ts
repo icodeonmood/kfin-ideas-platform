@@ -669,20 +669,22 @@ describe("S-05 screen: rail and part 1 (BLD-C131)", () => {
   });
 
   it("C-HIDDEN.list J-RECOVER/11: Show it asks for one of three reasons, stays disabled until one is picked, then reads Shown, because …", async () => {
+    // The server keeps the row as its answer says, so the draft read again after "Show it" (BLD-C268) shows it.
+    const state: { draft?: unknown } = {};
     await mount([
-      (m, u, b) =>
-        m === "POST" && u.endsWith("/hidden/h1/show")
-          ? {
-              body: {
-                id: "h1",
-                kind: "folio",
-                masked: "Folio ••••89",
-                state: "shown",
-                reason: (b as { reason: string }).reason,
-              },
-            }
-          : undefined,
-      ...base(),
+      (m, u, b) => {
+        if (m !== "POST" || !u.endsWith("/hidden/h1/show")) return undefined;
+        const row = {
+          id: "h1",
+          kind: "folio",
+          masked: "Folio ••••89",
+          state: "shown",
+          reason: (b as { reason: string }).reason,
+        };
+        state.draft = draft({ hidden: [row] });
+        return { body: row };
+      },
+      ...base(state),
     ]);
     await click(button("Show it"));
     expect(document.body.textContent).toContain(
@@ -1737,24 +1739,28 @@ describe("S-05 review fixes: hidden details (C-HIDDEN.list)", () => {
   }
 
   it("C-HIDDEN.list/3 WCAG 2.4.3: after Show it confirms, focus is on the row's Hide it; after Hide it, on its Show it", async () => {
+    // The server keeps each row as its last answer says; the page reads the draft again after either press.
+    const state: { draft?: unknown } = {};
+    const keep = (row: Record<string, unknown>) => {
+      state.draft = draft({ hidden: [row] });
+      return { body: row };
+    };
     await mount([
       (m, u) =>
         m === "POST" && u.endsWith("/hidden/h1/show")
-          ? {
-              body: {
-                id: "h1",
-                kind: "folio",
-                masked: "Folio ••••89",
-                state: "shown",
-                reason: "internal_reference",
-              },
-            }
+          ? keep({
+              id: "h1",
+              kind: "folio",
+              masked: "Folio ••••89",
+              state: "shown",
+              reason: "internal_reference",
+            })
           : undefined,
       (m, u) =>
         m === "POST" && u.endsWith("/hidden/h1/hide")
-          ? { body: { id: "h1", kind: "folio", masked: "Folio ••••89", state: "hidden" } }
+          ? keep({ id: "h1", kind: "folio", masked: "Folio ••••89", state: "hidden" })
           : undefined,
-      ...base(),
+      ...base(state),
     ]);
     await click(button("Show it"));
     await click(Array.from(document.querySelectorAll('[role="radio"]'))[1]);

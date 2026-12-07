@@ -19,13 +19,23 @@ test("health endpoint answers 200", async ({ request }) => {
   expect(await res.json()).toEqual({ status: "ok" });
 });
 
-test("the email marks load with no session, as a mail client fetches them", async ({ baseURL }) => {
+test("the email logos load with no session, as a mail client fetches them; so do the pages' logo files", async ({
+  baseURL,
+}) => {
   const fresh = await playwrightRequest.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
-  for (const mark of ["email-mark-ink@2x.png", "email-mark-white@2x.png"]) {
-    // ink on paper, white for mail apps in dark mode (DEC-101)
-    const res = await fresh.get(`/brand/${mark}`, { maxRedirects: 0 });
-    expect(res.status(), mark).toBe(200);
+  // The lock-up on its own paper tile, and the supplied on-dark one for mail apps in dark mode (DEC-101, DEC-172)
+  for (const logo of ["email-logo-on-paper@2x.png", "email-logo-on-dark@2x.png"]) {
+    const res = await fresh.get(`/brand/${logo}`, { maxRedirects: 0 });
+    expect(res.status(), logo).toBe(200);
     expect(res.headers()["content-type"]).toContain("image/png");
   }
+  // Landing and Sign in draw the logo before anyone has signed in (DEC-172)
+  for (const logo of ["logo-horizontal-on-light.svg", "logo-stacked-on-dark.svg", "key-share.svg"]) {
+    const res = await fresh.get(`/brand/${logo}`, { maxRedirects: 0 });
+    expect(res.status(), logo).toBe(200);
+    expect(res.headers()["content-type"]).toContain("image/svg+xml");
+  }
+  // The Spark mark's files are gone (DELTA section 3)
+  expect((await fresh.get("/brand/email-mark-ink@2x.png", { maxRedirects: 0 })).status()).toBe(404);
   await fresh.dispose();
 });

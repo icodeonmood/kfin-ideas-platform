@@ -1580,3 +1580,12 @@ blockquote {
   font-weight: 800;
   letter-spacing: -0.03em;
 }
+
+/* The 1% Club logo (C-LOGO; DEC-172, BLD-D058): the supplied Balance Mark files, sized by height, the width
+   following. Never a colour, filter, blend or opacity on it (1pc-logo-handoff/DELTA.md section 5). */
+.logo {
+  display: block;
+  flex: none;
+  width: auto;
+  max-width: none;
+}

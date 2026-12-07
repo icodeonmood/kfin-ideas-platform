@@ -118,6 +118,10 @@ def reader(conn: Conn, idea: dict[str, Any], user_id: str) -> Reader:
     )
     if not (r.full or r.mentioned):
         raise not_found()
+    if idea.get("status") == "withdrawn" and not (r.sharer or r.desk or r.committee or r.build):
+        # BLD-F127 (DEC-171): a withdrawn idea is closed to its crew and to anyone who reads it only through a mention,
+        # as to anyone off the idea. They stay on it: a restore opens it again with no further step.
+        raise not_found()
     return r
 
 
