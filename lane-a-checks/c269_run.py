@@ -6,6 +6,7 @@ again (`hide.detect._said_again`). One made-up corpus, each text read four ways 
       `core.known_values` reads them back (lane C's `_next_save` helper);
   n2  the next save now, from what n1 hid (it should change nothing).
 Mode "texts": one JSON line per text, [id, group, class, text, labels [[label, start, end]...], m1, n1, m2, n2].
+Mode "fix": main saved again and again until nothing changes, as m*.
 Mode "blob": main's own hide/detect.py has been copied over; m1 and m2 only, to check the switch-off against main itself.
 Mode "sheets": made-up long sheets, the name model stood in by the generator's own spans, as lane C's test does; the time of
 main's reading of the names and of `_said_again` after it.
@@ -253,6 +254,15 @@ for i, (grp, cls, x, labels) in enumerate(texts):
     m1 = read(x, DIR, now=False); m2 = read(x, DIR, next_known(m1), now=False)
     if mode == "blob":
         print(json.dumps([i, grp, cls, x, labels, sp(m1), None, sp(m2), None], ensure_ascii=False), flush=True)
+        continue
+    if mode == "fix":  # main saved again and again until nothing changes (at most 10 saves)
+        prev, k = m2, 2
+        while k < 10:
+            nxt = read(x, DIR, next_known(prev), now=False); k += 1
+            if sp(nxt) == sp(prev):
+                break
+            prev = nxt
+        print(json.dumps([i, grp, cls, x, labels, None, None, sp(prev), k], ensure_ascii=False), flush=True)
         continue
     n1 = read(x, DIR); n2 = read(x, DIR, next_known(n1))
     print(json.dumps([i, grp, cls, x, labels, sp(m1), sp(n1), sp(m2), sp(n2)], ensure_ascii=False), flush=True)

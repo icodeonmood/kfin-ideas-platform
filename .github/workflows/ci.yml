@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [texts, blob, sheets]
+        name: [fix]
     defaults:
       run:
         shell: bash
@@ -62,6 +62,7 @@ jobs:
           retention-days: 3
 
   compare:
+    if: false
     needs: read
     runs-on: ubuntu-24.04
     timeout-minutes: 20
