@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from core.db import Conn
-from hide import HideError, desk_hide, hide_again, show
+from hide import HideError, desk_hide, detect, hide_again, hide_message, show
 from hide import core as hide_core
 from hide.core import details_for
 from hide.detect import mask
@@ -211,3 +211,70 @@ def test_bld_c267_another_number_on_that_idea_is_still_the_sharers_to_show(hdb: 
 
     assert _shows(db, iid, str(_row(db, iid, ruled, "phone")["id"]), uid)
     assert phone in masked_message(db, ruled)
+
+
+# ---- the idea's first press (lane B, 7 Dec) -------------------------------------------------------------------------
+
+
+def test_bld_c267_on_the_ideas_first_press_every_row_of_the_desks_value_is_the_desks(
+    hdb: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane B's case (7 Dec): the desk's first "Hide this" on an idea. Its `hide.desk_hidden` row is what makes a
+    'reviewer' row on the idea the desk's (`BY_DESK`), and it was written after the sweep. So where the sweep read a text
+    again because the value meets a detail there (BLD-C279), that read took the desk's value for a find of the rules, and
+    the person's list called it found rather than hidden by the desk. Now the row is written before the sweep. The detail
+    the person had shown with the same value is hidden again as the desk's, and "Show it" is refused on every row of it."""
+    # The assistant off, as on the server at launch (as in test_c279_press_whole_db).
+    monkeypatch.setattr(detect, "gatekeeper_finds", lambda conn, text, scope: detect.Gate([]))
+    db = hdb
+    value = "Pandey Dhruv"
+    folio, other = made_up()[0], made_up()[0]
+    uid, code = person(db)
+    reviewer, _ = person(db)
+    iid = idea(db, code, shared=True)
+    words = f"Gomathi pandey dhruv folio {folio} is late."
+    met, _ = message(db, iid, uid, words)
+    assert (
+        masked_message(db, met)
+        == f"{mask('name', 'Gomathi pandey')} dhruv folio {mask('folio', folio)} is late."
+    )
+    shown, _ = message(db, iid, uid, f"Folio {other} belongs to {value}.", seq=2)
+    assert _shows(db, iid, str(_row(db, iid, shown)["id"]), uid)
+    assert value in masked_message(db, shown)
+    pressed, out = message(db, iid, uid, f"{value} rang the branch.", seq=3)
+    assert out.masked == f"{value} rang the branch."
+    desks = desk_hide(db, iid, source_kind="message", source_id=pressed, start=0, end=len(value), by=reviewer)
+
+    def spans(mid: str) -> list[tuple[int, int, str, str, str]]:
+        return sorted(
+            (int(d["span_start"]), int(d["span_end"]), d["kind"], d["found_by"], d["state"])
+            for d in details_for(db, iid, "message", mid)
+        )
+
+    after = f"{mask('name', 'Gomathi')} {mask('name', 'pandey dhruv')} folio {mask('folio', folio)} is late."
+    assert masked_message(db, met) == after
+    met_spans = spans(met)
+    assert (8, 20, "name", "reviewer", "hidden") in met_spans
+    flipped = _row(db, iid, shown)
+    assert (flipped["found_by"], flipped["state"]) == ("reviewer", "hidden")
+    assert value not in masked_message(db, shown)
+    (desk_part,) = [d for d in details_for(db, iid, "message", met) if d["span_start"] == 8]
+    for hid in (str(desk_part["id"]), str(flipped["id"]), str(desks["id"])):
+        assert not _shows(db, iid, hid, uid)
+
+    # The audit: the press before the sweep, then what the sweep did; IDs and counts only.
+    audits = db.execute(
+        "SELECT action, after FROM audit_log WHERE entity = %s AND action IN ('hide.desk_hidden', 'hide.desk_swept') "
+        "ORDER BY id",
+        (f"idea:{iid}",),
+    ).fetchall()
+    assert [a["action"] for a in audits] == ["hide.desk_hidden", "hide.desk_swept"]
+    assert audits[0]["after"]["hidden_id"] == audits[1]["after"]["hidden_id"] == str(desks["id"])
+    assert audits[1]["after"]["rehidden"] == 1 and audits[1]["after"]["other_copies"] >= 2
+    assert all(v not in str(a["after"]).lower() for a in audits for v in ("pandey", "dhruv", "gomathi"))
+
+    # The next save of the text gives what the press gave.
+    with db.transaction():
+        saved = hide_message(db, iid, words, by=uid, source_id=met, gatekeeper=False)
+    assert saved.masked == after
+    assert spans(met) == met_spans
