@@ -147,15 +147,13 @@ test.describe("DELTA section 9: the logo where the Spark mark was", () => {
     await page.goto("/sign-in");
     await page.getByRole("button", { name: "Use single sign-on" }).click();
     await page.locator('input[name="username"]').fill(id);
-    await page
-      .locator('textarea[name="claims"]')
-      .fill(
-        JSON.stringify({
-          employeeId: id,
-          email: `${id.toLowerCase()}@kfintech.example`,
-          name: "Synthetic Newcomer",
-        }),
-      );
+    await page.locator('textarea[name="claims"]').fill(
+      JSON.stringify({
+        employeeId: id,
+        email: `${id.toLowerCase()}@kfintech.example`,
+        name: "Synthetic Newcomer",
+      }),
+    );
     await page.locator('input[type="submit"]').click();
     await page.waitForURL(/\/privacy-notice/);
     const brand = page.locator(".pub-brand");
