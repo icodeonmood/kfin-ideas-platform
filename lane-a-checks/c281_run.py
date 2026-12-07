@@ -5,7 +5,7 @@ setting reads the same texts. Made-up words and names only; the held names (regi
 args: worker dir, seed"""
 import base64, json, os, random, sys
 
-root, seed = sys.argv[1], int(sys.argv[2]); here = os.path.dirname(os.path.abspath(__file__))
+root, seed = os.path.abspath(sys.argv[1]), int(sys.argv[2]); here = os.path.dirname(os.path.abspath(__file__))
 os.environ["APP_ENV"] = "test"; sys.path.insert(0, root); os.chdir(root)
 from hide import detect as H
 from pii import detect as D
