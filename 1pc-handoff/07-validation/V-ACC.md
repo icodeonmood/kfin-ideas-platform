@@ -1,11 +1,11 @@
 ---
 id: V-ACC
 title: Acceptance tests
-rev: 3
+rev: 4
 status: changed
 source: reference/prototype/Handoff.dc.html
 depends_on: [J-SHARE, J-RESUME, J-SIMILAR, J-TRACK, J-REVIEW, J-COMMITTEE, J-TEAMUP, J-RECOVER, J-BROWSE]
-last_delta: D-0002
+last_delta: D-0003
 ---
 
 # Acceptance tests
@@ -136,6 +136,7 @@ Each line is one test: given, when, then. Write them as end-to-end tests (the re
 | 7 | Find your crew, desktop | They press Next | The front card lifts out to the right and tucks behind the pile; it does not slide sideways |
 | 8 | Find your crew | They pass every card | "That's everyone for now" with counts, "See them again" and "Undo last pass" |
 | 9 | Home's Ones, pointer over the cards | Wheel down, then up | One card forward, then one back, per wheel step; at the last card the page scrolls on |
+| 10 | On the crew of an open idea with a checked file, a file whose check found a customer detail, and a link | They open the idea | "Attached" lists the checked file with "Checked", what was hidden and "View"; the other file and the link are not there. Once the idea is merged, withdrawn or not picked, there is no "Attached" | |
 
 ## `V-ACC.recover` Failures (`J-RECOVER`)
 
