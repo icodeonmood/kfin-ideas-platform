@@ -150,3 +150,32 @@ def test_bld_c269_a_row_stored_as_the_desks_before_c267_is_hidden_in_a_colleague
         == f"{mask('name', 'Meera')} Kulkarni from our team called her back. {mask('name', 'Meera')} is waiting."
     )
     _saved_again(db, iid, uid, mid, words)
+
+
+def test_bld_c269_a_chosen_value_carried_into_a_text_stays_hidden_in_a_colleagues_name_there(
+    hdb: Any,
+) -> None:
+    """Guard, pins the `hide.carried` branch of `core._CHOSEN_SQL` (lane B's ask): "Hide it" on "Meera" in text A carries it
+    into text B as a choice, inside the colleague's name too. Then A shows it again, so only B's own row says it was chosen
+    (`hide.carried`, `chosen`), and B's next save keeps its copy."""
+    db = hdb
+    uid, iid, _ = _world(db)
+    phone = made_up()[2]
+    first, _ = message(db, iid, uid, f"Meera called from {phone}.")
+    (hid,) = [str(d["id"]) for d in details_for(db, iid, "message", first) if d["kind"] == "name"]
+    show(db, iid, hid, reason=REASON, by=uid)
+    hide_again(db, iid, hid, by=uid)
+    words = f"{COLLEAGUE} from our team called her back."
+    mid, out = message(db, iid, uid, words, seq=2)
+    assert out.masked == f"{mask('name', 'Meera')} Kulkarni from our team called her back."
+    (carried,) = [str(d["id"]) for d in details_for(db, iid, "message", mid)]
+    assert (
+        db.execute(
+            "SELECT count(*) AS n FROM audit_log WHERE action = 'hide.carried' AND after->>'hidden_id' = %s "
+            "AND after->>'chosen' = 'true'",
+            (carried,),
+        ).fetchone()["n"]
+        == 1
+    )
+    show(db, iid, hid, reason=REASON, by=uid)
+    assert _saved_again(db, iid, uid, mid, words) == out.masked
