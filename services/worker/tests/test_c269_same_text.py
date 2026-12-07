@@ -8,6 +8,7 @@ No database: `find` with the assistant off, as the server runs. Made-up values o
 
 from __future__ import annotations
 
+import itertools
 import random
 import time
 
@@ -207,3 +208,28 @@ def test_bld_c269_a_sheet_of_20000_customers_each_said_twice_is_read_in_a_few_se
     assert time.monotonic() - started < 8
     assert len(out) == 3 * ROWS
     assert [f.value for f in out if f.start >= starts[ROWS]] == names
+
+
+def test_bld_c269_a_chain_of_3000_rows_each_naming_the_one_before_is_read_in_a_few_seconds() -> None:
+    """Lane A's shape: the first row has a phone, and each row names a new customer beside the one before, so each round
+    finds one more name. Each round read every name of the text again: 3,000 rows took two minutes here."""
+    rnd = random.Random(3000)
+
+    def table(name: str) -> list[str]:
+        return (NAMES_DIR / name).read_text(encoding="utf-8").split()
+
+    given, surnames = table("given.txt"), table("surnames.txt")
+    pool = (f"{rnd.choice(given).title()} {rnd.choice(surnames).title()}" for _ in range(10 * ROWS))
+    names = list(dict.fromkeys(pool))[:3000]
+    rows, spans, at = [f"{names[0]} {PHONE}\n"], [(0, len(names[0]))], 0
+    for before, name in itertools.pairwise(names):
+        at += len(rows[-1])
+        rows.append(f"{name} met {before}\n")
+        spans += [(at, at + len(name)), (at + len(name) + 5, at + len(name) + 5 + len(before))]
+    text = "".join(rows)
+    phone = detect.pattern_finds(text)
+    chosen = detect.non_overlapping([*phone, *detect.names_near(text, spans[:1], phone)])
+    started = time.monotonic()
+    out = detect._said_again(text, chosen, lambda: spans)
+    assert time.monotonic() - started < 8
+    assert [(f.start, f.end) for f in out if f.kind == "name"] == spans
