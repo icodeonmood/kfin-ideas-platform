@@ -224,6 +224,14 @@ _HONORIFIC = re.compile(
 
 def _lexicon_people(text: str, stop: frozenset[str], *, core: bool = False) -> list[tuple[int, int, float]]:
     given, surnames = _first_lexicon() if core else _lexicon()
+    # THROWAWAY for lane A's counts (BLD-C281), never merged. Read on every call. C281_DIR: unset = main; "A" = a word in
+    # both tables takes the word before it and the word after it; "B" = the word before it only. C281_CORE: "known" =
+    # only when core (KfinNameRecognizer's `known`); "more" = only when not core (`_more_people`); unset = both.
+    import os
+
+    direction, which = os.environ.get("C281_DIR", ""), os.environ.get("C281_CORE", "")
+    on = direction in ("A", "B") and (which == "" or (which == "known") == core)
+    back, forth = on, on and direction == "A"
     out = []
     for run in _CAP_RUN.finditer(text):
         tokens = [
@@ -236,10 +244,10 @@ def _lexicon_people(text: str, stop: frozenset[str], *, core: bool = False) -> l
         first, last = hits[0], hits[-1]
         # "Ramanathan Iyer": a known surname takes the capitalised word before it; "Ravi Ramanathan": a known
         # given name takes the one after it. Common words ("Ask", "The") are never pulled in.
-        if tokens[first][2].casefold() in surnames and tokens[first][2].casefold() not in given:
+        if tokens[first][2].casefold() in surnames and (back or tokens[first][2].casefold() not in given):
             while first > 0 and tokens[first - 1][2].casefold() not in stop:
                 first -= 1
-        if tokens[last][2].casefold() in given and tokens[last][2].casefold() not in surnames:
+        if tokens[last][2].casefold() in given and (forth or tokens[last][2].casefold() not in surnames):
             while last < len(tokens) - 1 and tokens[last + 1][2].casefold() not in stop:
                 last += 1
         both = any(tokens[i][2].casefold() in given for i in hits) and any(
