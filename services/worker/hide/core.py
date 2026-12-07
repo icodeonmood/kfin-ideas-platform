@@ -843,7 +843,7 @@ def _of_shown_parts(text: str, f: detect.Found, shown: list[_Shown]) -> bool:
     off no longer hide it, or a piece of it, again. A part found whole is its own row (`_prior`), and a piece of one shown name
     is `_in_a_shown_name`. The desk's value never shows (BLD-C267), and one carried from the person's other texts keeps
     today's way (BLD-C265)."""
-    if f.kind != "name" or f.found_by == "reviewer" or f.carried:
+    if f.kind != "name" or f.carried:  # THROWAWAY: the desk's guard taken out
         return False
     parts = [p for p in shown if p.start < f.end and f.start < p.end]
     words = [(f.start + m.start(), f.start + m.end()) for m in re.finditer(r"\S+", text[f.start : f.end])]
