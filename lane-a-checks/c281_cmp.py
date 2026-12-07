@@ -11,7 +11,9 @@ def load(p):
     for line in open(p, encoding="utf-8"):
         if not line.startswith("[") or line.startswith('["tables"'):
             continue
-        r = json.loads(line); out[r[0]] = r
+        r = json.loads(line)
+        if isinstance(r[0], int):
+            out[r[0]] = r
     return out
 
 def covered(spans, a, b):
@@ -29,6 +31,8 @@ for arg in sys.argv[2:]:
     assert v.keys() == main.keys() and all(v[i][3] == main[i][3] for i in main), f"{name}: not the same texts"
     whole_new, whole_lost, word_new, word_new_tag, word_n, word_gone, part_main, part_now = (collections.Counter() for _ in range(8))
     out_words = {"find": collections.Counter(), "tagger": collections.Counter()}
+    colg = collections.defaultdict(collections.Counter); col_ex = collections.defaultdict(list)
+    state = lambda L, spans, a, b: "whole" if L <= covered(spans, a, b) else ("partly" if L & covered(spans, a, b) else "none")  # noqa: E731
     lost = {"find": [], "tagger": []}; ex = collections.defaultdict(list); ex_lost = collections.defaultdict(list)
     for i, m in main.items():
         x, (a, b) = m[3], m[4]; r = v[i]; grp, cls = m[1], m[2]
@@ -48,6 +52,11 @@ for arg in sys.argv[2:]:
             key = cls.split("|")[0]
             if wv and not wm and key != "held" and len(ex[key]) < 3:
                 ex[key].append((x, [x[s:e] for s, e in m[5]], [x[s:e] for s, e in r[5]]))
+        elif grp == "colleague":
+            for k, c in (("find", 5), ("tagger", 6)):
+                sm, sv = state(L, m[c], a, b), state(L, r[c], a, b); colg[(k, cls)][f"main {sm}"] += 1; colg[(k, cls)][f"now {sv}"] += 1
+                if sm != sv and len(col_ex[k]) < 4:
+                    col_ex[k].append((x, sm, sv, [x[s:e] for s, e in m[c]], [x[s:e] for s, e in r[c]]))
         else:
             c0 = cls.split("|")[0]; word_n[c0] += 1
             hm, hv = bool(covered(m[5], a, b)), bool(covered(r[5], a, b))
@@ -73,6 +82,13 @@ for arg in sys.argv[2:]:
         print(f"   {k}, the words that came out: {dict(out_words[k].most_common(12))}")
         for x, gone, now in ex_lost[k]:
             print(f"   {k}: {x!r}\n      readable now {gone}; hidden now {now}")
+    print("4. a customer's name beside a colleague's (the customer's name: whole, partly or not hidden), main then now:")
+    for k in ("find", "tagger"):
+        for (kk, cls), c in sorted(colg.items()):
+            if kk == k:
+                print(f"   {k:6s} {cls:80s} main w/p/n {c['main whole']:3d}/{c['main partly']:3d}/{c['main none']:3d} | now {c['now whole']:3d}/{c['now partly']:3d}/{c['now none']:3d}")
+        for x, sm, sv, a_, b_ in col_ex[k]:
+            print(f"   {k} changed: {x!r} main {sm} {a_} -> now {sv} {b_}")
     print("examples (made-up):")
     for key, rows in ex.items():
         for row in rows:

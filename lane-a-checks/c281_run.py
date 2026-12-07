@@ -78,7 +78,23 @@ for cls, words in W.items():
                 for shape in ("{w} {b}", "{b} {w}", "{w} {g} {b}", "{b} {s} {w}"):
                     v = shape.format(w=w, b=b, g=cap(rnd.choice(G1)), s=cap(rnd.choice(S1)))
                     x = t.format(v); at = x.index(v) + v.index(w); texts.append(("word", f"{cls}|{shape}|{kind}", x, at, len(w)))
+# Lane C's ask (14:2x): a customer's name in the same capitalised run as a colleague's, before or after it, or across a new line.
+# Made-up colleagues in their own Directory; the value looked at is the customer's name. Counted on main too: a gap before C281.
+COLLEAGUES = ["Meera Joshi", "Arjun Nair", "Kavitha Rao", "Sanjay Menon"]
+P2 = D.Directory(employee_names={D.normalise_name(c): f"u-synthetic-{i}" for i, c in enumerate(COLLEAGUES)}, clients={}).compile()
+CUST = [("unknown + both", lambda: f"{rnd.choice(ODD)} {cap(rnd.choice(BOTH))}"), ("both alone", lambda: cap(rnd.choice(BOTH))),
+        ("given + both", lambda: f"{cap(rnd.choice(G1))} {cap(rnd.choice(BOTH))}"), ("both + surname", lambda: f"{cap(rnd.choice(BOTH))} {cap(rnd.choice(S1))}"),
+        ("unknown + core both", lambda: f"{rnd.choice(ODD)} {cap(rnd.choice(CB))}")]
+SHAPES = ["Customer {c} {k} folio 1234567/89 is late.", "{k} {c} 9876543210 called.", "Customer {c}\n{k} folio 1234567/89 is late.",
+          "{k}\n{c} 9876543210 called.", "Please ask {k} about {c}, folio 1234567/89."]
+for label, make in CUST:
+    for si, shape in enumerate(SHAPES):
+        for _ in range(60):
+            c, k = make(), rnd.choice(COLLEAGUES); x = shape.format(c=c, k=k); at = len(shape.split("{c}")[0].format(k=k))
+            assert x[at : at + len(c)] == c
+            texts.append(("colleague", f"{label}|shape {si + 1}: {shape.replace(chr(10), ' / ')}", x, at, len(c)))
 for i, (grp, cls, x, at, n) in enumerate(texts):
-    f = sorted((y.start, y.end) for y in H.find(None, x, gatekeeper=False, directory=P))
-    d = sorted((y.start, y.end) for y in D.detect(x, P, kfin_domains=[]))
+    d_ = P2 if grp == "colleague" else P
+    f = sorted((y.start, y.end) for y in H.find(None, x, gatekeeper=False, directory=d_))
+    d = sorted((y.start, y.end) for y in D.detect(x, d_, kfin_domains=[]))
     print(json.dumps([i, grp, cls, x, [at, at + n], f, d], ensure_ascii=False), flush=True)
