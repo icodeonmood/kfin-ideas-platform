@@ -1,6 +1,7 @@
 /**
  * A One's own spark, in their tier colour (DEC-039, DEC-075). Decorative: it always sits next to their number and
- * tier in words. Optionally with the two zeros, so it reads as their own 1% Club mark.
+ * tier in words. It no longer stands between the retired Spark mark's two zeros: the logo is the Balance Mark now
+ * (DEC-172, BLD-D058), and the spark alone is the One's.
  */
 import { sparkFor } from "@/lib/spark";
 
@@ -8,13 +9,11 @@ export function OneSpark({
   inductionNo,
   colour,
   size = 72,
-  zeros = false,
   className,
 }: {
   inductionNo: number;
   colour: string;
   size?: number;
-  zeros?: boolean;
   className?: string;
 }) {
   const s = sparkFor(inductionNo);
@@ -43,12 +42,6 @@ export function OneSpark({
       aria-hidden="true"
       focusable="false"
     >
-      {zeros ? (
-        <>
-          <circle cx="24" cy="26" r="13" fill="none" stroke="currentColor" strokeWidth="5" />
-          <circle cx="76" cy="76" r="13" fill="none" stroke="currentColor" strokeWidth="5" />
-        </>
-      ) : null}
       <polygon points={points} fill={colour} />
       <circle cx={ember[0]!.toFixed(1)} cy={ember[1]!.toFixed(1)} r="3.5" fill={colour} />
     </svg>

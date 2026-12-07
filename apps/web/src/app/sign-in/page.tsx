@@ -2,7 +2,7 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
-import { SparkMark } from "@/components/spark-mark";
+import { Logo } from "@/components/logo";
 import { currentUser } from "@/server/auth/current";
 import { allowedDomains } from "@/server/auth/codes";
 import { draftLookup, savedOnWords, type DraftCard } from "@/server/auth/drafts";
@@ -139,8 +139,7 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<P
       <div className="si-side">
         <header className="si-top">
           <Link href="/" className="si-brand">
-            <SparkMark height={26} />
-            1% Club
+            <Logo height={24} label="1% Club" />
           </Link>
         </header>
 
@@ -308,7 +307,7 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<P
       </div>
 
       <aside className="si-lit" aria-labelledby="si-tagline">
-        <SparkMark height={260} className="si-lit-mark" />
+        <Logo lockup="stacked" tone="on-dark" height={260} className="si-lit-mark" />
         <p id="si-tagline" className="si-tagline">
           1% spark. 99% sweat.
         </p>

@@ -66,7 +66,7 @@ export function GlowUp({
     >
       <div className="glow-hero">
         <div className="glow-spark">
-          <OneSpark inductionNo={inductionNo} colour={colour} size={120} zeros />
+          <OneSpark inductionNo={inductionNo} colour={colour} size={120} />
         </div>
         <p className="glow-num" aria-hidden="true">
           {number}

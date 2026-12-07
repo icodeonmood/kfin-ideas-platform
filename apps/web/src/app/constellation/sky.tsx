@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { oneTag } from "@/components/one-card";
 import { OneSpark } from "@/components/one-spark";
-import { SparkMark } from "@/components/spark-mark";
+import { Logo } from "@/components/logo";
 import { BANNERS } from "@/lib/killswitch-routes";
 import { measureList, oneName } from "@/lib/measures";
 import { sparkFor } from "@/lib/spark";
@@ -179,12 +179,8 @@ export function Sky({ data }: { data: Data }) {
               </p>
             </div>
             <p className="sky-lockup">
-              <SparkMark height={28} />
-              <span>
-                <strong>1% Club</strong>
-                <br />
-                <span className="lead-dark">1% spark. 99% sweat.</span>
-              </span>
+              <Logo tone="on-dark" height={28} label="1% Club" />
+              <span className="lead-dark">1% spark. 99% sweat.</span>
             </p>
           </div>
         </>

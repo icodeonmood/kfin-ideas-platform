@@ -72,11 +72,8 @@
 .si-brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
   min-height: 44px;
   text-decoration: none;
-  font: 600 20px/1 var(--font-display);
-  letter-spacing: -0.03em;
 }
 
 main.si-main {
@@ -531,11 +528,11 @@ main.si-main {
   color: #ffffff;
 }
 
+/* L4: the stacked lock-up, sized by height (DEC-172) */
 .si-lit-mark {
   justify-self: end;
   width: auto;
   height: min(260px, 32vh);
-  color: #ffffff;
 }
 
 .si-tagline {
@@ -555,6 +552,11 @@ main.si-main {
 }
 
 @media (max-width: 640px) {
+  /* L2 on a phone: the lock-up is 22px tall (DEC-172) */
+  .si-brand .logo {
+    height: 22px;
+  }
+
   .si {
     padding: 0;
   }

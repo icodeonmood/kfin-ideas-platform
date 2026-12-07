@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { SparkMark } from "@/components/spark-mark";
+import { Logo } from "@/components/logo";
 import type { NavItem } from "@/lib/rbac";
 import type { ShellData } from "@/server/shell";
 
@@ -138,8 +138,7 @@ export function ShellFrame({
         <Ambient light="full" />
         <header className="pub-top">
           <Link href="/" className="pub-brand" aria-label="1% Club, Home">
-            <SparkMark height={26} />
-            <span aria-hidden="true">1% Club</span>
+            <Logo height={24} />
           </Link>
         </header>
         {main}

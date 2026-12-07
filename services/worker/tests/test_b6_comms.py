@@ -177,14 +177,14 @@ def test_eight_day_one_events_reach_the_inbox_and_mailpit(people: Any) -> None:
     to_owner = [m for m in msgs if any(t["Address"] == users["owner"]["email"] for t in m["To"])]
     assert len(to_owner) >= 5
     full = _mailpit(f"message/{to_owner[0]['ID']}")
-    # Both parts (DEC-061, BLD-125): plain text and branded HTML. The only image is the hosted mark: no pixel.
+    # Both parts (DEC-061, BLD-125): plain text and branded HTML. The only image is the hosted logo: no pixel.
     assert full["Text"].strip() and full["HTML"].strip()
     imgs = re.findall(r'<img[^>]+src="([^"]+)"', full["HTML"])
     base = get_settings().app_base_url.rstrip("/")
     assert imgs == [
-        f"{base}/brand/email-mark-ink@2x.png",
-        f"{base}/brand/email-mark-white@2x.png",
-    ]  # dark mode
+        f"{base}/brand/email-logo-on-paper@2x.png",
+        f"{base}/brand/email-logo-on-dark@2x.png",
+    ]  # dark mode (DEC-172)
     assert "<img" not in full["Text"] and "**" not in full["Text"] and "1% spark. 99% sweat." in full["HTML"]
     # Text lives only in templates and source records, never in notifications or the comms log.
     assert tables_containing(db, "Which branches see this most?") == []

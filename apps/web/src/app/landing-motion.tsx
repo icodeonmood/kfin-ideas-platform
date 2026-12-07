@@ -35,7 +35,20 @@ export function LandingMotion() {
   return null;
 }
 
-/** The mark drawn large, tilting a little toward the pointer (S-01.layout/3). Still with reduced motion. */
+/**
+ * The logo's symbol drawn large (L3; DEC-172, 1pc-logo-handoff/code/landing-mark.html): the same four strokes as
+ * `/brand/logo-symbol-on-light.svg`, inline so they can draw once on arrival (landing.css), tilting a little toward
+ * the pointer (S-01.layout/3). Still with reduced motion. Its colours are the logo's own and never change.
+ */
+/** Each stroke as the supplied file draws it, plus a unit path length so it can draw from 0 to 1. */
+const STROKE = {
+  pathLength: 1,
+  strokeDasharray: 1,
+  strokeWidth: 12,
+  strokeLinecap: "round",
+  fill: "none",
+} as const;
+
 export function TiltMark() {
   const ref = useRef<SVGSVGElement>(null);
   useEffect(() => {
@@ -61,14 +74,14 @@ export function TiltMark() {
     <svg
       ref={ref}
       className="ld-mark"
-      viewBox="0 0 200 240"
+      viewBox="27 5 67.6 110"
       role="img"
-      aria-label="The 1% mark: two circles joined by a spark"
+      aria-label="The 1% Club mark: two crescents either side of a split slash"
     >
-      <circle cx="52" cy="58" r="34" fill="none" stroke="currentColor" strokeWidth="10" />
-      <circle cx="148" cy="184" r="34" fill="none" stroke="currentColor" strokeWidth="10" />
-      <polygon className="ld-sp" points="34,236 146.9,27.2 169.1,40.8" fill="#F46835" />
-      <circle className="ld-sd" cx="171.6" cy="11.8" r="7" fill="#F46835" />
+      <path className="s-up" {...STROKE} d="M87.60 23.20L66.00 52.00" stroke="#FF6A00" />
+      <path className="s-lo" {...STROKE} d="M54.00 68.00L32.40 96.80" stroke="#111111" />
+      <path className="h-top" {...STROKE} d="M56.40 14.80A14 14 0 0 0 39.60 37.20" stroke="#111111" />
+      <path className="h-bot" {...STROKE} d="M63.60 105.20A14 14 0 0 0 80.40 82.80" stroke="#FF6A00" />
     </svg>
   );
 }
