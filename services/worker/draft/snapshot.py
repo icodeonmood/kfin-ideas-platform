@@ -15,16 +15,24 @@ Transaction ids are counted across the whole Postgres server, so the number also
 has to rise, never to count our own writes. A read that wants one number for everything it returns must run in one
 `REPEATABLE READ` snapshot, outside any transaction that has written (it would count its own uncommitted change).
 
-Step 1 of BLD-C261 adds the number and proves it in CI; no reply carries it yet."""
+Step 1 of BLD-C261 added the number and proved it in CI. Step 3 puts it on every draft read (`store.view`,
+`store.live`), each one snapshot (`one_snapshot`), and on the replies to "Show it" and "Hide it" (`AS_OF_VALUE`, read in
+one statement with the detail, after the change has committed)."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+from psycopg import pq
+
 from core.db import Conn
 
-AS_OF = (
-    "SELECT pg_snapshot_xmax(s)::text::bigint - (SELECT count(*) FROM pg_snapshot_xip(s)) AS as_of "
-    "FROM pg_current_snapshot() s"
-)
+AS_OF_VALUE = (
+    "(SELECT pg_snapshot_xmax(s)::text::bigint - (SELECT count(*) FROM pg_snapshot_xip(s)) "
+    "FROM pg_current_snapshot() s)"
+)  # a value for any statement's select list: the number for that statement's snapshot
+AS_OF = f"SELECT {AS_OF_VALUE} AS as_of"
 
 
 def as_of(conn: Conn) -> int:
@@ -32,3 +40,20 @@ def as_of(conn: Conn) -> int:
     row = conn.execute(AS_OF).fetchone()
     assert row is not None
     return int(row["as_of"])
+
+
+def outside_a_transaction(conn: Conn) -> None:
+    """A draft read starts only on a connection with no transaction open, before it writes anything itself."""
+    if conn.info.transaction_status != pq.TransactionStatus.IDLE:
+        raise RuntimeError("draft_read_in_open_transaction")
+
+
+@contextmanager
+def one_snapshot(conn: Conn) -> Iterator[None]:
+    """Every query inside reads the same data, and `as_of` gives its number: one `REPEATABLE READ, READ ONLY`
+    transaction. Refused inside an open transaction: a read there can see its own uncommitted change, which a read
+    elsewhere cannot, under the same number."""
+    outside_a_transaction(conn)
+    with conn.transaction():
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        yield

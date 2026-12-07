@@ -254,6 +254,9 @@ export interface DraftMergeRequest {
 
 export interface Draft {
   id: string;
+  /** BLD-C261: the server's number for the snapshot this draft was read in. It only rises, so of two replies the one
+   * with the higher number is the newer; none means a worker from before it, counted as the newest. */
+  as_of?: number;
   owner_id: string;
   channel: Channel;
   origin?: DraftOrigin;

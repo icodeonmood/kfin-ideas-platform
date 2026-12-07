@@ -46,7 +46,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       try {
         while (!cancelled && !request.signal.aborted && Date.now() - opened < MAX_OPEN_MS) {
           if (sent && view.run && view.run.id === sent.runId) {
-            for (const e of nextEvents(view.run, view.parts, sent)) send(sse(e));
+            for (const e of nextEvents(view.run, view.parts, sent)) send(sse(e, view.as_of));
             if (sent.done) sent = null;
           }
           const latest = view.latest?.id ?? null;

@@ -25,7 +25,7 @@ from psycopg.types.json import Jsonb
 
 from core.db import Conn
 from core.logging import get_logger
-from draft import adapters, labels, outcomes, parts, runs
+from draft import adapters, labels, outcomes, parts, runs, snapshot
 from draft.config import rules
 from hide import core as hide_core
 from onepc import enums
@@ -604,6 +604,10 @@ def set_part(
                        **{k: base[k] for k in parts.KIND_KEYS if k in base},  # the agent's kind stays (BLD-C201)
                        wire_key: masked, "pinned": sorted(pinned)}  # fmt: skip
                 state = "pinned" if pinned >= {"title", "summary"} else "filled"
+                if state == "filled" and got and got["state"] == "updating":
+                    # BLD-C261, case 11: the other half is being built. The row stays the run's, so its answer for
+                    # that half still lands beside this one (`runs._write` takes this half from the row then).
+                    state = "updating"
             else:
                 new, state = masked, "pinned"
             conn.execute(
@@ -889,13 +893,22 @@ def view(conn: Conn, owner: Owner, idea_uuid: str, device: Device, *, open_: boo
     A draft merged into another idea is read-only (BLD-C155): this read writes nothing for it, `open_` included (no
     stale run settled, no device taken over), says it cannot move on (`ready` false) and names the idea it is now
     part of (`merged_into`, its IDEA- reference)."""
+    snapshot.outside_a_transaction(conn)
     row = _load_to_read(conn, owner, idea_uuid)  # the owner's, before anything is settled or taken over
-    merged = _merged_draft(row)
-    if not merged:
+    if not _merged_draft(row):
         runs.settle_stale(conn, idea_uuid)
         if open_ and device.id:
             _take_over(conn, idea_uuid, device)
-            row = _load(conn, owner, idea_uuid)
+    # BLD-C261: everything below is one snapshot, and the reply carries its number (`as_of`), so the screen can tell
+    # an older reply from a newer one. The idea's row is read again inside it, so its words, step and editor are as
+    # the number says.
+    with snapshot.one_snapshot(conn):
+        return _view(conn, owner, idea_uuid, device)
+
+
+def _view(conn: Conn, owner: Owner, idea_uuid: str, device: Device) -> dict[str, Any]:
+    row = _load_to_read(conn, owner, idea_uuid)
+    merged = _merged_draft(row)
     now = _now(conn)
     means = runs.means(conn)
     part_rows = conn.execute(
@@ -928,6 +941,7 @@ def view(conn: Conn, owner: Owner, idea_uuid: str, device: Device, *, open_: boo
     _own_receipts(conn, idea_uuid, messages)
     out: dict[str, Any] = {
         "id": idea_uuid,
+        "as_of": snapshot.as_of(conn),
         "owner_id": owner.user_id,
         "channel": row["channel"],
         "messages": messages,
@@ -1027,8 +1041,14 @@ def recent(conn: Conn, owner: Owner, device: Device, *, archived: bool = False) 
 def live(conn: Conn, owner: Owner, idea_uuid: str, run_id: str | None = None) -> dict[str, Any]:
     """What the draft stream needs for one run (A-API.draft-stream): the run, the loader's means, what was hidden in
     its message, and the parts as they stand. `run_id` None means the newest run."""
+    snapshot.outside_a_transaction(conn)
     _load(conn, owner, idea_uuid)  # the owner's, before anything is settled
     runs.settle_stale(conn, idea_uuid)
+    with snapshot.one_snapshot(conn):  # one snapshot and its number, as `view` (BLD-C261)
+        return _live(conn, idea_uuid, run_id)
+
+
+def _live(conn: Conn, idea_uuid: str, run_id: str | None) -> dict[str, Any]:
     latest = conn.execute(
         "SELECT id, state FROM draft_runs WHERE idea_uuid = %s ORDER BY started_at DESC LIMIT 1", (idea_uuid,)
     ).fetchone()
@@ -1043,6 +1063,7 @@ def live(conn: Conn, owner: Owner, idea_uuid: str, run_id: str | None = None) ->
         else None
     )
     out: dict[str, Any] = {
+        "as_of": snapshot.as_of(conn),
         "latest": {"id": str(latest["id"]), "state": latest["state"]} if latest else None,
         "run": None,
     }

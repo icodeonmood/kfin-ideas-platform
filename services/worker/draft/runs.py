@@ -169,13 +169,25 @@ def begin(
     new_text: str = "",
     only: list[str] | None = None,
 ) -> str | None:
-    """Record a run and mark its parts `updating`. None when there is nothing to build yet."""
+    """Record a run and mark its parts `updating`. None when there is nothing to build yet.
+
+    BLD-C261, the take-over: a run with parts of its own also takes every part an older run is still building (a
+    pinned part never is), so one run always owns everything that is building, as the screen and the stream assume.
+    The older run's answer for such a part would be thrown away anyway (`_write` checks the run), and it no longer
+    asks the model for it (`_run_part`). `started_at` is the insert's own clock, not the transaction's start, so two
+    runs begun in one transaction keep their order."""
     keys = plan(conn, idea_uuid, trigger=trigger, new_text=new_text, only=only)
     if not keys:
         return None
+    building = conn.execute(
+        "SELECT key FROM idea_parts WHERE idea_uuid = %s AND state = 'updating' AND run_id IS NOT NULL ORDER BY key",
+        (idea_uuid,),
+    ).fetchall()
+    keys += [str(r["key"]) for r in building if str(r["key"]) not in keys]
     run_id = str(uuid.uuid4())
     conn.execute(
-        "INSERT INTO draft_runs (id, idea_uuid, message_id, state, parts) VALUES (%s, %s, %s, 'running', %s)",
+        "INSERT INTO draft_runs (id, idea_uuid, message_id, state, parts, started_at) "
+        "VALUES (%s, %s, %s, 'running', %s, clock_timestamp())",
         (run_id, idea_uuid, message_id, keys),
     )
     for key in keys:
@@ -338,9 +350,24 @@ def _prior(conn: Conn, idea_uuid: str, key: str) -> tuple[Any, str | None]:
     return (row["value"], row["source_quote"]) if row else (None, None)
 
 
+def _still_ours(conn: Conn, run_id: str, idea_uuid: str, key: str) -> bool:
+    """The part is still this run's to build: not settled, pinned or taken over by a newer run (BLD-C261)."""
+    return (
+        conn.execute(
+            "SELECT 1 FROM idea_parts WHERE idea_uuid = %s AND key = %s AND run_id = %s AND state = 'updating'",
+            (idea_uuid, key, run_id),
+        ).fetchone()
+        is not None
+    )
+
+
 def _run_part(run_id: str, idea_uuid: str, key: str, said: list[dict[str, Any]]) -> None:
     started = time.monotonic()
     with _open() as conn:
+        if not _still_ours(conn, run_id, idea_uuid, key):
+            # A part waiting in the pool that a newer run took over: no model call whose answer would be thrown away.
+            log.info("draft.part_taken", run_id=run_id, part=key)
+            return
         state, value, why, quote, code = "keep", None, None, None, None
         kind_dropped = False
         try:
@@ -450,6 +477,18 @@ def _as_hidden_now(
     return value, hide(why) if why else why, hide(quote) if quote else quote
 
 
+def _with_halves_now(conn: Conn, idea_uuid: str, value: dict[str, Any]) -> dict[str, Any]:
+    """The title's answer with the halves the person has set taken from the row as it is now, under its lock (BLD-C261,
+    case 11). The run read the row before asking the model; the person may have changed the title or the summary since,
+    and the row stays this run's while the other half is being built (`store.set_part`)."""
+    row = conn.execute(
+        "SELECT value FROM idea_parts WHERE idea_uuid = %s AND key = 'title' FOR UPDATE", (idea_uuid,)
+    ).fetchone()
+    now = row["value"] if row and isinstance(row["value"], dict) else {}
+    theirs = parts.pinned_fields(now)
+    return {**value, **{f: now.get(f) for f in theirs}, "pinned": sorted(theirs)}
+
+
 def _write(
     conn: Conn, run_id: str, idea_uuid: str, key: str, state: str, value: Any, why: str | None,
     quote: str | None, took: int, *, timed: bool,
@@ -461,6 +500,8 @@ def _write(
     the person may have pressed "Hide it" since the run read their words (BLD-C264)."""
     with conn.transaction():
         hide_core.lock(conn, idea_uuid)
+        if key == "title" and state != "keep" and isinstance(value, dict):
+            value = _with_halves_now(conn, idea_uuid, value)
         value, why, quote = _as_hidden_now(conn, idea_uuid, key, value, why, quote)
         if state == "keep":
             # Keeps a value it had; failed only when there was none.
@@ -562,7 +603,7 @@ def finish(conn: Conn, run_id: str, *, before: dict[str, Any] | None) -> None:
 
 def _finish(conn: Conn, run_id: str, *, before: dict[str, Any] | None) -> None:
     run = conn.execute(
-        "SELECT r.idea_uuid, r.message_id, r.parts, i.channel, "
+        "SELECT r.idea_uuid, r.message_id, r.parts, r.part_ms, i.channel, "
         "(SELECT count(*) FROM draft_runs o WHERE o.idea_uuid = r.idea_uuid AND o.started_at < r.started_at) AS earlier "
         "FROM draft_runs r JOIN ideas i ON i.id = r.idea_uuid WHERE r.id = %s",
         (run_id,),
@@ -572,6 +613,17 @@ def _finish(conn: Conn, run_id: str, *, before: dict[str, Any] | None) -> None:
     idea_uuid = str(run["idea_uuid"])
     now = current(conn, idea_uuid)
     after = {k: v for k, (_, v) in now.items()}
+    # BLD-C261: the receipt speaks for the parts this run wrote (`part_ms`), not for what a newer run or the person
+    # changed meanwhile, which an older run that ends later would otherwise repeat under its own message.
+    wrote = set(run["part_ms"] or {})
+    base = before if before is not None else after
+    seen = {k: (base.get(k) if k in wrote else v) for k, v in after.items()}
+    mine = {
+        str(r["key"]): str(r["state"])
+        for r in conn.execute(
+            "SELECT key, state FROM idea_parts WHERE idea_uuid = %s AND run_id = %s", (idea_uuid, run_id)
+        ).fetchall()
+    }
     hidden = [
         str(r["masked"])
         for r in conn.execute(
@@ -579,17 +631,16 @@ def _finish(conn: Conn, run_id: str, *, before: dict[str, Any] | None) -> None:
             (str(run["message_id"]),),
         ).fetchall()
     ] if run["message_id"] else []  # fmt: skip
-    built = [k for k in run["parts"] if k in parts.AGENT_PARTS]
-    all_failed = (
-        bool(built) and ai_on(conn) and all(now.get(k, ("waiting", None))[0] == "failed" for k in built)
-    )
+    # Every part still this run's failed, including one settled at the time limit with no time of its own.
+    built = [k for k in run["parts"] if k in parts.AGENT_PARTS and k in mine]
+    all_failed = bool(built) and ai_on(conn) and all(mine[k] == "failed" for k in built)
     similar_found = 0
-    if "similar" in run["parts"] and now.get("similar", ("", None))[0] == "filled":
+    if "similar" in wrote and now.get("similar", ("", None))[0] == "filled":
         similar_found = len(now["similar"][1] or [])
     is_ready = ready(conn, idea_uuid)
     kind = kind_now(conn, idea_uuid, now)
     lines = parts.receipt(
-        before if before is not None else after,
+        seen,
         after,
         hidden_masked=hidden,
         similar_found=similar_found,

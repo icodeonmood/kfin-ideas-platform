@@ -251,6 +251,8 @@ export interface LiveRun {
   };
 }
 export interface LiveState {
+  /** BLD-C261: the number of the snapshot this view was read in; it goes on each event's `id:` line. */
+  as_of?: number;
   latest: { id: string; state: string } | null;
   run: LiveRun | null;
   parts?: Record<string, LivePart>;

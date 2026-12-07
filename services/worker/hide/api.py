@@ -10,9 +10,11 @@ from typing import Any
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
+from psycopg import sql
 
 from core.db import connect
 from core.logging import get_logger
+from draft.snapshot import AS_OF_VALUE
 from hide import core, desk
 
 router = APIRouter()
@@ -24,7 +26,7 @@ def _error(code: str, status: int) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": ""}}, status_code=status, headers=NO_STORE)
 
 
-def _call(fn: Any, *args: Any, **kwargs: Any) -> JSONResponse:
+def _call(fn: Any, *args: Any, numbered: str | None = None, **kwargs: Any) -> JSONResponse:
     try:
         with connect(autocommit=True) as conn:
             try:
@@ -34,10 +36,26 @@ def _call(fn: Any, *args: Any, **kwargs: Any) -> JSONResponse:
                 if exc.audit is not None:  # after the rollback, so the refused attempt keeps its trace
                     core.audit(conn, *exc.audit)
                 return _error(exc.code, exc.status)
+            if numbered is not None:
+                body = _with_number(conn, numbered, body)
     except Exception as exc:  # never the text: a fixed code, and the error's type in the log
         log.error("hide.route_failed", error_type=type(exc).__name__)
         return _error("hide_failed", 500)
     return JSONResponse(body, headers=NO_STORE)
+
+
+def _with_number(conn: Any, idea_uuid: str, body: dict[str, Any]) -> dict[str, Any]:
+    """The detail as it is now with the draft's number (`as_of`, BLD-C261), in one statement after the change has
+    committed: any draft read with the same number or a higher one already shows this change. Tell it keeps the newer
+    of the two for the detail."""
+    row = conn.execute(
+        sql.SQL(
+            "SELECT id, kind, masked, state, reason, shown_at, {} AS as_of FROM hidden_details "
+            "WHERE id = %s AND idea_uuid = %s"
+        ).format(sql.SQL(AS_OF_VALUE)),
+        (body.get("id"), idea_uuid),
+    ).fetchone()
+    return {**core.detail_view(row), "as_of": int(row["as_of"])} if row else body
 
 
 @router.post("/internal/hide/desk/{idea_uuid}")
@@ -64,10 +82,12 @@ def desk_hide(idea_uuid: str, body: dict[str, Any]) -> JSONResponse:
 def show(idea_uuid: str, hid: str, body: dict[str, Any]) -> JSONResponse:
     """C-HIDDEN "Show it" with a reason (L-HIDE.rules/6). Body: {reason, by}. `forbidden` when the review desk hid
     it (the desk's hide wins)."""
-    return _call(desk.show, idea_uuid, hid, reason=body.get("reason"), by=str(body.get("by") or ""))
+    return _call(
+        desk.show, idea_uuid, hid, numbered=idea_uuid, reason=body.get("reason"), by=str(body.get("by") or "")
+    )
 
 
 @router.post("/internal/hide/{idea_uuid}/details/{hid}/hide")
 def hide_again(idea_uuid: str, hid: str, body: dict[str, Any]) -> JSONResponse:
     """C-HIDDEN "Hide it". Body: {by}."""
-    return _call(desk.hide_again, idea_uuid, hid, by=str(body.get("by") or ""))
+    return _call(desk.hide_again, idea_uuid, hid, numbered=idea_uuid, by=str(body.get("by") or ""))

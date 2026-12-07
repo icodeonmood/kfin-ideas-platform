@@ -451,6 +451,8 @@ export type DraftStreamEvent =
         why?: string;
         source_quote?: string;
         took_ms: number;
+        /** The title's event only (BLD-C261): the halves the person set, which stay theirs whatever the state says. */
+        pinned?: ("title" | "summary")[];
       };
     }
   | { event: "receipt"; data: { lines: string[]; suggestions: string[] } }

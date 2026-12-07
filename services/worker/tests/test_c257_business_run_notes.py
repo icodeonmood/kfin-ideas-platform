@@ -95,6 +95,7 @@ def test_bld_c257_l_draft_parts_a_title_that_lost_only_its_kind_records_its_time
 ) -> None:
     title = {"title": "Bank proofs are keyed twice", "summary": "Ops key each bank proof twice."}
     monkeypatch.setattr(runs, "_open", lambda: contextlib.nullcontext(object()))
+    monkeypatch.setattr(runs, "_still_ours", lambda *_a: True)  # BLD-C261: the part is still this run's
     monkeypatch.setattr(runs, "run_agent", lambda *_a, **_k: _Out(dropped))
     monkeypatch.setattr(runs, "scope", lambda _idea: "DRAFT-test")
     monkeypatch.setattr(runs, "options_for", lambda _key: None)
