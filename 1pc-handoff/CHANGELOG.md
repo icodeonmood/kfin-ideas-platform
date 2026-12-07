@@ -17,6 +17,25 @@ To find what changed between two canvas versions, run `tools/changed_boards.py` 
 
 ---
 
+## D-0003 · 2026-12-07 · canvas v116, no board change · The crew see the idea's own checked files on S-09
+
+Summary: On a colleague's idea (`S-09`), the idea's crew see the files the sharer attached to the idea itself, each once it has passed its checks, under "Attached", drawn as `S-06` draws them. That is the exception to `S-09.rules/1` that `P-PRODUCT.privacy` already gives the crew (DEC-104), and it holds only while the idea is open for team-up (DEC-170). Everyone else still sees no files; DEC-107 holds. Already built (BLD-F125), so **Old** is what the pack said before, not what the code does.
+
+| # | Type | ID | Old | New | Build impact |
+|---|---|---|---|---|---|
+| 1 | CHANGE | `S-09.rules/1` | "Nothing private is shown: no raw words, no answers, no files …", for every colleague | The same for everyone not on the crew; the crew, while the idea is open for team-up, see under "Attached" the idea's own files that passed their checks; never a file with a customer detail found, one being checked or looked at again (DEC-107), an answer's files or links | FE, BE |
+| 2 | CHANGE | `S-09.rules/2` | Closed, withdrawn or merged: one line in place of Team up | The same, and the crew see no files | FE, BE |
+| 3 | ADD | `S-09.layout/7` | none | "Attached" after "About this idea", the crew only, with `S-06`'s tiles (`C-FILE`): badge, name, size, "Checked" and what was hidden, "View"; `NOT DRAWN:` (listed in `P-GAPS.notdrawn`) | FE |
+| 4 | CHANGE | `S-09.states` On the crew | "You're on the crew. You'll get its updates." and "Say hello" | The same, and the page shows "Attached" when the idea has a checked file | FE |
+| 5 | ADD | `V-ACC.teamup/10` | none | On the crew of an open idea: "Attached" lists the checked file only; none once the idea is merged, withdrawn or not picked | test |
+
+Boards: none changed. `Idea` and `PhoneIdea` do not draw "Attached"; `S-09.layout/7` is `NOT DRAWN:` and its default is `S-06`'s tile. `reference/copy/Idea.md` and `PhoneIdea.md` start with a "Changed since generation (D-0003)" table for its words. Whether the crew see links is the product lead's question; until it is answered they see none. `S-09` now depends on `C-FILE`.
+
+Read: 04-screens/S-09.md#layout, #states, #rules; 00-overview/GAPS.md#notdrawn; reference/copy/Idea.md, PhoneIdea.md (the D-0003 table at the top)
+Tests: `V-ACC.teamup/10`, `V-ACC.visual/4`
+
+---
+
 ## D-0002 · 2026-12-07 · canvas v116 · The voice row: the recording bar only, then the note typed up in English
 
 Summary: While recording, the box's row is the recording bar only: "Stop" with its clock, then "Listening. Up to 3 minutes."; no send, no mic, no "+" and no words in the box. After Stop the row reads "Typing it up in English…" over a quiet bar, and the whole note lands in the box in English, editable (DEC-169, the product lead's decision P19). It ends D-0001's send while recording (DEC-167). Built for r9.2 (BLD-C286), so **Old** is what r9.1 does, as D-0001 drew it.
