@@ -280,14 +280,17 @@ export function EditIdea({
     if (r.ok && r.body) {
       replies.current += 1;
       updateHidden(r.body);
+      void hidWithIt(); // the value is back in its line, which may be one on this page (BLD-C268)
       return true;
     }
-    // 403: "The review desk hid this, so it stays hidden." The server's words, under the tile.
-    return (!r.ok && r.status === 403 && r.error?.message) || false;
+    // 403: "The review desk hid this, so it stays hidden." 409: "This line has changed since then…" or "We can’t show
+    // this one here…" (BLD-C268). The server's words, under the tile.
+    return (!r.ok && (r.status === 403 || r.status === 409) && r.error?.message) || false;
   };
 
-  /** The server hid the value in the title, the fix and their other places too (BLD-C264). What the person has changed
-   * and not saved stays, and so does the declaration they are reading. */
+  /** After "Hide it" the server hid the value in the title, the fix and their other places too (BLD-C264); after "Show
+   * it" it put the value back in its own line (BLD-C268). What the person has changed and not saved stays, and so does
+   * the declaration they are reading. */
   const hidWithIt = async () => {
     const now = await readPage();
     if (now && taken.current) take(now, { files: false, sent: taken.current, sameDeclaration: true });
