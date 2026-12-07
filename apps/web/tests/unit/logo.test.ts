@@ -30,7 +30,16 @@ const BRAND = join(WEB, "public/brand");
 const LOCKUPS: LogoLockup[] = ["horizontal", "stacked", "symbol"];
 const TONES = ["on-light", "on-dark", "on-orange", "mono-black", "mono-white"] as const;
 
-const logo = (props: Parameters<typeof Logo>[0]) => renderToStaticMarkup(createElement(Logo, props));
+/** React 19's server renderer puts a preload hint for an eager <img> before it (the logo is above the fold, so the
+ * hint is wanted). Each render here must name the image's own file in the hint; the markup is checked without it. */
+const PRELOAD = /^<link rel="preload" as="image" href="([^"]+)"\/>/;
+function withoutPreload(html: string): string {
+  const hint = PRELOAD.exec(html)?.[1];
+  expect(hint, "React's preload hint names the same file").toBe(/<img [^>]*src="([^"]+)"/.exec(html)?.[1]);
+  return html.replace(PRELOAD, "");
+}
+const logo = (props: Parameters<typeof Logo>[0]) =>
+  withoutPreload(renderToStaticMarkup(createElement(Logo, props)));
 const sha256 = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
 describe("C-LOGO: the Logo component (DEC-172)", () => {
@@ -143,8 +152,8 @@ describe("DELTA section 9, check 1, and section 10: nothing of the Spark mark is
 describe("W-663: the places the pack did not list", () => {
   it("C-AVATAR.crew/3: the system avatar draws the logo's symbol on dark, never under its smallest size", () => {
     for (const size of [44, 36, 32, 28] as const) {
-      const html = renderToStaticMarkup(
-        createElement(Avatar, { initials: "", size, system: true, name: "1% Club" }),
+      const html = withoutPreload(
+        renderToStaticMarkup(createElement(Avatar, { initials: "", size, system: true, name: "1% Club" })),
       );
       expect(html, `${size}`).toMatch(
         /^<span class="av av-\d+ av-sys" role="img" aria-label="1% Club"><img /,
