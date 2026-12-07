@@ -8,13 +8,18 @@ No database: `find` with the assistant off, as the server runs. Made-up values o
 
 from __future__ import annotations
 
+import random
+import time
+
 import pytest
 
 from hide import detect
-from pii.detect import Directory, normalise_name
+from pii.detect import NAMES_DIR, Directory, normalise_name
+from tests.test_c278_sheet_again import CASES
 
 PHONE = "9876543210"
 FOLIO = "1234567/89"
+ROWS = 20_000
 
 
 def _found(text: str, directory: Directory | None = None, **known: tuple[str, str]) -> list[detect.Found]:
@@ -122,6 +127,83 @@ def test_bld_c269_a_colleague_beside_the_name_said_again_stays_readable(colleagu
     assert not any("Sanjay" in v or "Menon" in v for v in values)
 
 
+def test_bld_c269_a_clients_name_that_holds_the_customers_stays_the_clients() -> None:
+    """The client "Aditya Birla Sun Life" and a customer named "Aditya Birla" (BLD-C276): the name said again is hidden, the
+    client's name is read as the name model reads it."""
+    clients = Directory(
+        clients={"Aditya Birla Sun Life": "CLIENT_AMC"}, never_person={"aditya birla sun life"}
+    ).compile()
+    text = f"Aditya Birla Sun Life folio {FOLIO} for Aditya Birla. Aditya Birla called again."
+    assert _hidden(text, clients) == [
+        ("folio", FOLIO, 28),
+        ("name", "Aditya Birla", 43),
+        ("name", "Aditya Birla", 57),
+    ]
+
+
 def test_bld_c269_a_name_hidden_without_a_detail_beside_it_is_not_looked_for() -> None:
     """Nothing hides with no detail in the text: the rule starts only from a name hidden beside one."""
     assert _hidden("Sunita Joshi called. Sunita Joshi wants a refund.") == []
+
+
+# ---- a long sheet: each name is looked for where its first word stands (`detect._Words`) ---------------------------
+
+
+@pytest.mark.parametrize(("text", "value"), CASES)
+def test_bld_c269_a_name_is_found_where_value_places_finds_it(text: str, value: str) -> None:
+    assert detect._Words(text).places(value) == detect.value_places(text, value)
+
+
+def test_bld_c269_a_name_is_found_where_value_places_finds_it_in_made_up_texts() -> None:
+    rnd = random.Random(269)
+    words = [
+        "Rao",
+        "rao",
+        "RAO",
+        "x",
+        "X",
+        "किरण",
+        "किरणों",
+        "ों",
+        "Kiran",
+        "9876543210",
+        "९८७६",
+        "Name ••••ao",
+        "a_b",
+    ]
+    words += ["İsha", "ısha", "Isha", "isha", "D'Souza", "d’souza", "Straße", "STRASSE", "Rao9", "ß"]
+    gaps = [" ", "  ", "\n", "\t", "-", ", ", "", "'", "’", "'s ", ". "]
+    for _ in range(4000):
+        text = "".join(rnd.choice(words) + rnd.choice(gaps) for _ in range(rnd.randint(1, 14)))
+        value = " ".join(rnd.choice(words) for _ in range(rnd.randint(1, 3)))
+        assert detect._Words(text).places(value) == detect.value_places(text, value), (text, value)
+
+
+def test_bld_c269_a_sheet_of_20000_customers_each_said_twice_is_read_in_a_few_seconds() -> None:
+    """Each row has a phone, and a second list says every name again with none: each name was looked for in the whole
+    sheet, which took more than three minutes here. Made-up names from our tables."""
+    rnd = random.Random(20000)
+
+    def table(name: str) -> list[str]:
+        return (NAMES_DIR / name).read_text(encoding="utf-8").split()
+
+    given = table("given.txt") + table("given_more.txt")
+    surnames = table("surnames.txt") + table("surnames_more.txt")
+    names = [f"{rnd.choice(given).title()} {rnd.choice(surnames).title()}" for _ in range(ROWS)]
+    rows = [f"{name}\t{9876500000 + i}\n" for i, name in enumerate(names)] + [
+        f"{name}\tpaid\n" for name in names
+    ]
+    text = "".join(rows)
+    starts = [0]
+    for row in rows[:-1]:
+        starts.append(starts[-1] + len(row))
+    spans = [(at, at + len(row.split("\t")[0])) for at, row in zip(starts, rows, strict=True)]
+    phones = detect.pattern_finds(text)
+    near = detect._outside(text, detect.names_near(text, spans, phones), phones)
+    chosen = detect.non_overlapping([*phones, *near])
+    assert len(chosen) == 2 * ROWS
+    started = time.monotonic()
+    out = detect._said_again(text, chosen, lambda: spans)
+    assert time.monotonic() - started < 8
+    assert len(out) == 3 * ROWS
+    assert [f.value for f in out if f.start >= starts[ROWS]] == names

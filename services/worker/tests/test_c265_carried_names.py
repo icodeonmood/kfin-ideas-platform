@@ -198,10 +198,17 @@ def test_bld_c265_the_rest_of_a_carried_name_is_hidden_beside_a_piece_found_alre
 
 
 def test_bld_c265_only_what_needed_another_text_is_marked_as_carried() -> None:
+    text = f"Folio 12345678/89 belongs to Meena Iyer. Then {NAME} met Farhan Qureshi."
+    found = detect.find(None, text, gatekeeper=False, directory=PEOPLE, carried={NAME: FOUND})
+    assert [(f.value, f.carried) for f in found] == [
+        ("12345678/89", False), ("Meena Iyer", False), (NAME, True), ("Farhan Qureshi", True),
+    ]  # fmt: skip
+    # Since BLD-C269 a name the text hides beside its folio is found where the text says it again, and the names beside it
+    # there: none of them needs another text.
     text = f"Folio 12345678/89 belongs to {NAME}. Then {NAME} met Farhan Qureshi."
     found = detect.find(None, text, gatekeeper=False, directory=PEOPLE, carried={NAME: FOUND})
     assert [(f.value, f.carried) for f in found] == [
-        ("12345678/89", False), (NAME, False), (NAME, True), ("Farhan Qureshi", True),
+        ("12345678/89", False), (NAME, False), (NAME, False), ("Farhan Qureshi", False),
     ]  # fmt: skip
 
 

@@ -630,6 +630,99 @@ def _with_carried(
     return sorted(chosen, key=lambda f: f.start)
 
 
+@lru_cache(maxsize=1)
+def _words() -> re.Pattern[str]:
+    return re.compile(f"{word_char()}+")
+
+
+class _Words:
+    """The words of a text, each as `plain` reads it, with where it starts. A sheet of customers holds thousands of names,
+    most of them once: how often each word comes tells which name may come again, and a name is looked for only where its
+    first word stands. Searching the whole sheet for each name took minutes (BLD-C269)."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.at: dict[str, list[int]] = {}
+        for m in _words().finditer(text):
+            self.at.setdefault(plain(m.group()), []).append(m.start())
+        self.masks = _mask_spans(text)
+        self.mask_starts = [s for s, _ in self.masks]
+
+    def of(self, value: str) -> list[str]:
+        return [plain(w) for w in _words().findall(value)]
+
+    def again(self, value: str) -> bool:
+        """Whether `value` may stand in the text twice or more: each of its words does."""
+        words = self.of(value)
+        return bool(words) and all(len(self.at.get(w, ())) > 1 for w in words)
+
+    def places(self, value: str) -> list[tuple[int, int]]:
+        """`value_places` of the text: the same places, for a value that starts with a word and has no digit. Otherwise
+        `value_places` itself, as for a number in any script."""
+        first = _words().match(value)
+        rx = _body(value) if first is not None and not any(ch.isdigit() for ch in value) else None
+        if first is None or rx is None or _long_number(value) is not None:
+            return value_places(self.text, value)
+        word_at, out, end = _word_at(), [], 0
+        for s in self.at.get(plain(first.group()), ()):
+            if s < end:
+                continue
+            m = rx.match(self.text, s)
+            if m is None or word_at(self.text, m.end()):
+                continue  # a word goes on after it: passed over, as `_matches` does
+            i = bisect_left(self.mask_starts, m.end()) - 1
+            if i >= 0 and self.masks[i][1] > s:
+                continue
+            out.append(m.span())
+            end = m.end()
+        return out
+
+
+def _said_again(
+    text: str,
+    chosen: list[Found],
+    people: Callable[[], list[tuple[int, int]]],
+    others: Callable[[], list[tuple[int, int]]] = list,
+) -> list[Found]:
+    """`chosen`, and a name the rules hide in it wherever this text says it again, as whole words in any case, with the full
+    names inside it (`names_in`); then the names beside those places, and theirs, until nothing more is found. The person's
+    next save looks for each of them everywhere in the text, because the text hides it then (`core.known_values`): a save
+    gives at once what the next one gives (BLD-C269). Never over a mask (`value_places`), and never in a colleague's or a
+    client's name, `others` (`theirs`): of a place that runs into one, only the rest, as the name model cuts it."""
+    words: _Words | None = None
+    kept: list[Found] | None = None
+    searched: set[str] = set()
+    new = chosen
+    while True:
+        values: dict[str, tuple[str, str]] = {}
+        for f in new:
+            if f.kind != "name" or f.found_by != "patterns" or f.carried:
+                continue
+            words = words or _Words(text)
+            if not any(len(words.at.get(w, ())) > 1 for w in words.of(f.value)):
+                continue
+            # A full name inside it has two words or more, and is not the whole of it (`names_in`).
+            for value in (f.value, *(names_in(f.value) if len(words.of(f.value)) > 2 else [])):
+                if plain(value) not in searched and words.again(value):
+                    searched.add(plain(value))
+                    values[value] = (f.kind, f.found_by)
+        if words is None or not values:
+            return chosen
+        found = [
+            Found(s, e, kind, text[s:e], by)
+            for value, (kind, by) in values.items()
+            for s, e in words.places(value)
+        ]
+        kept = kept if kept is not None else [Found(a, b, "name", text[a:b], "patterns") for a, b in others()]
+        places = _outside(text, found, [*chosen, *kept])
+        near = _outside(text, names_near(text, people(), places), [*chosen, *places])
+        had = set(chosen)
+        new = [f for f in non_overlapping([*places, *near]) if f not in had]
+        if not new:
+            return chosen
+        chosen = non_overlapping([*chosen, *new])
+
+
 # ---- offsets: the browser counts UTF-16 code units, Python counts code points ------------------------------
 
 
@@ -828,6 +921,18 @@ def people_in(conn: Conn | None, text: str, d: Any = None) -> list[tuple[int, in
     return out
 
 
+def theirs(conn: Conn | None, text: str, d: Any = None) -> list[tuple[int, int]]:
+    """Spans of a colleague's or a client's name in `text`, as the directory reads them for `pii.detect.detect`. The name model
+    never reads them as a customer's, so neither does a name said again: "Aditya Birla" of "Aditya Birla Sun Life" is the
+    client's, beside a customer named "Aditya Birla" (BLD-C276, BLD-C269)."""
+    from pii.detect import Directory, directory
+
+    if d is None:
+        d = directory(conn) if conn is not None else Directory().compile()
+    spans = [m.span() for m in d._name_re.finditer(text)] if d._name_re is not None else []
+    return spans + [m.span() for rx, _ in d._client_res for m in rx.finditer(text)]
+
+
 def first_names(conn: Conn | None, text: str) -> list[tuple[int, int]]:
     """Spans of people's names in `text` as r8 read them: without what only the second tables find (`pii.detect.detect`'s
     `more`), each as found, not joined to the one beside it as `people_in` joins them. For the old words a save replaces
@@ -975,6 +1080,7 @@ def find(
         # A find that lost to a better one is still a detail for the names in its sentence.
         near = _outside(text, names_near(text, everyone(), chosen + found), whole)
         chosen = non_overlapping(whole + _with_names(text, [f for f in chosen if f not in as_found], near))
+        chosen = _said_again(text, chosen, everyone, lambda: theirs(conn, text, directory))
     places = carried_finds(text, carried or {})  # never over a mask (`value_places`)
     places += [m for m in masks if m.kind == "name"]  # as a carried name: hides only a name in our tables
     if places:
