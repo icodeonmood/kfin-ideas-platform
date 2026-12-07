@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from hide import backfill, core, detect, hide_message, recheck, show
+from hide import backfill, core, desk_hide, detect, hide_message, recheck, show
 from hide.core import details_for
 from hide.detect import mask
 from tests.test_hide_store import hdb, idea, made_up, masked_message, message, person
@@ -124,3 +124,22 @@ def test_bld_c271_a_name_an_earlier_pass_hid_over_the_shown_pieces_reads_as_show
         out = hide_message(db, iid, words, by=uid, source_id=mid, gatekeeper=False)
     assert out.masked == shown
     assert _rows(db, iid, mid) == SHOWN_ROWS
+
+
+def test_bld_c271_the_desks_value_made_of_the_two_shown_pieces_never_reads_whole(hdb: Any) -> None:
+    """Lane B's case: the desk hides "Sunita Joshi" in another text of the idea, where it is not shown, and its sweep reads
+    this text again. The desk's value never reads whole here (BLD-C267, non-negotiable 4), at the sweep or at the
+    person's next save with the assistant off: only a name that is not the desk's stays shown in the person's pieces."""
+    db = hdb
+    uid, iid, mid, words = _both_pieces_shown(db)
+    desk, _ = person(db)
+    second, _ = message(db, iid, uid, "Sunita Joshi rang the branch.", seq=2)
+    at = masked_message(db, second).index("Sunita Joshi")
+    desk_hide(
+        db, iid, source_kind="message", source_id=second, start=at, end=at + len("Sunita Joshi"), by=desk
+    )
+    swept = masked_message(db, mid)
+    assert detect.value_places(swept, "Sunita Joshi") == [] and "Joshi" not in swept
+    with db.transaction():
+        out = hide_message(db, iid, words, by=uid, source_id=mid, gatekeeper=False)
+    assert detect.value_places(out.masked, "Sunita Joshi") == [] and "Joshi" not in out.masked
