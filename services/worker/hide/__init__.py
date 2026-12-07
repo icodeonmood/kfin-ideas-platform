@@ -145,10 +145,14 @@ def hide_text(
     source: str = "desk",
     source_id: str | None = None,
     gate: Gate | None = None,
+    seal: bool | None = None,
 ) -> tuple[str, int]:
     """Hide the customers' details in `text` written on an idea. Returns (masked_text, hidden_count). `gate`: the
-    gatekeeper's finds asked before the lock (`hide.gate`, BLD-C234)."""
-    done = hide_text_result(conn, idea_uuid, text, by=by, source=source, source_id=source_id, gate=gate)
+    gatekeeper's finds asked before the lock (`hide.gate`, BLD-C234). `seal`: whether the words are kept for the person;
+    by default when a `source_id` is given (the check after Send names its line and keeps none, BLD-C268)."""
+    done = hide_text_result(
+        conn, idea_uuid, text, by=by, source=source, source_id=source_id, gate=gate, seal=seal
+    )
     return done.masked, done.hidden_count
 
 
@@ -161,6 +165,7 @@ def hide_text_result(
     source: str = "desk",
     source_id: str | None = None,
     gate: Gate | None = None,
+    seal: bool | None = None,
 ) -> Hidden:
     """`hide_text`, returning the whole `Hidden`. `Hidden.gatekeeper_checked` says whether the gatekeeper's check of
     the text is complete, so a caller that re-checks its own texts later (lane B's desk texts, BLD-B278) marks one
@@ -169,8 +174,9 @@ def hide_text_result(
         raise ValueError("unknown hide source")
     sid = source_id or str(uuid.uuid4())
     return hide_into(
-        conn, idea_uuid, text, by=by, source=source, source_id=sid, seal=source_id is not None, gate=gate
-    )
+        conn, idea_uuid, text, by=by, source=source, source_id=sid,
+        seal=source_id is not None if seal is None else seal, gate=gate,
+    )  # fmt: skip
 
 
 def hide_message(

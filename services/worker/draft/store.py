@@ -908,6 +908,7 @@ def view(conn: Conn, owner: Owner, idea_uuid: str, device: Device, *, open_: boo
          **({"shown_at": h["shown_at"].isoformat()} if h["shown_at"] else {})}
         for h in conn.execute(
             "SELECT id, kind, masked, state, reason, shown_at FROM hidden_details WHERE idea_uuid = %s "
+            "AND source NOT IN ('run', 'version', 'similar', 'desk') "  # nobody's line: they keep hiding (BLD-C268)
             "ORDER BY created_at, span_start",
             (idea_uuid,),
         ).fetchall()

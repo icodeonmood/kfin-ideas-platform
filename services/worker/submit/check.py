@@ -58,7 +58,7 @@ def _final_pass(conn: Conn, idea: dict[str, Any], by: str) -> int:
         text = idea.get(column)
         if not text:
             continue
-        m = adapters.mask_text(conn, uid, str(text), by=by, source_id=None)
+        m = adapters.mask_text(conn, uid, str(text), by=by, source_id=None, line=column)
         hidden += m.hidden_count
         if m.text != text:
             changes[column] = m.text

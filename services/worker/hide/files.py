@@ -157,11 +157,40 @@ def _switched_off(conn: Conn) -> bool:
     return not all(killswitch.is_on(name, conn) for name in GATEKEEPER_SWITCHES)
 
 
+HEAD = 4  # characters a value is looked up by in `_occurrences`
+FEW = 2_000_000  # values times characters below which each value is searched for by itself
+
+
+def _occurrences(text: str, values: list[str]) -> dict[str, list[tuple[int, int]]]:
+    """`detect.occurrences` of each value, read in one pass over the text when there are many (BLD-C278): the assistant
+    can name a value on every row of a long sheet, and each was searched for in the whole file, 39 s for 20,000 rows. Each
+    place of the text is looked up by its first `HEAD` characters, then by the length of the values that begin so; a value
+    is taken there once its place before has ended, as `occurrences` takes it."""
+    if len(values) * len(text) < FEW:
+        return {v: detect.occurrences(text, v) for v in values}
+    out: dict[str, list[tuple[int, int]]] = {v: [] for v in values}
+    by_head: dict[str, dict[int, set[str]]] = {}
+    for v in values:
+        if len(v) < HEAD:
+            out[v] = detect.occurrences(text, v)
+        else:
+            by_head.setdefault(v[:HEAD], {}).setdefault(len(v), set()).add(v)
+    free_from: dict[str, int] = {}
+    for at in range(len(text) - HEAD + 1):
+        for size, alike in by_head.get(text[at : at + HEAD], {}).items():
+            v = text[at : at + size]
+            if v in alike and at >= free_from.get(v, 0):
+                out[v].append((at, at + size))
+                free_from[v] = at + size
+    return out
+
+
 def _placed(text: str, named: dict[str, str]) -> detect.Gate:
     """Every value the gatekeeper named, wherever it appears in the whole text (a piece names it once)."""
     found: dict[tuple[int, int, str], detect.Found] = {}
+    places = _occurrences(text, list(named))
     for value, kind in named.items():
-        for s, e in detect.occurrences(text, value):
+        for s, e in places[value]:
             found.setdefault((s, e, kind), detect.Found(s, e, kind, value, "gatekeeper"))
     return detect.Gate(sorted(found.values(), key=lambda f: (f.start, f.end)))
 
