@@ -271,7 +271,7 @@ describe("S-04 Tell it, a new problem (J-SHARE/2, /3; BLD-C126)", () => {
       "You have a draft from Friday: Distributors can’t see why an SIP registration is stuck.",
     );
     expect(text()).toContain(
-      "Last saved on your phone, 8:42 pm. Continue it here, or start a new one below.",
+      "Last saved on your phone, 8:42 pm. Continue it here, or start a new one above.", // BLD-C285: the card is under the box
     );
     act(() => button("Continue that draft")!.click());
     expect(push).toHaveBeenCalledWith(`/share/${DRAFT}`);

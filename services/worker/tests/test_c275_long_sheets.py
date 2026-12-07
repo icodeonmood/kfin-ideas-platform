@@ -27,7 +27,8 @@ def test_bld_c275_a_long_sheet_with_a_number_on_each_row_is_settled_in_a_few_sec
 
 
 def test_bld_c275_a_message_on_an_idea_with_a_long_list_is_read_at_once() -> None:
-    """Each text was searched for every name hidden on the idea, with a pattern built for each: 5,000 names took 6 seconds."""
+    """Each text was searched, with a pattern built for each, for every name the person's earlier texts carry: 5,000
+    names took 5 seconds. Names quoted by the assistant or hidden by the desk were already quick (BLD-C277)."""
     rnd = random.Random(275)
     names = {f"Asha{rnd.randrange(10**9)} Rao": ("name", "gatekeeper") for _ in range(5000)}
     text = "We told SUNITA  Joshi on 98765 43210 to wait. "

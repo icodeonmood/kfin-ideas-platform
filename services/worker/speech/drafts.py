@@ -1,11 +1,14 @@
-"""Drafts "By voice" (DEC-108 (1) and (2), L-DRAFT.voice, BLD-C112): the person speaks, the words appear as they
-speak, and at the end their own words and an English copy go to the draft as one message.
+"""Drafts "By voice" (DEC-108 (1) and (2), L-DRAFT.voice, BLD-C112): the person speaks, and at the end their words,
+in English, go to the draft as one message (DEC-169, BLD-C286).
 
 The flow, one stream per note, held by the worker (the browser never holds the key):
 
 1. `start`: `capture.voice` on, the person's own draft, at most `voice.max_per_hour` new notes an hour (voice notes
    and streams together). A live stream of theirs on another tab or device ends first ("replaced"). The worker
-   opens Sarvam's streaming speech to text (`gateway.sarvam.stt_stream`, saaras:v4).
+   opens Sarvam's streaming speech to text (`gateway.sarvam.stt_stream`, saaras:v4) in its translate mode, so
+   what is heard is in English whatever the language spoken (DEC-169). No transcript in the spoken language is
+   made or kept, and there is no other mode to fall back on. Lane B's answers to the review desk open here too,
+   in the setting's mode (codemix): their words as spoken.
 2. `chunk`: about 1 second of 16 kHz mono 16-bit PCM at a time, numbered from 0. Each is relayed to Sarvam as it
    arrives: never stored, decoded or opened here, so nothing is written to the store and there is no file scan
    (DEC-108 bends non-negotiable 2 for audio). The length is counted from the bytes (32,000 a second), so the
@@ -13,11 +16,9 @@ The flow, one stream per note, held by the worker (the browser never holds the k
    `capture.voice` has gone off, the stream ends and keeps what was heard. The answer carries the words heard so
    far, the person's own (`text`, with `spans` for the customer details found), for them alone.
 3. `end` (or 20 seconds without a chunk, or the 3-minute cap): flush, wait briefly for the last words, close. The
-   words are normalised (spoken numbers become digits), masked (`hide_text`, DEC-103), and the masked copy is
-   tagged like a model call (names and client organisations as tags, then the leak check: BLD-C200), translated
-   into English with mayura:v1, code-mixed, worded for the person's choice in Profile (`prefs`), its tags checked
-   and swapped back for the sharer, then masked again (`_english`). The unmasked words are sealed with the vault
-   key; only the masked copy and the masked English go anywhere else.
+   words are normalised (spoken numbers become digits) and masked (`hide_text`, DEC-103). No text goes to any
+   service: the words are already English, so no copy is made. The unmasked words are sealed with the vault key;
+   only the masked copy goes anywhere else.
 4. `voice_to_message`: lane C's draft builder (branch c/draft) takes it as a message (via `voice`) and the held
    copies are deleted. Otherwise `sweep` deletes them after 24 hours.
 
@@ -255,8 +256,8 @@ class _Live:
     bytes: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
     ending: bool = False  # set once, under the registry lock, by the one call that ends it
-    # False for an answer to the review desk (lane B's BLD-B276): no English copy is made, so no text goes to
-    # translation and no vault tags are made
+    # True for a draft's note: Sarvam hears it in English (translate mode, DEC-169). False for an answer to the
+    # review desk (lane B's BLD-B276): its words as spoken. Neither makes a copy, so no text goes to translation.
     english: bool = True
     ended: threading.Event = field(default_factory=threading.Event)
 
@@ -306,7 +307,7 @@ def _open(
     if not store.begin(stream_id, idea_uuid, by_code, limits().max_per_hour):
         raise VoiceRefused(429, "too_many_this_hour")
     try:
-        stream = sarvam.stt_stream(conn=conn, ref_id=stream_id)
+        stream = sarvam.stt_stream(conn=conn, ref_id=stream_id, translate=english)
     except SpeechUnavailable as exc:
         store.failed(stream_id, exc.code, None, 0, 0)
         log.info("voice_stream.refused", stream_id=stream_id, reason_code=exc.code)
@@ -453,13 +454,10 @@ def _finish(conn: Conn, live: _Live, ended_by: EndedBy) -> dict[str, Any]:
         log.info("voice_stream.failed", stream_id=stream_id, reason_code=code, chunk_count=live.next_seq)
         return {"id": stream_id, "state": "failed", "failure": code, "ended_by": ended_by}
     hidden = hide_text(own)
-    lang = heard.language if heard.language in LANGUAGES else None
-    if live.english:
-        text_en, translated, translation_failure = _english(
-            conn, stream_id, hidden.text, lang, live.user_id, idea_uuid=live.idea_uuid
-        )
-    else:  # an answer (BLD-B276): no English copy, and nothing reads as a failed one
-        text_en, translated, translation_failure = None, False, None
+    lang = heard.language if heard.language in LANGUAGES else None  # the language spoken, for the summary
+    # No English copy either way: a draft's note was heard in English (DEC-169), and an answer keeps its words as
+    # spoken (BLD-B276). Nothing is translated, so nothing reads as a failed translation.
+    text_en, translated, translation_failure = None, False, None
     store.done(
         stream_id,
         {
@@ -494,7 +492,9 @@ def _english(
     conn: Conn, stream_id: str, masked: str, lang: str | None, user_id: str | None, *, idea_uuid: str
 ) -> tuple[str | None, bool | None, str | None]:
     """The English copy of the masked words (text_en, translated, failure code), as a model call is made and its
-    output kept (BLD-C200, non-negotiable 2; `draft.runs._restored`):
+    output kept (BLD-C200, non-negotiable 2; `draft.runs._restored`). Not on a draft's path since DEC-169
+    (BLD-C286): a draft's note is heard in English, so `_finish` no longer calls it. The live check's `translate`
+    line still runs it; whether it goes is lane E's call.
 
     1. masked for the service (`mask_for_service`: no pattern hit at all is left);
     2. tagged in the draft's vault scope and leak-checked (`sarvam.tag_for_service`): colleagues' and other names,

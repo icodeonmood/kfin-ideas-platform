@@ -9,8 +9,8 @@ path, never an SDK and never raw httpx or websockets here:
 |---|---|---|
 | `tts` | Listen: `listen.outgoing` (masked for the service, leak-checked), then `listen._synthesise` into `gateway.sarvam.tts`; the audio parsed as Listen parses it | bulbul:v4-flash |
 | `stt_rest` | Voice notes, the service itself: `voice.service.transcribe` on a note of the check's own draft (scan, probe, `gateway.speech.transcribe` into `gateway.sarvam.stt_rest`, `leave_out_blocked` on return), read back with `voice.service.status` | saaras:v4, codemix |
-| `stt_stream` | Drafts "By voice": `speech.drafts.start`, `chunk` (one second of PCM at a time, a second apart, as the browser sends it), `end`, into `gateway.sarvam.stt_stream`; masked on return by `hide_text` | saaras:v4, codemix |
-| `translate` | The English copy: `speech.drafts._english` (masked for the service, tagged and leak-checked by `gateway.sarvam.tag_for_service`, into `gateway.sarvam.translate`, its tags checked back, masked again on return) | mayura:v1, code-mixed |
+| `stt_stream` | Drafts "By voice": `speech.drafts.start`, `chunk` (one second of PCM at a time, a second apart, as the browser sends it), `end`, into `gateway.sarvam.stt_stream` in translate mode, so the words come back in English (DEC-169); masked on return by `hide_text`; no copy is made and nothing is translated | saaras:v4, translate |
+| `translate` | The English copy: `speech.drafts._english`, off the drafts' path since DEC-169 (BLD-C286; whether it goes is lane E's call) (masked for the service, tagged and leak-checked by `gateway.sarvam.tag_for_service`, into `gateway.sarvam.translate`, its tags checked back, masked again on return) | mayura:v1, code-mixed |
 
 The speech-to-text calls hear the audio tts made, decoded to 16 kHz mono s16le by macOS's own `afconvert` (no new
 dependency): as a WAV file for the REST call, as raw one-second chunks for the stream. `ONLY=stt_rest` (or
@@ -189,6 +189,7 @@ class _Spy:
     """What the worker's path did, held in memory for the identity checks only: never printed, logged or kept."""
 
     sockets: list[Any] = field(default_factory=list)
+    stt_modes: list[str | None] = field(default_factory=list)  # the mode each speech-to-text socket asked for
     masked: dict[str, list[tuple[Any, Any]]] = field(
         default_factory=dict
     )  # masking function: [(input, output)]
@@ -282,6 +283,8 @@ def _watching(spy: _Spy, mark: frozenset[str] = frozenset()) -> Iterator[None]:
     def ws_open(path: str, params: dict[str, str]) -> Any:
         ws = real_open(path, params)
         spy.sockets.append(ws)
+        if path.startswith("/speech-to-text"):
+            spy.stt_modes.append(params.get("mode"))
         return ws
 
     def recording(name: str, real: Callable[..., Any]) -> Callable[..., Any]:
@@ -827,10 +830,12 @@ class _StandInStreams:
 
 
 def _stt_stream(run: _Run) -> Line:
-    """The drafts "By voice" path: `speech.drafts.start` opens `gateway.sarvam.stt_stream`; `chunk` relays one second
-    of PCM at a time, a second apart, the way the browser's audio arrives; `end` flushes, waits for the last words,
-    closes, and masks what was heard (`hide_text`). The drafts' stream store is stood in for in memory. Masked: the
-    masked copy kept for everyone but the speaker is what `hide_text` returned for the words heard."""
+    """The drafts "By voice" path: `speech.drafts.start` opens `gateway.sarvam.stt_stream` in saaras:v4's translate
+    mode (DEC-169, BLD-C286), so the words come back in English; `chunk` relays one second of PCM at a time, a second
+    apart, the way the browser's audio arrives; `end` flushes, waits for the last words, closes, and masks what was
+    heard (`hide_text`). No English copy is made and no text goes to translation. The drafts' stream store is stood
+    in for in memory. Masked: the masked copy kept for everyone but the speaker is what `hide_text` returned for the
+    words heard."""
     from gateway import sarvam
     from speech import drafts
 
@@ -884,9 +889,11 @@ def _stt_stream(run: _Run) -> Line:
         line.words = _words_back(masked or "")
         own = view.get("text")  # the speaker's own words, as the stream hands them back to them alone
         hidden = [out for given, out in spy.calls("drafts.hide_text") if given == own]
-        english = view.get("text_en")
-        translated = bool(spy.sent.get("translate"))
-        if not masked or not isinstance(own, str):
+        if spy.stt_modes != ["translate"]:
+            line.reason = "not_translate_mode"  # one socket, asking for the words in English (DEC-169)
+        elif view.get("text_en") is not None or spy.sent.get("translate"):
+            line.reason = "english_copy_made"  # the words are English already: no copy, nothing translated
+        elif not masked or not isinstance(own, str):
             line.reason = "no_masked_copy"
         elif (
             not masked.endswith(SENTINEL)
@@ -896,17 +903,7 @@ def _stt_stream(run: _Run) -> Line:
             line.reason = (
                 "not_masked"  # the masked copy kept for everyone else is hide_text's output for these words
             )
-        elif (
-            english is not None
-            and english != masked
-            and english not in [getattr(out, "text", None) for out in spy.outputs("drafts.hide_text")]
-        ):
-            line.reason = (
-                "not_masked"  # the English copy is the masked words, or hide_text's output on the translation
-            )
-        elif not run.masking_works(
-            "drafts.hide_text", *(["drafts.mask_for_service", TAGGER[0]] if translated else [])
-        ):
+        elif not run.masking_works("drafts.hide_text"):
             line.reason = "masking_no_op"
         elif not line.words:
             line.reason = "words_missing"
@@ -1071,7 +1068,9 @@ def throwaway_database() -> Iterator[str]:
         compose = ["docker", "compose", "-f", "infra/docker-compose.yml", "--project-directory", "."]
         url = f"DATABASE_URL={_db_url(name, 'postgres')}"
         migrate = subprocess.run(
-            [*compose, "--env-file", ".env", "run", "--rm", "-T", "-e", url, "dbmate", "up"],
+            # --no-deps: dbmate joins the stack's network and reaches the Postgres that is running; compose never
+            # creates, starts or recreates it (lane A's read, BLD-C286).
+            [*compose, "--env-file", ".env", "run", "--rm", "-T", "--no-deps", "-e", url, "dbmate", "up"],
             cwd=REPO_ROOT,
             env=_child_env(),
             capture_output=True,  # never printed: compose may echo settings

@@ -1,11 +1,11 @@
 ---
 id: V-ACC
 title: Acceptance tests
-rev: 1
-status: baseline
+rev: 4
+status: changed
 source: reference/prototype/Handoff.dc.html
 depends_on: [J-SHARE, J-RESUME, J-SIMILAR, J-TRACK, J-REVIEW, J-COMMITTEE, J-TEAMUP, J-RECOVER, J-BROWSE]
-last_delta: none
+last_delta: D-0003
 ---
 
 # Acceptance tests
@@ -38,7 +38,7 @@ Each line is one test: given, when, then. Write them as end-to-end tests (the re
 | 1 | A signed-out employee on Landing | They press "Share a problem" and single sign-on succeeds silently | They land on Tell it with focus in the box, without seeing the sign-in screen | AC1 |
 | 2 | Same, single sign-on fails | They sign in with an email code | They land on Tell it, not on Home | AC1 |
 | 3 | A signed-in employee on Home | They type a problem in the prompt and send | They land on the conversation with their words as the first message and the draft already building. The empty Tell it screen is never shown | |
-| 4 | Words under 30 characters | They look at the draft panel | "Your draft needs a little more first." and "Move to Review" is disabled | |
+| 4 | Words under 30 characters | They look at Tell it's bar | "Your draft needs a little more first." and "Move to Review" is disabled | |
 | 5 | Words of 30 or more characters | The draft builds | The loader bar moves forward continuously, never pauses or moves back, stays under 97% until all six parts are in, then completes and folds away | |
 | 6 | The similar-ideas part is three times slower than its mean | The draft builds | The loader line reads "still looking for similar ideas"; the other five parts are filled and editable meanwhile | AC3 |
 | 7 | Words containing a folio number, a PAN and a phone number | The draft builds | The person's own text is unchanged; the draft, the receipt and everything another role can read show only "Folio ••••89", "PAN ••••4F", "Phone ••••10"; no service other than the detector received the raw values | AC5 |
@@ -50,6 +50,10 @@ Each line is one test: given, when, then. Write them as end-to-end tests (the re
 | 13 | A just-shared idea | They press the browser's Back | They do not return to an editable form | |
 | 14 | A problem-only share from a signed-in start | Counting screens | Two screens before the status: Tell it and Check it. Nothing was typed twice | AC2 |
 | 15 | Flag S1 "Interview" on | They send the first message | Up to three skippable questions follow, then the draft builds once | |
+| 16 | The first Tell it screen, words typed | They look for "Move to Review", then press Ctrl or ⌘ + Enter | There is no "Move to Review", and the keys do nothing | |
+| 17 | A draft in the conversation | They press "Clear", then "Keep it"; then "Clear", then Escape; then "Clear" twice | The bar asks "Clear this draft? You won’t be able to open it again." with focus on "Keep it"; "Keep it" and Escape each close it with focus back on "Clear"; the last "Clear" archives the draft and lands on Home | |
+| 18 | Recording in the box | They look at the row, press "Stop", change a word and send | While recording the row reads "Stop" with its time (for example "Stop, 0:14"; the button's name is "Stop") and "Listening. Up to 3 minutes.", with no send, no mic and no "+"; after Stop it reads "Typing it up in English…", then the English words wait in the box with the cursor at their end; send sends the changed words (DEC-169) | |
+| 19 | Recording on Home after typing a line | They press "Stop", then "Continue" | The note waits in the box after the typed line; "Continue" sends the line and the note as two messages and opens Tell it | |
 
 ## `V-ACC.resume` Resuming (`J-RESUME`)
 
@@ -57,7 +61,7 @@ Each line is one test: given, when, then. Write them as end-to-end tests (the re
 |---|---|---|---|---|
 | 1 | A draft started on a phone | They open the app on a laptop | The draft is listed under Drafts with "on your phone" and its time | AC9 |
 | 2 | That draft | They open it | Messages, files, parts, pinned values, sorting and the step are as they were; "Picked up where you left off." | AC9 |
-| 3 | A recent draft exists | They start "Share a problem" | They are offered "Continue that draft" or "Start a new one" | AC9 |
+| 3 | A recent draft exists | They start "Share a problem" | They are offered "Continue that draft" or "Start a new one", in a card under the box and its lines, its edges on the box's | AC9 |
 | 4 | Typing with the network off | They keep typing, then reconnect | The status reads "Unsaved, you're offline", then "Saved at …"; no text is lost | AC17 |
 | 5 | The session expires while on Check it | They sign in again | They return to the same part of Check it with sorting and hidden details intact | AC9, AC17 |
 | 6 | An email forwarded to the 1% Club address | They open the app | A draft exists marked "From your email …", with personal details already hidden; nothing was shared | |
@@ -132,6 +136,7 @@ Each line is one test: given, when, then. Write them as end-to-end tests (the re
 | 7 | Find your crew, desktop | They press Next | The front card lifts out to the right and tucks behind the pile; it does not slide sideways |
 | 8 | Find your crew | They pass every card | "That's everyone for now" with counts, "See them again" and "Undo last pass" |
 | 9 | Home's Ones, pointer over the cards | Wheel down, then up | One card forward, then one back, per wheel step; at the last card the page scrolls on |
+| 10 | On the crew of an open idea with a checked file, a file whose check found a customer detail, and a link | They open the idea | "Attached" lists the checked file with "Checked", what was hidden and "View"; the other file and the link are not there. Once the idea is merged, withdrawn or not picked, there is no "Attached" | |
 
 ## `V-ACC.recover` Failures (`J-RECOVER`)
 

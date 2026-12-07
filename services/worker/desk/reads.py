@@ -222,17 +222,27 @@ def _hidden_from_everyone(hidden: Hidden) -> str:
     return f"{_and(names)} {'is' if len(names) == 1 else 'are'} hidden from everyone."
 
 
-def _evidence_text(files: list[dict[str, Any]], hidden: Hidden) -> str:
-    """The Attached part in words (board DeskIdea): "One file: branch-call-log-nov.pdf. Folio ••••89 is hidden from
-    everyone." File names stand in for what each file is until the assistant describes them."""
+def _count(n: int, word: str) -> str:
     from desk.listen import _NUMBERS
 
+    return f"{_NUMBERS[n] if n < len(_NUMBERS) else n} {word}{'s' * (n != 1)}"
+
+
+def _evidence_text(files: list[dict[str, Any]], hidden: Hidden, *, spoken: bool = False) -> str:
+    """The Attached part in words (board DeskIdea): "One file: branch-call-log-nov.pdf. Folio ••••89 is hidden from
+    everyone." File names stand in for what each file is until the assistant describes them. A link the sharer added
+    is counted after the files by its name, "One link: dashboards.example.org/refunds." (BLD-B298); `spoken` (the
+    Listen script, L-LISTEN/2) says "One link." alone, as an address read aloud helps nobody and the hosted voice is
+    an outside service."""
     sent = [f for f in files if not f["answer_id"]]
+    papers = [f for f in sent if f.get("kind") != "link"]
+    links = [f for f in sent if f.get("kind") == "link"]
     bits = []
-    if sent:
-        n = len(sent)
-        names = "; ".join(str(f["name"]) for f in sent)
-        bits.append(f"{_NUMBERS[n] if n < len(_NUMBERS) else n} file{'s' * (n != 1)}: {names}.")
+    if papers:
+        bits.append(f"{_count(len(papers), 'file')}: {'; '.join(str(f['name']) for f in papers)}.")
+    if links:
+        names = "; ".join(str(f["name"]) for f in links)
+        bits.append(f"{_count(len(links), 'link')}." if spoken else f"{_count(len(links), 'link')}: {names}.")
     if hidden:
         bits.append(_hidden_from_everyone(hidden))
     return " ".join(bits)
@@ -332,24 +342,33 @@ def _checked_files(
     conversation (DEC-124), sent or not, is never among them. This one read feeds the Attachments card
     (S-R2.left/2), the Attached part (`_evidence_text`, S-R2.left/3), every merged contribution (L-MERGE.effects/3),
     the Listen script (L-LISTEN/2, which lane C's hosted voice reads too) and the committee's read of the page. Each
-    is `checked` once both checks have passed (`_checked`)."""
-    return [
-        {
-            **f,
-            "customer_detail": has_detail(f),
-            "checked": _checked(f),
-            "check": file_check(f),
-        }
-        for f in conn.execute(
-            "SELECT id, name, bytes, pages, hidden_note, uploaded_by_code, answer_id, created_at, file_state, state, checks, "  # noqa: S608 (SHOWN_FILE, IDEA_OWN are fixed text)
-            "(SELECT a.sent_at FROM answers a WHERE a.id = attachments.answer_id) AS answer_sent_at, "
-            "(SELECT a.by_code FROM answers a WHERE a.id = attachments.answer_id) AS answer_by "
-            f"FROM attachments WHERE idea_uuid = %s AND kind = 'file' AND {SHOWN_FILE} AND {IDEA_OWN} "
-            "AND (answer_id IS NULL OR EXISTS (SELECT 1 FROM answers a WHERE a.id = attachments.answer_id "
-            "AND a.sent_at IS NOT NULL)) ORDER BY created_at, id",
-            (idea_uuid, list(states)),
-        )
-    ]
+    is `checked` once both checks have passed (`_checked`).
+
+    A link the sharer added is listed too (BLD-B298), with `address`: the whole address with its hidden details
+    masked (`attachments.files.masked_address`), as plain text. It is never opened or fetched (non-negotiable 8), so
+    it is never `checked`, has no `check` and opens nothing; the address as typed never leaves this function."""
+    from attachments.files import masked_address
+
+    out: list[dict[str, Any]] = []
+    for row in conn.execute(
+        "SELECT id, idea_uuid, kind, name, bytes, pages, hidden_note, uploaded_by_code, answer_id, created_at, "  # noqa: S608 (SHOWN_FILE, IDEA_OWN are fixed text)
+        "file_state, state, checks, link_scope, url_encrypted, "
+        "(SELECT a.sent_at FROM answers a WHERE a.id = attachments.answer_id) AS answer_sent_at, "
+        "(SELECT a.by_code FROM answers a WHERE a.id = attachments.answer_id) AS answer_by "
+        f"FROM attachments WHERE idea_uuid = %s AND kind IN ('file', 'link') AND {SHOWN_FILE} AND {IDEA_OWN} "
+        "AND (answer_id IS NULL OR EXISTS (SELECT 1 FROM answers a WHERE a.id = attachments.answer_id "
+        "AND a.sent_at IS NOT NULL)) ORDER BY created_at, id",
+        (idea_uuid, list(states)),
+    ):
+        f = dict(row)
+        if f["kind"] == "link":
+            address = masked_address(conn, f)
+            f.pop("url_encrypted", None)
+            out.append({**f, "address": address, "customer_detail": False, "checked": False, "check": None})
+            continue
+        f.pop("url_encrypted", None)
+        out.append({**f, "customer_detail": has_detail(f), "checked": _checked(f), "check": file_check(f)})
+    return out
 
 
 def _questions(
@@ -386,18 +405,22 @@ def _questions(
         if r["answer_id"]:
             by = person_by_code(conn, r["by_code"])
             files = conn.execute(
-                "SELECT id, name, hidden_note, file_state, state, checks FROM attachments WHERE answer_id = %s AND "  # noqa: S608 (fixed text)
-                f"{SHOWN_FILE} AND {IDEA_OWN} ORDER BY created_at, id",  # never a conversation file (BLD-B274)
+                "SELECT id, kind, name, hidden_note, file_state, state, checks FROM attachments WHERE answer_id = %s "  # noqa: S608 (fixed text)
+                f"AND {SHOWN_FILE} AND {IDEA_OWN} ORDER BY created_at, id",  # never a conversation file (BLD-B274)
                 (r["answer_id"], list(DESK_LISTS)),
             ).fetchall()
             text = unseal(r["answer_encrypted"], "answers", "text_encrypted", str(r["answer_id"]))
             empty = not files and not (text or "").strip()
+            # A link sent with the answer is named, never opened or checked (BLD-B298)
             item["answer"] = {
                 "id": str(r["answer_id"]),
                 "text": text,
                 "at": r["answered_at"].isoformat(), "by": by.first_name,
                 "line": f"{by.first_name} answered, {_said_at(r['answered_at'], at)}",
-                "files": [{"id": f["id"], "name": f["name"], "hidden": f["hidden_note"],
+                "files": [{"id": f["id"], "kind": "link", "name": f["name"], "hidden": f["hidden_note"],
+                           "customer_detail": False, "checked": False, "check": None}
+                          if f["kind"] == "link" else
+                          {"id": f["id"], "kind": "file", "name": f["name"], "hidden": f["hidden_note"],
                            "customer_detail": has_detail(f), "checked": _checked(f),
                            "check": file_check(f)}
                           for f in files],
@@ -411,7 +434,11 @@ def _questions(
 def _file_artefacts(conn: Conn, files: list[dict[str, Any]], at: dt.datetime) -> list[dict[str, Any]]:
     """The Attachments card's file rows (S-R2.left/2, DeskIdea board), each marked when it holds a customer detail
     (DEC-107): "Attached by Kavya. 140 KB, 3 pages. A phone number on page 2 is hidden." and, for a file sent with
-    the answers, "Added with Kavya’s answers today." with its hidden line."""
+    the answers, "Added with Kavya’s answers today." with its hidden line.
+
+    A link's row (BLD-B298) has the masked address as its title, plain text the desk can select and copy, and
+    "Attached by Kavya. External link." (or "Internal link."): no "Open", no check and no customer-detail mark, as
+    nothing of ours opens it and it is never fetched."""
     out: list[dict[str, Any]] = []
     for f in files:
         hidden = f" {f['hidden_note']}" if f["hidden_note"] else ""
@@ -420,10 +447,18 @@ def _file_artefacts(conn: Conn, files: list[dict[str, Any]], at: dt.datetime) ->
             d = when.which_day(f["answer_sent_at"], at) if f["answer_sent_at"] else ""
             day = f" {d}" if d in ("today", "yesterday") else f" on {d}" if d else ""
             line = f"Added with {who}’s answers{day}.{hidden}"
+        elif f.get("kind") == "link":
+            by = person_by_code(conn, f["uploaded_by_code"]).first_name
+            scope = "Internal link." if f["link_scope"] == "internal" else "External link."
+            line = f"Attached by {by}. {scope}"
         else:
             by = person_by_code(conn, f["uploaded_by_code"]).first_name
             pages = f", {f['pages']} page{'s' * (f['pages'] != 1)}" if f["pages"] else ""
             line = f"Attached by {by}. {_size(int(f['bytes']))}{pages}.{hidden}"
+        if f.get("kind") == "link":
+            out.append({"kind": "link", "id": f["id"], "title": f["address"], "line": line, "action": "",
+                        "customer_detail": False, "checked": False, "check": None})  # fmt: skip
+            continue
         opens = f["check"] not in UNCHECKED  # DEC-144 (2), BLD-B286: no "Open" before both checks pass
         out.append({"kind": "file", "id": f["id"], "title": f["name"], "line": line,
                     "action": "Open" if opens else "", "customer_detail": f["customer_detail"],
@@ -438,13 +473,14 @@ def _who(affects: list[str] | None) -> str:
 
 
 def _part_texts(
-    conn: Conn, idea: dict[str, Any], files: list[dict[str, Any]], hidden: Hidden
+    conn: Conn, idea: dict[str, Any], files: list[dict[str, Any]], hidden: Hidden, *, spoken: bool = False
 ) -> dict[str, str]:
-    """Each part's words as the idea holds them (S-R2.left/3); the worth part is shown as tiles."""
+    """Each part's words as the idea holds them (S-R2.left/3); the worth part is shown as tiles. `spoken`: for the
+    Listen script, which counts a link and never reads its address (BLD-B298)."""
     fix = conn.execute("SELECT how, included FROM idea_fix WHERE idea_uuid = %s", (idea["id"],)).fetchone()
     return {
         "summary": idea["summary"] or "", "often": idea["often"] or "", "who": _who(idea["affects"]),
-        "cost": "", "evidence": _evidence_text(files, hidden),
+        "cost": "", "evidence": _evidence_text(files, hidden, spoken=spoken),
         "fix": (fix["how"] or "") if fix and fix["included"] else "",
     }  # fmt: skip
 
@@ -738,7 +774,9 @@ def script_for(conn: Conn, ref: str, at: dt.datetime | None = None) -> Any:
     sharer_worth, reviewer_worth, _rev = revise.current(conn, str(idea["id"]))
     # the plain kind names ("Folio is hidden from everyone."): the masked hint ("Folio ••••89") is for the page only,
     # never spoken
-    texts = _part_texts(conn, idea, files, [(kind, None) for kind, _hint in _hidden(conn, idea["id"])])
+    texts = _part_texts(
+        conn, idea, files, [(kind, None) for kind, _hint in _hidden(conn, idea["id"])], spoken=True
+    )
     answers = _spoken_answers(conn, idea["id"], t)
     return listen.build(
         texts,
@@ -772,7 +810,9 @@ def _spoken_contributions(conn: Conn, idea: dict[str, Any], at: dt.datetime) -> 
     out = []
     for c in conn.execute(_MERGED_IN, (idea["id"],)).fetchall():
         files = _checked_files(conn, c["id"])
-        texts = _part_texts(conn, c, files, [(kind, None) for kind, _hint in _hidden(conn, c["id"])])
+        texts = _part_texts(
+            conn, c, files, [(kind, None) for kind, _hint in _hidden(conn, c["id"])], spoken=True
+        )
         first = person_by_code(conn, c["contributor_code"]).first_name
         out.append(listen.Contribution(first, texts, _spoken_answers(conn, c["id"], at)))
     return out

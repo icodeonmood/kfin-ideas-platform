@@ -1,11 +1,11 @@
 ---
 id: L-DRAFT
 title: Building the draft from the person's words
-rev: 1
-status: baseline
+rev: 3
+status: changed
 source: reference/css/draft-loader-module.js
 depends_on: [L-HIDE, L-SORT, L-SIMILAR, E-ENTITIES]
-last_delta: none
+last_delta: D-0002
 ---
 
 # L-DRAFT: Building the draft from the person's words
@@ -55,17 +55,17 @@ Rules:
 3. A draft is private to its owner. Nothing in a draft is visible to anyone else, including reviewers.
 4. A draft can be opened on any device. It records where it was last saved ("on your phone", "on this laptop": device class plus whether it is the current device) and when.
 5. One active editor at a time: opening a draft on a second device takes over; the first shows "This draft is open on your phone. Carry on here?" `NOT DRAWN:` wording is the default.
-6. Starting "Share a problem" while a recent draft exists offers: "You have a draft from Friday: … Last saved on your phone, 8:42 pm. Continue it here, or start a new one below." with "Continue that draft" and "Start a new one".
+6. Starting "Share a problem" while a recent draft exists offers: "You have a draft from Friday: … Last saved on your phone, 8:42 pm. Continue it here, or start a new one above." with "Continue that draft" and "Start a new one".
 7. Offline: typing continues and is kept on the device; the status reads "Unsaved, you're offline"; on reconnect the device copy is sent and the status returns to "Saved at …". If the server copy changed meanwhile, the newer message set wins and nothing typed is discarded (both sets of messages are kept, in time order).
-8. Retention: drafts untouched for 30 days are archived (not deleted) and can be restored from My ideas → Drafts. `P-DECISIONS.signoff/1`.
+8. Retention: drafts untouched for 30 days are archived (not deleted) and can be restored from My ideas → Drafts. `P-DECISIONS.signoff/1`. "Clear" on Tell it's bar archives the draft at once, after its question (`S-04B.bar/3–4`, DEC-166).
 9. "Save and close" returns to Home; the draft shows under "Drafts" in the sidebar and in My ideas.
 
 ## `L-DRAFT.voice` Voice
 
 1. Recording starts only on the person's action (except flag S3 "Voice first" on phone). Maximum 3 minutes per clip; the count is shown.
-2. Words appear in the box as recognised. The final transcript replaces the interim text and is editable before sending.
+2. Nothing shows in the box while recording. After Stop the whole note is typed up in English in one pass and put in the box, editable before sending (DEC-169).
 3. Audio is used for transcription and then deleted; only the text is kept (`P-DECISIONS.open/11`).
-4. A voice note in another language is kept as transcribed in that language as "your words", and the draft is in English. Other channels say so: "Voice message, 1 minute 12 seconds, in Telugu. Typed up in English."
+4. A draft's voice note in any language comes back in English, and that English is "your words"; no transcript in the spoken language and no English copy are kept, and there is no fallback (DEC-169). An answer to the review desk keeps its spoken language. Other channels say so: "Voice message, 1 minute 12 seconds, in Telugu. Typed up in English."
 5. Microphone permission denied → the blocked state in `C-PROMPT.voice`; typing always works.
 
 ## `L-DRAFT.channels` Other ways in
