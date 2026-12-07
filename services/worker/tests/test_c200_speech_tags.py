@@ -5,6 +5,10 @@ has passed on the tagged text; every tag must come back intact; the sharer reads
 words; customers' details stay hidden. Against a migrated test database (the `db` fixture, never the demo database)
 and the fake Sarvam of `tests/sarvam_fakes.py`, which records what it was sent. Synthetic people and values only.
 
+Since DEC-169 (BLD-C286) a draft's note is heard in English (saaras:v4's translate mode), so no text goes to any
+service from a stream; `drafts._english` is off the drafts' path and tested directly here, as the live check still
+runs it.
+
 Listen (L-LISTEN) is not changed here: the pack draws no spoken form for a tagged name, so the lead decides it."""
 
 from __future__ import annotations
@@ -19,7 +23,7 @@ import pytest
 
 from core import killswitch
 from core.config import get_settings
-from core.crypto import CryptoError, decrypt_json
+from core.crypto import CryptoError
 from gateway import sarvam
 from pii import tagger as tagger_mod
 from pii import vault
@@ -107,7 +111,7 @@ def leak_alerts(db: Any, scope: str) -> list[Any]:
     return [r["after"] for r in rows]
 
 
-def test_BLD_C200_L_DRAFT_voice_a_colleagues_name_never_reaches_the_speech_service_and_the_sharer_reads_it_back(
+def test_BLD_C200_BLD_C286_L_DRAFT_voice_a_colleagues_name_never_reaches_the_speech_service_no_text_goes_at_all(
     world: dict[str, Any], monkeypatch: pytest.MonkeyPatch, captured_logs: io.StringIO
 ) -> None:
     db, sharer, idea = world["db"], world["sharer"], world["idea"]
@@ -116,38 +120,25 @@ def test_BLD_C200_L_DRAFT_voice_a_colleagues_name_never_reaches_the_speech_servi
         sid = str(drafts.start(db, idea_uuid=idea, by_code=code, user_id=sharer.user_id)["id"])
         drafts.chunk(db, sid, idea_uuid=idea, by_code=code, seq=0, data=SECOND)
         done = drafts.end(db, sid, idea_uuid=idea, by_code=code)
-    # What reached the fake service: the audio, and for the English copy a tag where the name was.
-    assert len(world["sent"]) == 1
-    went = world["sent"][0]["input"]
-    assert COLLEAGUE not in went and "Devika" not in went and "Raghunathan" not in went
-    assert went == "[[KFIN_EMPLOYEE_1]] ne bataya ki investor ka PAN ••••4F do baar type hota hai"
-    assert PAN not in went  # customers' details are still hidden from the service
+    # DEC-169: the stream asks for the words in English, so only the audio reached the service: no text, no tag.
+    assert "mode=translate" in fake.paths[0] and world["sent"] == []
     on_the_socket = json.dumps(fake.received, ensure_ascii=False)
     assert "Devika" not in on_the_socket and PAN not in on_the_socket
-    # The sharer reads their own words, and the English copy with the colleague's name as they said it.
-    assert done["state"] == "done" and done["text"] == HEARD and done["translated"] is True
-    assert done["text_en"] == f"{COLLEAGUE} said the investor's PAN ••••4F is typed twice"
-    assert PAN not in done["text_en"] and done["translation_failure"] is None
+    # The sharer reads their own words; no English copy is made, and nothing reads as a failed one.
+    assert done["state"] == "done" and done["text"] == HEARD
+    assert (done["text_en"], done["translated"], done["translation_failure"]) == (None, False, None)
     row = db.execute("SELECT text_en_encrypted FROM voice_streams WHERE id = %s", (sid,)).fetchone()
-    assert (
-        decrypt_json(bytes(row["text_en_encrypted"]), f"voice_streams.text_en:{sid}")["text"]
-        == done["text_en"]
-    )
+    assert row["text_en_encrypted"] is None
     msg = drafts.voice_to_message(db, sid, idea_uuid=idea, by_code=code)
-    assert msg is not None and msg.text_en == done["text_en"] and PAN not in msg.text_masked
-    # The tag is the draft's own, as a model call on the same words gets it, held for the colleague's erasure.
+    assert msg is not None and msg.text_en is None and PAN not in msg.text_masked
+    # Nothing was tagged and nothing was translated.
     scope = f"DRAFT-{idea}"
-    held = db.execute(
-        "SELECT tag, type, subject_user_id FROM pseudonym_vault WHERE scope_id = %s", (scope,)
-    ).fetchall()
-    assert [(r["tag"], r["type"], str(r["subject_user_id"])) for r in held] == [
-        ("[[KFIN_EMPLOYEE_1]]", "KFIN_EMPLOYEE", world["colleague_id"])
-    ]
-    assert tagger_mod.tag_payload(db, scope, COLLEAGUE).payload == "[[KFIN_EMPLOYEE_1]]"
-    metered = db.execute(
-        "SELECT call, outcome FROM speech_calls WHERE ref_id = %s", (f"stream:{sid}",)
-    ).fetchall()
-    assert [(r["call"], r["outcome"]) for r in metered] == [("translate", "ok")]
+    assert (
+        db.execute("SELECT count(*) AS n FROM pseudonym_vault WHERE scope_id = %s", (scope,)).fetchone()["n"]
+        == 0
+    )
+    metered = db.execute("SELECT call FROM speech_calls WHERE ref_id = %s", (f"stream:{sid}",)).fetchall()
+    assert metered == []
     logged = captured_logs.getvalue()
     assert "Devika" not in logged and PAN not in logged and "bataya" not in logged
 
@@ -185,19 +176,6 @@ def test_BLD_C200_L_DRAFT_voice_a_broken_tag_fails_the_english_copy_cleanly_neve
     text_en, translated, failure = english(world)
     assert (text_en, translated, failure) == (None, None, "translation_hosted_tags_broken")
     assert len(leak_alerts(world["db"], scope)) == before  # a failed reply, never a leak: no value was sent
-
-
-def test_BLD_C200_L_DRAFT_voice_a_broken_tag_keeps_the_sharers_own_words_through_the_stream(
-    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    world["reply"]["make"] = lambda text: english_of(text).replace("[[KFIN_EMPLOYEE_1]]", "[[KFIN_ 1]]")
-    db, sharer, idea = world["db"], world["sharer"], world["idea"]
-    with ws_server(monkeypatch, FakeSarvamWs(heard=HEARD)):
-        sid = str(drafts.start(db, idea_uuid=idea, by_code=sharer.contributor_code)["id"])
-        drafts.chunk(db, sid, idea_uuid=idea, by_code=sharer.contributor_code, seq=0, data=SECOND)
-        done = drafts.end(db, sid, idea_uuid=idea, by_code=sharer.contributor_code)
-    assert done["state"] == "done" and done["text"] == HEARD and done["text_en"] is None
-    assert done["translation_failure"] == "translation_hosted_tags_broken"
 
 
 def test_BLD_C200_the_leak_check_stops_a_payload_with_a_pattern_hit_before_anything_is_sent(
@@ -261,26 +239,13 @@ def test_BLD_C200_english_needs_no_service_and_sends_nothing(world: dict[str, An
 # ---- review fixes (BLD-C200): an error in the tagging or the swapping back never costs the person their words -------
 
 
-def ended_in_a_transaction(w: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> tuple[str, dict[str, Any]]:
-    """A note heard and ended inside the caller's own transaction, so `store.done` must still commit on the same
-    connection after the failure."""
-    db, code, idea = w["db"], w["sharer"].contributor_code, w["idea"]
-    with ws_server(monkeypatch, FakeSarvamWs(heard=HEARD)):
-        sid = str(drafts.start(db, idea_uuid=idea, by_code=code)["id"])
-        drafts.chunk(db, sid, idea_uuid=idea, by_code=code, seq=0, data=SECOND)
-        with db.transaction():
-            done = drafts.end(db, sid, idea_uuid=idea, by_code=code)
-    return sid, done
-
-
-def kept_without_english(db: Any, sid: str, done: dict[str, Any]) -> None:
-    assert done["state"] == "done" and done["text"] == HEARD and done["text_en"] is None
-    assert done["translation_failure"] == drafts.TAGGING_FAILED == "translation_tagging_failed"
-    row = db.execute(
-        "SELECT state, failure, text_en_encrypted, own_words_sealed FROM voice_streams WHERE id = %s", (sid,)
-    ).fetchone()
-    assert (row["state"], row["failure"], row["text_en_encrypted"]) == ("done", drafts.TAGGING_FAILED, None)
-    assert row["own_words_sealed"] is not None  # the person's words are kept, sealed for them
+def english_in_a_transaction(w: dict[str, Any]) -> tuple[str | None, bool | None, str | None]:
+    """`_english` inside the caller's own transaction, which must still commit after the failure (its steps run in
+    savepoints)."""
+    with w["db"].transaction():
+        got = english(w)
+        w["db"].execute("SELECT 1")  # the transaction is still usable
+    return got
 
 
 def test_BLD_C200_L_DRAFT_voice_a_tagger_that_fails_in_the_database_keeps_the_words_and_sends_nothing(
@@ -291,8 +256,8 @@ def test_BLD_C200_L_DRAFT_voice_a_tagger_that_fails_in_the_database_keeps_the_wo
         raise AssertionError("unreachable")
 
     monkeypatch.setattr(sarvam, "tag_payload", failing)
-    sid, done = ended_in_a_transaction(world, monkeypatch)
-    kept_without_english(world["db"], sid, done)
+    assert english_in_a_transaction(world) == (None, None, drafts.TAGGING_FAILED)
+    assert drafts.TAGGING_FAILED == "translation_tagging_failed"
     assert world["sent"] == []  # nothing reached the service
     logged = captured_logs.getvalue()
     assert "voice_stream.translation_tagging_failed" in logged and "UndefinedColumn" in logged
@@ -306,8 +271,7 @@ def test_BLD_C200_L_DRAFT_voice_a_vault_that_cannot_be_opened_keeps_the_words_an
         raise CryptoError("open_failed")
 
     monkeypatch.setattr(vault, "decrypt_bytes", cannot_open)  # the swapping back cannot read the vault
-    sid, done = ended_in_a_transaction(world, monkeypatch)
-    kept_without_english(world["db"], sid, done)
+    assert english_in_a_transaction(world) == (None, None, drafts.TAGGING_FAILED)
     # The failure is after the service's reply: what reached it was the tagged copy only, never the name.
     assert [b["input"] for b in world["sent"]] == [
         "[[KFIN_EMPLOYEE_1]] ne bataya ki investor ka PAN ••••4F do baar type hota hai"

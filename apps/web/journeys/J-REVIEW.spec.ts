@@ -51,8 +51,8 @@ import {
 
 // --- Patterns for run-time parts of the copy ----------------------------------------------------------------------------
 
-const DAY = String.raw`[A-Z][a-z]+day \d{1,2} [A-Z][a-z]+`; // "Wednesday 16 December"
-const DAY_Y = String.raw`${DAY}(?: \d{4})?`; // "Tuesday 16 February 2027"
+// A day as the app writes it: "Friday 20 November"; in another year "Friday 1 January 2027" (BLD-G021).
+const DAY = String.raw`[A-Z][a-z]+day \d{1,2} [A-Z][a-z]+(?: \d{4})?`;
 const TIME = String.raw`\d{1,2}(?::\d{2})? (?:am|pm)`; // "11:20 am", "6 pm"
 const REF = String.raw`IDEA-\d{4}-\d{6}`;
 const COUNTDOWN = String.raw`(?:\d+ days?|\d{2}:\d{2})`; // "3 days", "07:38"
@@ -351,7 +351,7 @@ step(
       page
         .getByText(
           new RegExp(
-            `^The Ones Committee can review it for 30 days\\. Until ${DAY_Y} they can reverse it, with a note that goes to Pallavi\\. After that, it stands\\.$`,
+            `^The Ones Committee can review it for 30 days\\. Until ${DAY} they can reverse it, with a note that goes to Pallavi\\. After that, it stands\\.$`,
           ),
         )
         .first(),
@@ -379,7 +379,7 @@ step(
     await expect(page.getByText("Pallavi reads this word for word.")).toBeVisible();
     const until = await capture(
       page.getByText(/^The Ones Committee can review it for 30 days\./).first(),
-      new RegExp(`Until (${DAY_Y}) they can reverse it`),
+      new RegExp(`Until (${DAY}) they can reverse it`),
     );
     await page.getByRole("button", { name: "Send decision to Pallavi" }).click();
     await expect(page.getByRole("heading", { name: "Decision sent to Pallavi" })).toBeVisible();
@@ -392,7 +392,7 @@ step(
       // The Pick's team-chosen-by date, which the asked line repeats (L-DECIDE/6).
       const teamBy = await capture(
         sharer.getByText(new RegExp(`^The review desk picked it on ${DAY}\\b.*\\.$`)).first(),
-        new RegExp(`The build team is chosen by [A-Z][a-z]+day (\\d{1,2} [A-Z][a-z]+)`),
+        new RegExp(`The build team is chosen by [A-Z][a-z]+day (\\d{1,2} [A-Z][a-z]+(?: \\d{4})?)`),
       );
       await expect(sharer.getByText(REASON).first()).toBeVisible();
       await expect(
@@ -436,7 +436,7 @@ step(
     const until = await capture(
       page.getByText(/^Open until /).first(),
       new RegExp(
-        `^Open until (${DAY_Y})\\. The committee can extend it, up to 3 months in all, to ${DAY_Y}\\. If they reverse it, Pallavi gets their note and you see it here\\. When the window closes, the decision stands\\.$`,
+        `^Open until (${DAY})\\. The committee can extend it, up to 3 months in all, to ${DAY}\\. If they reverse it, Pallavi gets their note and you see it here\\. When the window closes, the decision stands\\.$`,
       ),
     );
 

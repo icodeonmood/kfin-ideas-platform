@@ -601,13 +601,53 @@ describe("S3 Voice first on a phone's S-04 (PhoneCompose.md simulatorS3=Voice fi
     });
     expect(v.stop).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(host.querySelector("textarea"));
-    expect(button("Move to Review")).toBeTruthy();
+    // DEC-166 (BLD-C283): typing on S-04 brings no Move to Review; "Start my draft" is the way on.
+    expect(button("Move to Review")).toBeUndefined();
     expect(events().at(-1)).toEqual({
       flag: "s3",
       event: "s3.listen",
       outcome: "typed_instead",
       screen: "S-04",
     });
+  });
+
+  it("BLD-C286 (DEC-169): the dock's Stop runs its clock from 0:00; after Stop the dock says 'Typing it up in English…' over a quiet bar, said once by the box's status", async () => {
+    phone = true;
+    micState = "granted";
+    await mount({ draftId: null, flags: VOICE_FIRST });
+    act(() => setVoice({ status: "recording", seconds: 0, maxSeconds: 180, text: "", spans: [] }));
+    await settle();
+    expect(button("Stop, 0:00"), "the clock from the start, before any words").toBeTruthy();
+    expect(host.querySelector(".vdock .stopb .vtime")!.getAttribute("aria-hidden")).toBe("true");
+    // One label, as the box's Stop has (lane D's walk 7; lane D's review of 7 Dec): the button lays its parts out
+    // with a gap, so "Stop" and its time are one part, or a gap lands before the comma ("Stop , 0:00").
+    expect(host.querySelector(".vdock .stopb .vlbl")?.textContent, "Stop and its time, one label").toBe(
+      "Stop, 0:00",
+    );
+    expect(host.querySelector(".vdock .stopb .vlbl .vtime")).toBeTruthy();
+    act(() => setVoice({ status: "recording", seconds: 61, maxSeconds: 180, text: "", spans: [] }));
+    await settle();
+    expect(button("Stop, 1:01")).toBeTruthy();
+    expect(host.querySelector("textarea")!.value, "no words in the box while recording").toBe("");
+    button("Stop, 1:01")!.focus();
+    await act(async () => {
+      button("Stop, 1:01")!.click();
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(v.stop).toHaveBeenCalledTimes(1);
+
+    act(() => setVoice({ status: "sending", seconds: 61, text: "", spans: [] }));
+    await settle();
+    // The dock's Stop goes as the typing-up line takes its place, so the focus goes to the box, as Type instead's
+    // does (WCAG 2.4.3; lane D's review of 7 Dec).
+    expect(document.activeElement, "the focus is in the box, not lost").toBe(host.querySelector("textarea"));
+    expect(host.querySelector(".vdock.typing .vtyping")!.textContent).toBe("Typing it up in English…");
+    expect(host.querySelector(".vdock.typing .vbar")!.getAttribute("aria-hidden")).toBe("true");
+    expect(button("Type instead"), "nothing to press while it is typed up").toBeUndefined();
+    expect(host.querySelector(".vdock .stopb")).toBeNull();
+    expect(host.querySelector(".cdock .send"), "no send while it is typed up").toBeNull();
+    expect(host.querySelector('.cfoot > [role="status"].vh')?.textContent).toBe("Typing it up in English…");
+    expect(host.querySelectorAll(".vdock [role='status'], .vdock [aria-live]")).toHaveLength(0); // said once
   });
 
   it("no mic permission yet: the phone starts with typing, exactly as the default does", async () => {
@@ -701,6 +741,24 @@ describe("S3 Voice first on a phone's S-04 (PhoneCompose.md simulatorS3=Voice fi
     expect(v.start).not.toHaveBeenCalled();
     // Exposed only on the phone's new S-04: never from the desktop, an offered draft or S-04B
     expect(events().filter((e) => e.event === "s3.exposure")).toEqual([]);
+  });
+
+  it("BLD-C284: while listening, the dock's Stop is the only Stop on the page (the box has none of its own)", async () => {
+    phone = true;
+    micState = "granted";
+    await mount({ draftId: null, flags: VOICE_FIRST });
+    act(() =>
+      setVoice({ status: "recording", seconds: 14, maxSeconds: 180, text: "Investors call us", spans: [] }),
+    );
+    await settle();
+    const stops = [...host.querySelectorAll("button")].filter((b) =>
+      /^Stop\b/.test((b.getAttribute("aria-label") ?? b.textContent ?? "").trim()),
+    );
+    expect(stops.map((b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").trim())).toEqual([
+      "Stop, 0:14",
+    ]);
+    expect(stops[0]!.closest(".dock")).not.toBeNull();
+    expect(host.querySelector(".cfoot .mic2"), "no mic icon in the box while listening").toBeNull();
   });
 });
 

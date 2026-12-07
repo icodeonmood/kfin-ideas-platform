@@ -729,6 +729,10 @@ export interface ColleagueView {
       link?: LinkWords;
       can_team_up: boolean;
     };
+    /** BLD-F125: the crew alone, while `team_up.state` is "on_crew": the idea's own checked files under "Attached",
+     * as S-06's tiles carry them (no `added_by`, no `problem`). Never a link yet (P18), never a file with a customer
+     * detail found (DEC-107). */
+    files?: FileItem[];
   };
 }
 /** A reviewer lands on S-R2; the owner's draft opens where it was left (S-04B). */
@@ -1083,6 +1087,7 @@ export interface ReviewerQuestion {
     line: string; // "Kavya answered, today 4:32 pm"
     files: {
       id: string;
+      kind?: "file" | "link"; // BLD-B298: a link sent with the answer is named, never opened or checked
       name: string;
       hidden: string | null;
       customer_detail: boolean; // DEC-107
@@ -1123,9 +1128,9 @@ export interface WorthRevision {
   area: string | null;
 }
 export interface ReviewerArtefact {
-  kind: "file" | "own_words" | "similar_found" | "versions";
+  kind: "file" | "link" | "own_words" | "similar_found" | "versions";
   id?: string;
-  title: string;
+  title: string; // a link (BLD-B298): its whole address, masked, as plain text; never opened or fetched
   line: string;
   action: string; // "Open", "Read", "Compare", "See changes"
   customer_detail?: boolean; // a file: the scan found a customer detail (DEC-107); the desk opens it, marked

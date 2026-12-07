@@ -326,4 +326,63 @@ describe("DEC-110, S-R1.rules/4, J-BROWSE/4: the desk keeps its search in the ta
     expect(here()).toBe("/desk?tab=waiting&sort=time_left");
     expect(titles()).toHaveLength(2);
   });
+
+  // BLD-B299: the arrival frame reads the kept words into the box. Words the person typed or searched before that
+  // frame are theirs: the frame never puts the kept words (often none) over them (S-R1.rules/4, DEC-110).
+  function type(words: string) {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      set.call(box(), words);
+      box().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  function send() {
+    act(() => {
+      box().form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+  }
+
+  it("S-R1 DEC-110 BLD-B299 words typed before the arrival frame stay in the box, and Enter searches them with one POST", async () => {
+    act(() => root.render(createElement(DeskView, { initial: desk(ALL, "2 waiting on colleagues.") })));
+    // before the first frame: nothing kept, the box empty, and the person types
+    type(WORDS);
+    await settle();
+    expect(box().value).toBe(WORDS);
+    const before = asked.length;
+    send();
+    await settle();
+    const posts = asked.slice(before).filter((a) => a.init.method === "POST");
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(String(posts[0]!.init.body))).toEqual({ tab: "waiting", sort: "time_left", q: WORDS });
+    expect(titles()).toEqual([`${WORDS} branch form`]);
+    expect(readSearch("/desk")).toBe(WORDS);
+  });
+
+  it("S-R1 DEC-110 BLD-B299 a search sent before the arrival frame keeps its rows and its words, and a tab change keeps the search", async () => {
+    act(() => root.render(createElement(DeskView, { initial: desk(ALL, "2 waiting on colleagues.") })));
+    type(WORDS);
+    send();
+    await settle();
+    expect(box().value).toBe(WORDS);
+    expect(titles()).toEqual([`${WORDS} branch form`]);
+    expect(readSearch("/desk")).toBe(WORDS);
+    const tab = [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) =>
+      t.textContent?.startsWith("To review"),
+    )!;
+    act(() => tab.click());
+    await settle();
+    expect(JSON.parse(String(asked.at(-1)!.init.body))).toMatchObject({ tab: "to_review", q: WORDS });
+    expect(box().value).toBe(WORDS);
+  });
+
+  it("S-R1 DEC-110 BLD-B299 Back with a kept search: words typed before the arrival frame stay in the box, and the list reads the kept search", async () => {
+    writeSearch("/desk", "Rejection");
+    act(() => root.render(createElement(DeskView, { initial: desk(ALL, "2 waiting on colleagues.") })));
+    type(WORDS);
+    await settle();
+    // the box keeps what was typed and not yet sent; the list on screen is the kept search's
+    expect(box().value).toBe(WORDS);
+    expect(JSON.parse(String(asked[0]!.init.body))).toMatchObject({ q: "Rejection" });
+    expect(titles()).toEqual(["Rejection SMS gives a code"]);
+  });
 });

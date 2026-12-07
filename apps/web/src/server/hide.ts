@@ -68,7 +68,16 @@ export const SHOW_REASONS: readonly ShowReason[] = [
   "made_up_example",
 ] as const;
 
-export const DESK_SOURCE_KINDS = ["part", "message", "answer", "title", "conversation", "fix"] as const;
+// "link": a link's address on the desk's page, by its attachment id (BLD-B298)
+export const DESK_SOURCE_KINDS = [
+  "part",
+  "message",
+  "answer",
+  "title",
+  "conversation",
+  "fix",
+  "link",
+] as const;
 export type DeskSourceKind = (typeof DESK_SOURCE_KINDS)[number];
 
 export class HideError extends Error {
