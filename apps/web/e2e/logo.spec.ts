@@ -73,15 +73,19 @@ test.describe("DELTA section 9: the logo where the Spark mark was", () => {
       "Sharing it: the 1%",
       "The fix a team builds",
     ]);
+    // The figure starts below the fold, so it rises in (scaled 0.96) as it is reached: measure it once it has arrived
+    await figure.scrollIntoViewIfNeeded();
+    await expect(figure).not.toHaveAttribute("data-reveal", "pending");
+    await settleMotion(page);
+    const keySize = isPhone(info) ? 20 : 24;
     for (const [i, part] of ["problem", "share", "fix"].entries()) {
       const key = keys.nth(i).locator("img");
       await expect(key).toHaveAttribute("src", `/brand/key-${part}.svg`);
       await expect(key).toHaveAttribute("alt", "");
       const box = (await key.boundingBox())!;
-      expect([box.width, box.height]).toEqual(isPhone(info) ? [20, 20] : [24, 24]);
+      expect(Math.abs(box.width - keySize), `key-${part} width ${box.width}`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(box.height - keySize), `key-${part} height ${box.height}`).toBeLessThanOrEqual(0.5);
     }
-    await figure.scrollIntoViewIfNeeded();
-    await settleMotion(page);
     await figure.screenshot({ path: info.outputPath(`logo-landing-figure-${info.project.name}.png`) });
     await expectNoOldMark(page);
     await expectNoSeriousAxeIssues(page);
