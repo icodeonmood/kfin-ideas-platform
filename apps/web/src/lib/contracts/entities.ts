@@ -150,6 +150,10 @@ export interface HiddenDetail {
   shown_at?: IsoDate;
 }
 
+/** The reply to "Show it" and "Hide it" on Tell it (BLD-C261): the detail, and the server's number read with it in one
+ * statement after the change. None means a worker from before it, counted as the newest. */
+export type DetailReply = HiddenDetail & { as_of?: number };
+
 export interface Message {
   id: string;
   /** The person's own words, as typed or spoken (owner only). */

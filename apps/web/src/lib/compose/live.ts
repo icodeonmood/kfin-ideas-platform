@@ -2,8 +2,22 @@
  * The draft panel's state as the stream builds it (S-04, S-04B; C-DRAFT-PANEL, C-DRAFT-LOADER; A-API.draft-stream;
  * BLD-C123). Starts from GET /api/drafts/:id; each event changes only what it names, so a part that did not change
  * keeps its value and never flickers (C-DRAFT-PANEL.behaviour/1, L-DRAFT.parts/4).
+ *
+ * The newest draft wins (BLD-C261, L-DRAFT.parts/10). Replies and events do not land in the order the server gave
+ * them. Every draft reply, every stream event (on its `id:` line) and the replies to "Show it" and "Hide it" carry the
+ * server's number, `as_of`: how many transactions had finished when it was read. It only rises, and two equal numbers
+ * saw the same data. Each piece of the screen keeps the number it came with, and a reply or an event replaces a piece
+ * only when its number is the same or higher:
+ * - the draft itself (messages, files, sorting), with which build is newest;
+ * - each part, the title and the summary as two;
+ * - each hidden detail;
+ * - the receipt and the next prompts.
+ * Only a draft reply says which build is newest, which parts are being built and which details are on the list. The
+ * stream's `run` sets the loader and touches no part; its `done` says only that its own build has ended, and a build
+ * that has ended never runs again. A reply or an event with no number (a worker from before this) counts as the newest.
  */
 import type {
+  DetailReply,
   Draft,
   DraftPartKey,
   DraftStreamEvent,
@@ -17,18 +31,44 @@ import { givenUp, type LoaderRun } from "./loader";
 export type Parts = Draft["parts"];
 export type SlotKey = "title" | "summary" | "often" | "who" | "value" | "area" | "similar";
 
+/** The number each piece came with. Nothing shown yet is NONE, which any number beats. */
+export interface Numbers {
+  draft: number;
+  parts: Partial<Record<SlotKey, number>>;
+  hidden: Record<string, number>;
+  receipt: number;
+  /** The highest number shown here. A request that left after it cannot honestly come back lower (a new Postgres). */
+  top: number;
+}
+
 export interface Live {
+  /** The whole draft last shown: its messages, files, sorting and step. */
+  draft: Draft | null;
   parts: Parts;
-  /** Parts being built again in the running run: their slots show a skeleton. */
+  /** Parts being built in the newest build, as a draft reply said: their slots show a skeleton. */
   updating: DraftPartKey[];
   loader: LoaderRun | null;
+  /** The build the loader is about (its `run` event). */
+  loaderRun: string | null;
+  /** The newest build, as a draft reply said. */
   runId: string | null;
+  /** That build is running, and has not ended or been lost or given up here. */
   running: boolean;
   receipt: string[];
   suggestions: string[];
   ready: boolean;
   hidden: HiddenDetail[];
+  at: Numbers;
+  /** Builds that have ended: their `done`, or a draft reply that says so. */
+  ended: string[];
+  /** The build whose stream was lost or given up on this screen: it is not followed again. */
+  lost: string | null;
+  /** The parts this screen gave up on, with their build: they stay given up until a value lands or a newer build starts. */
+  gaveUp: { run: string; keys: DraftPartKey[] } | null;
 }
+
+const NONE = -1;
+const SLOT_KEYS: readonly SlotKey[] = ["title", "summary", "often", "who", "value", "area", "similar"];
 
 const EMPTY_PART = <T>(value: T): Part<T> => ({ state: "waiting", value });
 
@@ -44,76 +84,209 @@ export function emptyParts(): Parts {
   };
 }
 
-export function fromDraft(d: Draft | null): Live {
-  const parts = d?.parts ? { ...emptyParts(), ...d.parts } : emptyParts();
-  const running = d?.run?.state === "running";
+function blank(): Live {
   return {
-    parts,
-    updating: running
-      ? (Object.keys(parts) as SlotKey[]).filter(
-          (k): k is DraftPartKey => k !== "summary" && parts[k]?.state === "updating",
-        )
-      : [],
+    draft: null,
+    parts: emptyParts(),
+    updating: [],
     loader: null,
-    runId: d?.run?.id ?? null,
-    running,
-    receipt: d?.receipt ?? [],
-    suggestions: d?.suggestions ?? [],
-    ready: Boolean(d?.ready),
-    hidden: d?.hidden ?? [],
+    loaderRun: null,
+    runId: null,
+    running: false,
+    receipt: [],
+    suggestions: [],
+    ready: false,
+    hidden: [],
+    at: { draft: NONE, parts: {}, hidden: {}, receipt: NONE, top: NONE },
+    ended: [],
+    lost: null,
+    gaveUp: null,
   };
 }
 
-/** A fresh read of the draft wins for everything it carries, except a run still being followed on the stream. */
-export function withDraft(live: Live, d: Draft): Live {
-  const next = fromDraft(d);
-  if (live.running && live.runId && d.run?.id === live.runId && d.run.state === "running") {
-    return { ...next, loader: live.loader, updating: live.updating };
-  }
-  // The run the loader showed has finished: keep it, so the strip can fill, say "All 6 parts are in" and fold.
-  const same = live.loader && live.runId && d.run?.id === live.runId;
-  return { ...next, loader: same ? live.loader : null };
+/** The server's number, from a reply's `as_of` or an event's `id:` line (`lastEventId`, where "" means none). */
+export function numberOf(raw: unknown): number | undefined {
+  const n = typeof raw === "string" ? (raw.trim() ? Number(raw) : NaN) : raw;
+  return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
 }
 
-/** One stream event. `now` is the page's clock (ms), for the loader. */
-export function applyEvent(live: Live, e: DraftStreamEvent, now: number): Live {
+/** A piece is replaced by something with the same number or a higher one, or with none. */
+function wins(n: number | undefined, have: number | undefined): boolean {
+  return n === undefined || n >= (have ?? NONE);
+}
+
+/** The row a slot belongs to: the title and the summary are one part on the server. */
+const rowOf = (k: SlotKey): DraftPartKey => (k === "summary" ? "title" : k);
+
+/** A part being built: for the title, either half (a half the person set is never being built). */
+function building(parts: Parts, k: DraftPartKey): boolean {
+  if (k === "title") return parts.title.state === "updating" || parts.summary.state === "updating";
+  return parts[k].state === "updating";
+}
+
+export function fromDraft(d: Draft | null): Live {
+  return d ? withDraft(blank(), d) : blank();
+}
+
+/**
+ * A draft reply. `left` is the highest number this screen had shown when the request left: a reply lower than that
+ * comes from a database whose numbers started again, and everything starts again from it.
+ *
+ * A reply older than the whole draft on screen loses on every piece (each piece is at least that new), so it is dropped
+ * and nothing is read again: what it carried is already in the newer one.
+ */
+export function withDraft(live: Live, d: Draft, left?: number): Live {
+  const n = numberOf(d.as_of);
+  if (n !== undefined && left !== undefined && n < left) return withDraft(restarted(live), d);
+  if (n !== undefined && n < live.at.draft) return live;
+
+  const run = d.run ?? null;
+  const ended =
+    run && run.state !== "running" && !live.ended.includes(run.id) ? [...live.ended, run.id] : live.ended;
+  const running =
+    Boolean(run) && run!.state === "running" && !ended.includes(run!.id) && live.lost !== run!.id;
+  const gaveUp = live.gaveUp && run?.id === live.gaveUp.run ? live.gaveUp : null; // a newer build: building again
+
+  const incoming = d.parts ? { ...emptyParts(), ...d.parts } : emptyParts();
+  const parts = { ...live.parts };
+  const partsAt = { ...live.at.parts };
+  for (const k of SLOT_KEYS) {
+    if (!wins(n, live.at.parts[k])) continue; // this screen has something newer for it
+    const p = incoming[k] as Part<unknown>;
+    const mine = live.parts[k] as Part<unknown>;
+    // Still out on the server, but given up here, or its build is not running here any more: it stays as it is on
+    // this screen, failed or already in, instead of going back to a skeleton no stream will fill.
+    const stays =
+      p.state === "updating" && mine.state !== "updating" && (!running || gaveUp?.keys.includes(rowOf(k)));
+    if (stays) continue;
+    parts[k] = p as never;
+    if (n !== undefined) partsAt[k] = n;
+  }
+
+  // The list is the draft's; a detail this screen has newer word of keeps it, and one added since stays on.
+  const hiddenAt = { ...live.at.hidden };
+  const hidden = (d.hidden ?? []).map((h) => {
+    const mine = live.hidden.find((x) => x.id === h.id);
+    if (mine && !wins(n, live.at.hidden[h.id])) return mine;
+    if (n !== undefined) hiddenAt[h.id] = n;
+    return h;
+  });
+  for (const mine of live.hidden) {
+    const at = live.at.hidden[mine.id];
+    if (!hidden.some((h) => h.id === mine.id) && n !== undefined && at !== undefined && at > n)
+      hidden.push(mine);
+  }
+
+  const receiptWins = wins(n, live.at.receipt);
+  const sameLoader = Boolean(run) && run!.id === live.loaderRun;
+  return {
+    ...live,
+    draft: d,
+    parts,
+    updating: running ? PART_KEYS.filter((k) => building(parts, k)) : [],
+    loader: sameLoader ? live.loader : null,
+    loaderRun: sameLoader ? live.loaderRun : null,
+    runId: run?.id ?? null,
+    running,
+    receipt: receiptWins ? (d.receipt ?? []) : live.receipt,
+    suggestions: receiptWins ? (d.suggestions ?? []) : live.suggestions,
+    ready: Boolean(d.ready),
+    hidden,
+    at: {
+      draft: n ?? live.at.draft,
+      parts: partsAt,
+      hidden: hiddenAt,
+      receipt: receiptWins && n !== undefined ? n : live.at.receipt,
+      top: Math.max(live.at.top, n ?? NONE),
+    },
+    ended,
+    gaveUp,
+  };
+}
+
+/** The numbers started again (a new Postgres): every piece takes the next reply as it is. Builds stay as they were. */
+function restarted(live: Live): Live {
+  return { ...live, at: { draft: NONE, parts: {}, hidden: {}, receipt: NONE, top: NONE } };
+}
+
+/** The reply to "Show it" or "Hide it": the detail and the number read with it. It changes that detail only. */
+export function withDetail(live: Live, reply: DetailReply): Live {
+  const { as_of, ...detail } = reply;
+  const n = numberOf(as_of);
+  if (!wins(n, live.at.hidden[detail.id]) || !live.hidden.some((h) => h.id === detail.id)) return live;
+  return {
+    ...live,
+    hidden: live.hidden.map((h) => (h.id === detail.id ? detail : h)),
+    at: {
+      ...live.at,
+      hidden: n === undefined ? live.at.hidden : { ...live.at.hidden, [detail.id]: n },
+      top: Math.max(live.at.top, n ?? NONE),
+    },
+  };
+}
+
+/** One stream event. `now` is the page's clock (ms), for the loader; `n` the number on the event's `id:` line; `run`
+ * the build whose stream sent it. */
+export function applyEvent(live: Live, e: DraftStreamEvent, now: number, n?: number, run?: string): Live {
+  const top = Math.max(live.at.top, n ?? NONE);
   switch (e.event) {
     case "run": {
       // The browser's own reconnect replays `?run=` from its start: the run already followed keeps its clock and
-      // its answers, so the bar never moves back (maths/4) and filled parts never flip back to skeletons.
-      if (live.loader && live.runId === e.data.run_id) return live;
+      // its answers, so the bar never moves back (maths/4). The event sets the loader and touches no part (A1).
+      if (live.loader && live.loaderRun === e.data.run_id) return live;
       const keys = e.data.parts.map((p) => p.key);
-      const parts = { ...live.parts };
-      for (const k of keys) {
-        parts[k] = { ...parts[k], state: "updating" } as never;
-        if (k === "title") parts.summary = { ...parts.summary, state: "updating" };
-      }
       // A part this run leaves out that is still empty keeps the loader from saying all six are in (BLD-C157).
-      const waiting = PART_KEYS.filter((k) => !keys.includes(k) && !partIn(parts, k));
+      const waiting = PART_KEYS.filter((k) => !keys.includes(k) && !partIn(live.parts, k));
       return {
         ...live,
-        parts,
-        updating: keys,
         loader: { parts: e.data.parts, startedAt: now, answered: {}, waiting },
-        runId: e.data.run_id,
-        running: true,
-        ready: false,
+        loaderRun: e.data.run_id,
+        at: { ...live.at, top },
       };
     }
-    case "hidden":
+    case "hidden": {
       // The event's spans are the worker's code points with no text beside them, so they are not drawn: the
       // underline comes from each message's own spans, converted at the web edge (`spansForBrowser`, BLD-C121).
-      return { ...live, hidden: e.data.details ?? live.hidden };
+      // It names the details its message found; the others stay on the list (case 10).
+      const hidden = [...live.hidden];
+      const hiddenAt = { ...live.at.hidden };
+      for (const h of e.data.details ?? []) {
+        if (!wins(n, hiddenAt[h.id])) continue;
+        const i = hidden.findIndex((x) => x.id === h.id);
+        if (i >= 0) hidden[i] = h;
+        else hidden.push(h);
+        if (n !== undefined) hiddenAt[h.id] = n;
+      }
+      return { ...live, hidden, at: { ...live.at, hidden: hiddenAt, top } };
+    }
     case "part": {
-      const { key, state, value, why, source_quote } = e.data;
+      const { key, state, value, why, source_quote, pinned } = e.data;
       const parts = { ...live.parts };
+      const partsAt = { ...live.at.parts };
       const extra = { ...(why ? { why } : {}), ...(source_quote ? { source_quote } : {}) };
+      const take = (k: SlotKey, p: Part<unknown>) => {
+        if (!wins(n, partsAt[k])) return;
+        parts[k] = p as never;
+        if (n !== undefined) partsAt[k] = n;
+      };
       if (key === "title") {
         const v = (value && typeof value === "object" ? value : {}) as { title?: unknown; summary?: unknown };
-        parts.title = { state, value: typeof v.title === "string" ? v.title : "", ...extra };
-        parts.summary = { state, value: typeof v.summary === "string" ? v.summary : "" };
+        const text = (x: unknown) => (typeof x === "string" ? x : "");
+        // A half the person set stays theirs, whatever the state says (stream rule 2).
+        take(
+          "title",
+          pinned?.includes("title")
+            ? { state: "pinned", value: text(v.title) }
+            : { state, value: text(v.title), ...extra },
+        );
+        take(
+          "summary",
+          pinned?.includes("summary")
+            ? { state: "pinned", value: text(v.summary) }
+            : { state, value: text(v.summary) },
+        );
       } else {
-        parts[key] = { state, value: value ?? live.parts[key].value, ...extra } as never;
+        take(key, { state, value: value ?? live.parts[key].value, ...extra } as Part<unknown>);
       }
       // Answered either way; one that came back with nothing the words support is not in (L-DRAFT.parts/1).
       const waiting = (live.loader?.waiting ?? []).filter((k) => k !== key);
@@ -125,36 +298,76 @@ export function applyEvent(live: Live, e: DraftStreamEvent, now: number): Live {
             waiting,
           }
         : null;
-      return { ...live, parts, loader, updating: live.updating.filter((k) => k !== key) };
+      // A value landed: no longer given up.
+      const landed = hasValue(parts[key] as Part<unknown>);
+      const gaveUp =
+        live.gaveUp && landed
+          ? { ...live.gaveUp, keys: live.gaveUp.keys.filter((k) => k !== key) }
+          : live.gaveUp;
+      return {
+        ...live,
+        parts,
+        loader,
+        updating: live.updating.filter((k) => k !== key),
+        gaveUp,
+        at: { ...live.at, parts: partsAt, top },
+      };
     }
     case "receipt":
-      return { ...live, receipt: e.data.lines ?? [], suggestions: e.data.suggestions ?? [] };
-    case "done":
-      return { ...live, running: false, updating: [], ready: Boolean(e.data.ready) };
+      if (!wins(n, live.at.receipt)) return { ...live, at: { ...live.at, top } };
+      return {
+        ...live,
+        receipt: e.data.lines ?? [],
+        suggestions: e.data.suggestions ?? [],
+        at: { ...live.at, receipt: n ?? live.at.receipt, top },
+      };
+    case "done": {
+      const build = run ?? live.loaderRun ?? live.runId;
+      if (!build) return live;
+      const ended = live.ended.includes(build) ? live.ended : [...live.ended, build];
+      if (build !== live.runId) return { ...live, ended, at: { ...live.at, top } };
+      return {
+        ...live,
+        ended,
+        running: false,
+        updating: [],
+        ready: Boolean(e.data.ready),
+        at: { ...live.at, top },
+      };
+    }
     default:
       return live;
   }
 }
 
 /** C-DRAFT-LOADER.failure/1: these parts stop counting as pending. Each slot says "Couldn't work this out. Add it
- * yourself." with "Change", and the bar counts it as answered. A `part` that lands later still fills its slot. */
+ * yourself." with "Change", and the bar counts it as answered. A `part` that lands later still fills its slot. The
+ * parts are remembered with their build, so a draft reply that says they are still building leaves them so. A half of
+ * the title the person set is never touched (rule 6); the other half keeps its words (`TitleSlot`). */
 export function failParts(live: Live, keys: readonly DraftPartKey[], now: number): Live {
   const out = keys.filter((k) => live.updating.includes(k));
   if (!out.length) return live;
   const parts = { ...live.parts };
   for (const k of out) {
-    parts[k] = { ...parts[k], state: "failed" } as never;
-    if (k === "title") parts.summary = { ...parts.summary, state: "failed" };
+    const slots: SlotKey[] = k === "title" ? ["title", "summary"] : [k];
+    for (const s of slots)
+      if (parts[s].state !== "pinned") parts[s] = { ...parts[s], state: "failed" } as never;
   }
   const answered = { ...(live.loader?.answered ?? {}) };
   for (const k of out) answered[k] ??= now;
   const updating = live.updating.filter((k) => !out.includes(k));
+  const run = live.runId;
+  const kept = live.gaveUp && live.gaveUp.run === run ? live.gaveUp.keys : [];
+  const running = live.running && updating.length > 0;
   return {
     ...live,
     parts,
     updating,
     loader: live.loader ? { ...live.loader, answered } : null,
-    running: live.running && updating.length > 0,
+    running,
+    gaveUp: run ? { run, keys: [...kept, ...out.filter((k) => !kept.includes(k))] } : live.gaveUp,
+    // Nothing left to wait for: given up here, so it is not followed again.
+    lost: live.running && !running ? run : live.lost,
   };
 }
 
@@ -167,21 +380,7 @@ export function giveUp(live: Live, now: number): Live {
 /** The stream is gone for good (closed, the server's `error`, no reconnect): every part still out fails. */
 export function loseStream(live: Live, now: number): Live {
   if (!live.running) return live;
-  return { ...failParts(live, live.updating, now), running: false, updating: [] };
-}
-
-/** A draft whose run is over on this screen: lost, given up or done. A finished run wins as usual; one that says it is
- * still building (the server is, or the draft left before the end, BLD-C260) shows what has landed, and the parts still
- * out stay as they are here, failed or already in, instead of going back to skeletons that no stream will fill. */
-export function withDraftAfterLoss(live: Live, d: Draft): Live {
-  const next = withDraft({ ...live, running: false }, d);
-  if (d.run?.state !== "running") return next;
-  const parts = { ...next.parts };
-  for (const k of Object.keys(parts) as SlotKey[]) {
-    if (parts[k].state === "updating" && live.parts[k].state !== "updating")
-      parts[k] = live.parts[k] as never;
-  }
-  return { ...next, parts, running: false, updating: [], loader: live.loader };
+  return { ...failParts(live, live.updating, now), running: false, updating: [], lost: live.runId };
 }
 
 /** The six parts, in E-ENUMS.draft order. */
@@ -208,7 +407,12 @@ export function allIn(live: Live): boolean {
 /** A part to show as a value: filled, or changed by the person ("Your call"). */
 export function hasValue(p: Part<unknown> | undefined): boolean {
   if (!p || (p.state !== "filled" && p.state !== "pinned")) return false;
-  const v = p.value;
+  return hasWords(p);
+}
+
+/** The part holds something to show, whatever its state. */
+export function hasWords(p: Part<unknown> | undefined): boolean {
+  const v = p?.value;
   if (v === null || v === undefined) return false;
   if (typeof v === "string") return v.trim().length > 0;
   if (Array.isArray(v)) return v.length > 0;

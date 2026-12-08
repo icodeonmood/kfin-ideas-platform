@@ -37,7 +37,7 @@ import { Field } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BRINGS_LABEL, type Brings, type DraftPartKey, type Part, type SimilarMatch } from "@/lib/contracts";
 import { labelOnce } from "@/lib/compose/hidden";
-import { allIn, hasValue, type Live } from "@/lib/compose/live";
+import { allIn, hasValue, hasWords, type Live } from "@/lib/compose/live";
 import { LOADER_TITLE, loaderLine } from "@/lib/compose/loader";
 import { useKeepCursor } from "@/lib/keep-cursor";
 
@@ -456,7 +456,13 @@ function TitleSlot(props: SlotProps) {
   const { live } = props;
   const title = live.parts.title;
   const summary = live.parts.summary;
-  const updating = live.updating.includes("title");
+  // Rule 6 (BLD-C261): each half goes grey on its own, and a half the person set is never covered. The other half,
+  // given up or its stream lost, keeps the words it had, as the server's own settle does.
+  const building = live.updating.includes("title");
+  const updating = building && title.state === "updating";
+  const summaryUpdating = building && summary.state === "updating";
+  const titleWords = title.state === "failed" && summary.state === "pinned" && hasWords(title);
+  const summaryWords = summary.state === "failed" && title.state === "pinned" && hasWords(summary);
   const changeRef = useRef<HTMLButtonElement>(null);
   const change = useChange("title", props, changeRef);
   const canChange = Boolean(props.onChangePart) && !updating && (hasValue(title) || title.state === "failed");
@@ -488,9 +494,9 @@ function TitleSlot(props: SlotProps) {
             <Skeleton width="78%" height={18} tint />
             <Skeleton width="48%" height={18} tint />
           </span>
-        ) : title.state === "failed" ? (
+        ) : title.state === "failed" && !titleWords ? (
           <p className="wait">{PANEL_COPY.failed}</p>
-        ) : hasValue(title) ? (
+        ) : hasValue(title) || titleWords ? (
           <div>
             <h3 className="dt">{String(title.value)}</h3>
             <Why part={title} fallback={PANEL_COPY.titleWhy} />
@@ -513,13 +519,13 @@ function TitleSlot(props: SlotProps) {
         ) : null}
       </div>
       <div className="sslot">
-        {updating ? (
+        {summaryUpdating ? (
           <span className="sk-group" aria-hidden="true">
             <Skeleton height={13} tint />
             <Skeleton width="92%" height={13} tint />
             <Skeleton width="50%" height={13} tint />
           </span>
-        ) : hasValue(summary) ? (
+        ) : hasValue(summary) || summaryWords ? (
           <p>{String(summary.value)}</p>
         ) : null}
       </div>

@@ -613,17 +613,18 @@ def _finish(conn: Conn, run_id: str, *, before: dict[str, Any] | None) -> None:
     idea_uuid = str(run["idea_uuid"])
     now = current(conn, idea_uuid)
     after = {k: v for k, (_, v) in now.items()}
-    # BLD-C261: the receipt speaks for the parts this run wrote (`part_ms`), not for what a newer run or the person
-    # changed meanwhile, which an older run that ends later would otherwise repeat under its own message.
-    wrote = set(run["part_ms"] or {})
-    base = before if before is not None else after
-    seen = {k: (base.get(k) if k in wrote else v) for k, v in after.items()}
     mine = {
         str(r["key"]): str(r["state"])
         for r in conn.execute(
             "SELECT key, state FROM idea_parts WHERE idea_uuid = %s AND run_id = %s", (idea_uuid, run_id)
         ).fetchall()
     }
+    # BLD-C261: the receipt speaks for this run's own parts: the ones it wrote (`part_ms`) and the ones still its own.
+    # Not for what a newer run took over and wrote, or the person changed, which an older run that ends later would
+    # otherwise repeat under its own message.
+    wrote = set(run["part_ms"] or {}) | set(mine)
+    base = before if before is not None else after
+    seen = {k: (base.get(k) if k in wrote else v) for k, v in after.items()}
     hidden = [
         str(r["masked"])
         for r in conn.execute(

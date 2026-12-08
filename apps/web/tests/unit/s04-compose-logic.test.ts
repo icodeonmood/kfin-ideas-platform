@@ -21,15 +21,7 @@ import {
   type Outgoing,
 } from "@/lib/compose/client";
 import { kindsLine, quoteRange, segments, SHOW_REASONS, shownLine } from "@/lib/compose/hidden";
-import {
-  applyEvent,
-  fromDraft,
-  giveUp,
-  hasValue,
-  loseStream,
-  withDraft,
-  withDraftAfterLoss,
-} from "@/lib/compose/live";
+import { applyEvent, fromDraft, giveUp, hasValue, loseStream, withDraft } from "@/lib/compose/live";
 import {
   barValue,
   LOADER_ALL_IN,
@@ -364,9 +356,23 @@ function draft(over: Partial<Draft> = {}): Draft {
   };
 }
 
+/** The draft while `run` builds `keys`: only a draft says which build is newest and which parts it builds; the stream's
+ * `run` sets the loader and touches no part (BLD-C261). */
+function buildingDraft(
+  run: string,
+  keys: ("title" | "often" | "who" | "value" | "area" | "similar")[],
+): Draft {
+  const parts = { ...draft().parts };
+  for (const k of keys) {
+    parts[k] = { ...parts[k], state: "updating" } as never;
+    if (k === "title") parts.summary = { ...parts.summary, state: "updating" };
+  }
+  return draft({ parts, run: { id: run, state: "running" } });
+}
+
 describe("the draft as the stream builds it (C-DRAFT-PANEL, A-API.draft-stream; BLD-C123)", () => {
-  it("C-DRAFT-PANEL.behaviour/1 a run marks only its parts updating; a part event fills only its own slot", () => {
-    let live = fromDraft(draft());
+  it("C-DRAFT-PANEL.behaviour/1 a run builds only its parts; a part event fills only its own slot", () => {
+    let live = fromDraft(buildingDraft("r-1", ["value", "who"]));
     const ev = (e: DraftStreamEvent, t = 0) => (live = applyEvent(live, e, t));
     ev({
       event: "run",
@@ -379,7 +385,7 @@ describe("the draft as the stream builds it (C-DRAFT-PANEL, A-API.draft-stream; 
       },
     });
     expect(live.running).toBe(true);
-    expect(live.updating).toEqual(["value", "who"]);
+    expect(live.updating).toEqual(["who", "value"]); // in E-ENUMS.draft order, as the draft says (BLD-C261)
     expect(live.parts.title.state).toBe("filled"); // not in the run: untouched
     expect(live.parts.often.state).toBe("pinned"); // the person's own value: never rewritten (L-DRAFT.pins)
     ev({
@@ -492,7 +498,7 @@ describe("S-04B review fixes: the stream's failure path and replays (BLD-C123)",
   });
 
   it("C-DRAFT-LOADER.failure/1 a part past 10 x its mean fails, counts as answered, and the rest keep building", () => {
-    let live = applyEvent(fromDraft(draft()), RUN, 0);
+    let live = applyEvent(fromDraft(buildingDraft("r-9", ["title", "value", "area"])), RUN, 0);
     live = giveUp(live, 7_001); // area's mean is 700 ms
     expect(live.parts.area.state).toBe("failed");
     expect(live.updating).toEqual(["title", "value"]);
@@ -511,7 +517,7 @@ describe("S-04B review fixes: the stream's failure path and replays (BLD-C123)",
   });
 
   it("L-DRAFT.errors a lost stream fails every part still out; a fresh read keeps them failed while the server builds", () => {
-    let live = applyEvent(fromDraft(draft()), RUN, 0);
+    let live = applyEvent(fromDraft(buildingDraft("r-9", ["title", "value", "area"])), RUN, 0);
     live = applyEvent(
       live,
       { event: "part", data: { key: "area", state: "filled", value: "Operations", took_ms: 600 } },
@@ -531,12 +537,12 @@ describe("S-04B review fixes: the stream's failure path and replays (BLD-C123)",
         area: { state: "filled", value: "Operations" },
       },
     });
-    const read = withDraftAfterLoss(live, still);
+    const read = withDraft(live, still);
     expect(read.running).toBe(false);
     expect(read.updating).toEqual([]);
     expect(read.parts.title.state).toBe("failed"); // not back to a skeleton no stream will fill
     expect(read.parts.value).toMatchObject({ state: "filled", value: ["saves_cost"] }); // what landed shows
-    const done = withDraftAfterLoss(read, draft({ run: { id: "r-9", state: "done" } }));
+    const done = withDraft(read, draft({ run: { id: "r-9", state: "done" } }));
     expect(done.parts.title.state).toBe("filled"); // the finished run wins
   });
 });

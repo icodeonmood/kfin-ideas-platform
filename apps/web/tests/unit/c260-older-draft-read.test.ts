@@ -122,13 +122,31 @@ class FakeStream {
   close() {
     this.readyState = 2;
   }
+  /** With the server's number on the event's `id:` line, as the browser hands it over (BLD-C261). */
   emit(type: string, data: unknown) {
     for (const fn of this.on.get(type) ?? [])
-      fn(new MessageEvent(type, { data: JSON.stringify(data) }) as Event);
+      fn(new MessageEvent(type, { data: JSON.stringify(data), lastEventId: String(server.n) }) as Event);
   }
 }
 
-let server: { draft: Draft; place: InterviewPlace };
+/** The server counts every change it makes, each time its draft is set, as the worker's number does (BLD-C261), and
+ * every reply carries the count as it was when the reply was made. */
+let server: { draft: Draft; place: InterviewPlace; n: number };
+function serverWith(draft: Draft, place: InterviewPlace): typeof server {
+  let now = draft;
+  return {
+    n: 500,
+    place,
+    get draft() {
+      return now;
+    },
+    set draft(next: Draft) {
+      now = next;
+      this.n += 1;
+    },
+  };
+}
+const numbered = () => ({ ...server.draft, as_of: server.n });
 let reads: number;
 /** While true, a read's reply waits in `waiting` with the draft it already took. */
 let holdReads: boolean;
@@ -155,7 +173,7 @@ async function reply(body: unknown) {
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: false });
   FakeStream.all = [];
-  server = { draft: building(), place: STARTED };
+  server = serverWith(building(), STARTED);
   reads = 0;
   holdReads = false;
   waiting = [];
@@ -189,7 +207,7 @@ beforeEach(() => {
       if (method === "GET" && url.startsWith(`/api/drafts/${DRAFT}`)) {
         reads += 1;
         if (url.endsWith("?open=1")) onAnotherDevice = false;
-        const asItWas = JSON.stringify(server.draft);
+        const asItWas = JSON.stringify(numbered());
         if (holdReads) await new Promise<void>((go) => waiting.push(go));
         return new Response(asItWas, { status: 200 });
       }
@@ -200,14 +218,14 @@ beforeEach(() => {
       if (method === "POST" && url === `/api/drafts/${DRAFT}/interview` && body.action === "answer") {
         tell(String(body.text));
         server.place = { started: true, done: { [String(body.question)]: "answered" }, ended: null };
-        return reply({ interview: server.place, run_id: null, draft: server.draft });
+        return reply({ interview: server.place, run_id: null, draft: numbered() });
       }
       if (method === "POST" && url === `/api/drafts/${DRAFT}/messages`) {
         tell(String(body.text));
         server.draft = { ...server.draft, run: { id: "r-2", state: "running" } };
         const sent = JSON.stringify({
           run_id: "r-2",
-          draft: server.draft,
+          draft: numbered(),
           message: server.draft.messages.at(-1),
         });
         if (holdSends) await new Promise<void>((go) => replies.push(go));
@@ -220,14 +238,14 @@ beforeEach(() => {
       if (method === "PATCH" && url === `/api/drafts/${DRAFT}/parts/area`) {
         const area = { state: "pinned" as const, value: String(body.value) };
         server.draft = { ...server.draft, parts: { ...server.draft.parts, area } };
-        return reply({ run_id: null, draft: server.draft });
+        return reply({ run_id: null, draft: numbered() });
       }
       if (method === "POST" && url.startsWith(`/api/drafts/${DRAFT}/hidden/h-1/`)) {
         const state = url.endsWith("/show") ? ("shown" as const) : ("hidden" as const);
         const detail = { ...server.draft.hidden[0]!, state };
         server.draft = { ...server.draft, hidden: [detail, ...server.draft.hidden.slice(1)] };
         if (state === "hidden") onHide();
-        return new Response(JSON.stringify(detail), { status: 200 });
+        return new Response(JSON.stringify({ ...detail, as_of: server.n }), { status: 200 });
       }
       return new Response(JSON.stringify({ error: { code: "not_found", message: "Not here." } }), {
         status: 404,
@@ -365,16 +383,16 @@ describe("S-04B: an older read of the draft never replaces a newer one (BLD-C260
     expect(server.draft.messages.map((m) => m.text)).toEqual([WORDS, ANSWER]); // the words were never lost
   });
 
-  it("the finished draft still arrives: a read that came too late is asked again, once", async () => {
+  it("the finished draft still arrives: a read that came too late is dropped, and not asked again (BLD-C261)", async () => {
     await mount(true);
     holdReads = true;
     await runDone();
     await answer(ANSWER);
     const before = reads;
     await release();
-    expect(reads).toBe(before + 1);
+    expect(reads).toBe(before); // the answer's reply is newer, and has the finished draft
     await settle(60_000);
-    expect(reads).toBe(before + 1);
+    expect(reads).toBe(before);
     expect(text()).toContain(ANSWER);
   });
 
@@ -514,7 +532,7 @@ describe("S-04B, DEC-118: a reply that left while the draft was building never g
     await releaseReplies();
     expect(canMove()).toBe(true); // at once, not only when the draft has been read again
     expect(text()).toContain(ANSWER);
-    expect(waiting).toHaveLength(1);
+    expect(waiting).toHaveLength(0); // nothing is read again (BLD-C261)
     await release();
     expect(canMove()).toBe(true);
     expect(text()).toContain(ANSWER);
@@ -605,7 +623,7 @@ describe("S-04B, DEC-118: a reply that left while the draft was building never g
     }
   });
 
-  it("the same reply while the newer run's own last read is out: that read is asked again, once", async () => {
+  it("the same reply while the newer run's own last read is out: that read is used as it lands (BLD-C261)", async () => {
     await mount(false);
     holdReplies = true;
     await changeArea("Operations");
@@ -624,13 +642,13 @@ describe("S-04B, DEC-118: a reply that left while the draft was building never g
     const before = reads;
     await release();
     await settle(120_000);
-    expect(reads).toBe(before + 1);
+    expect(reads).toBe(before);
     expect(canMove()).toBe(true);
     expect(text()).toContain(ANSWER);
     expect(text()).toContain("Operations");
   });
 
-  it("the same reply while a read for the run before is out: that one is dropped, so a new one is made", async () => {
+  it("the same reply while a read for the run before is out: that one is dropped when it lands, and no new one is made (BLD-C261)", async () => {
     await mount(false);
     holdReplies = true;
     await changeArea("Operations");
@@ -639,7 +657,7 @@ describe("S-04B, DEC-118: a reply that left while the draft was building never g
     await send(ANSWER);
     expect(waiting).toHaveLength(1);
     await releaseReplies();
-    expect(waiting).toHaveLength(2);
+    expect(waiting).toHaveLength(1);
     await release();
     expect(text()).toContain("Operations");
     expect(text()).toContain(ANSWER);
@@ -712,7 +730,7 @@ describe("S-04B: Continue that draft, when the draft is open on another device (
     expect(reads).toBe(before + 1);
   });
 
-  it("the run this screen follows ends while it is being opened: it stays over, and is read once more", async () => {
+  it("the run this screen follows ends while it is being opened: it stays over, and nothing is read again (BLD-C261)", async () => {
     await mount(false);
     onAnotherDevice = true;
     await send(MORE); // refused, and back in the box
@@ -728,7 +746,7 @@ describe("S-04B: Continue that draft, when the draft is open on another device (
     await settle();
     expect(canMove()).toBe(true);
     expect(text()).toContain(TITLE);
-    expect(reads).toBe(before + 1);
+    expect(reads).toBe(before); // the opened draft is older than the read after done: dropped
     expect(FakeStream.all).toHaveLength(1);
   });
 });

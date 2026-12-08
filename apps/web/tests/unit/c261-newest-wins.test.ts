@@ -400,9 +400,9 @@ async function changePart(label: string, value: string) {
   await settle();
 }
 
-/** A message of the person's own, which starts a run. */
+/** A message of the person's own, which starts a run. The box, not an edit that is still open. */
 async function send(words: string) {
-  type(host.querySelector("textarea")!, words);
+  type(host.querySelector("textarea.ta")!, words);
   await act(async () => button("Add to your draft")!.click());
   await settle();
 }
@@ -680,7 +680,8 @@ describe("A-API.draft-stream BLD-C261: a build speaks only for what is still its
 
   it("case 9 (stream rule 2): the title's event says which of the title and the summary are the person's", () => {
     const events = sent({
-      title: part("filled", { title: MINE, summary: SUMMARY }, { run_id: "r-2", pinned: ["title"] }),
+      // The worker keeps the halves the person set in the title row's value (`parts.pinned_fields`).
+      title: part("filled", { title: MINE, summary: SUMMARY, pinned: ["title"] }, { run_id: "r-2" }),
       often: part("filled", "About 40 times a week", { run_id: "r-2" }),
     });
     const title = events.find((e) => (e.data as unknown as { key: string }).key === "title");

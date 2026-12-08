@@ -76,14 +76,15 @@ import {
   type InterviewStep,
   type Outgoing,
 } from "@/lib/compose/client";
-import { believe, fromBeforeHide, quoteRange, segments } from "@/lib/compose/hidden";
+import { quoteRange, segments } from "@/lib/compose/hidden";
 import {
   applyEvent,
   fromDraft,
   giveUp,
   loseStream,
+  numberOf,
+  withDetail,
   withDraft,
-  withDraftAfterLoss,
   type Live,
 } from "@/lib/compose/live";
 import {
@@ -189,7 +190,6 @@ const RECONNECTS = 2; // the browser's own reconnects allowed before the stream 
 const NO_RUN_MS = 20_000; // a stream that never sends its run while parts wait counts as lost
 const RECOVER_MS = 3000; // after a lost stream, the draft is read again this often while the server builds…
 const RECOVER_TRIES = 20; // …for about a minute
-const READ_TRIES = 5; // a read overtaken by something newer is asked this often at most (BLD-C260)
 
 /** Drafts this tab opened from S-04's "Start my draft": no "Picked up where you left off." on those. */
 const handedOver = new Set<string>();
@@ -251,14 +251,15 @@ export function Compose({
 
   const [draftId, setDraftId] = useState<string | null>(givenId);
   const idRef = useRef<string | null>(givenId);
-  const [draft, setDraft] = useState<Draft | null>(null);
   const [live, setLive] = useState<Live>(() => fromDraft(null));
+  /** The whole draft last shown: the newest of the replies, by the server's number (BLD-C261). */
+  const draft = live.draft;
   const [loadError, setLoadError] = useState<string | null>(null);
   const [box, setBox] = useState("");
   const [save, setSave] = useState<SaveState>("idle");
-  const [savedAt, setSavedAt] = useState<string | null>(null);
+  const savedAt = draft?.saved_at ?? null;
   /** The server's words for `savedAt`, read with it: "Saved Monday, 10:59 pm" on an earlier day (BLD-C192). */
-  const [savedLabel, setSavedLabel] = useState<string | null>(null);
+  const savedLabel = draft?.saved_labels?.status ?? null;
   const [problem, setProblem] = useState<string | null>(null);
   const [existing, setExisting] = useState<DraftListItem | null>(null);
   /** S-04B.layout/4: "Last saved on your phone, Friday 8:42 pm." and the device it names, as they were when the
@@ -308,18 +309,9 @@ export function Compose({
   const chain = useRef<Promise<void>>(Promise.resolve());
   const boxRef = useRef<HTMLTextAreaElement>(null);
 
-  // ── showing the draft (BLD-C260): replies do not land in the order the server gave them ──────────────────────
-  /** Counts what this screen showed of the draft from the server, so a read can tell whether something newer was shown
-   * while it was out. */
-  const shown = useRef(0);
-  /** The run followed now, and the last one whose building is over on this screen: done, lost or given up. */
-  const following = useRef<string | null>(null);
-  const over = useRef<string | null>(null);
-  /** The runs this screen has met, oldest first, and the run followed by each read that is out. */
-  const runs = useRef<string[]>([]);
-  const reading = useRef<(string | null)[]>([]);
-  /** The details hidden again here: a reply that still shows one is from before that (BLD-C264). */
-  const hidAgain = useRef(new Set<string>());
+  // ── showing the draft (BLD-C261, L-DRAFT.parts/10): replies do not land in the order the server gave them ─────
+  // Every reply and stream event carries the server's number, and each piece of the screen keeps the number it came
+  // with, so an older reply never covers anything newer (lib/compose/live.ts). Each read is asked once.
   const closed = useRef(false);
   useEffect(() => {
     closed.current = false;
@@ -327,98 +319,31 @@ export function Compose({
       closed.current = true;
     };
   }, []);
+  const liveRef = useRef(live);
+  useEffect(() => {
+    liveRef.current = live;
+  }, [live]);
+  /** The highest number shown here, taken as a request leaves: its reply cannot honestly come back lower. */
+  const shownTop = useCallback(() => liveRef.current.at.top, []);
 
-  const meet = useCallback((runId: string) => {
-    if (!runs.current.includes(runId)) runs.current.push(runId);
+  const adopt = useCallback((d: Draft, left?: number) => {
+    setLive((l) => withDraft(l, d, left));
   }, []);
-  const follow = useCallback(
-    (runId: string) => {
-      meet(runId);
-      following.current = runId;
-      setStreamRun(runId);
+
+  /** Reads the draft, once, and shows it. */
+  const read = useCallback(
+    async (id: string, show: (d: Draft, left: number) => void = adopt): Promise<void> => {
+      const left = shownTop();
+      const d = await client.get(id);
+      if (!closed.current) show(d, left);
     },
-    [meet],
+    [client, adopt, shownTop],
   );
 
-  const put = useCallback(
-    (d: Draft) => {
-      shown.current += 1;
-      const run = d.run;
-      if (run) meet(run.id);
-      if (run && run.state !== "running") over.current = run.id;
-      const ended = Boolean(run) && run?.id === over.current;
-      setDraft(d);
-      // A draft that left before its run was over here still says it is building. Nothing would end that again, so "Move
-      // to Review" would stay grey (DEC-118): what has landed stays, and the run stays over.
-      setLive((l) => (ended ? withDraftAfterLoss(l, d) : withDraft(l, d)));
-    },
-    [meet],
-  );
-
-  /** Reads the draft and shows it, unless something newer was shown while the read was out: that read can be older (an
-   * S1 answer starts no run, so nothing else would bring its words back). It is asked again, not dropped, because it
-   * may be the one that brings the finished parts; READ_TRIES at most, and never once the screen has closed or a newer
-   * run has started, whose own end reads the draft. */
-  const readDraft = useCallback(
-    async (id: string, show: (d: Draft) => void): Promise<void> => {
-      const run = following.current;
-      reading.current.push(run);
-      try {
-        for (let left = READ_TRIES; left > 0; left -= 1) {
-          const before = shown.current;
-          const d = await client.get(id);
-          if (closed.current || following.current !== run) return;
-          if (shown.current !== before) continue;
-          believe(d.hidden, hidAgain.current);
-          show(d);
-          return;
-        }
-      } finally {
-        reading.current.splice(reading.current.indexOf(run), 1);
-      }
-    },
-    [client],
-  );
-
-  /** The draft as it is now, unless a read of it is already out: that one asks again itself. */
-  const readAgain = useCallback(
-    (id: string) => {
-      if (!reading.current.includes(following.current)) readDraft(id, put).catch(() => undefined);
-    },
-    [put, readDraft],
-  );
-
-  const adopt = useCallback(
-    (d: Draft, runId?: string | null) => {
-      // From before "Hide it": not shown, though the run it starts is followed. What it carries comes with the read.
-      if (fromBeforeHide(d.hidden, hidAgain.current)) {
-        shown.current += 1;
-        if (runId) follow(runId);
-        readAgain(d.id);
-        return;
-      }
-      // From before the newest run this screen has met: not shown at all. It has neither that run's message nor its
-      // building, and would turn "Move to Review" on early, or grey it for a run nothing here follows any more. A reply
-      // that starts a run is never one of these.
-      const known = runs.current;
-      const starts = Boolean(runId) && !known.includes(runId!);
-      const before = d.run?.id !== known.at(-1) && (!d.run || known.includes(d.run.id));
-      if (known.length && !starts && before) {
-        shown.current += 1; // it carries a change the read that is out may not have
-        readAgain(d.id);
-        return;
-      }
-      const late = d.run?.state === "running" && d.run.id === over.current;
-      put(d);
-      if (d.saved_at) {
-        setSavedAt(d.saved_at);
-        setSavedLabel(d.saved_labels?.status ?? null);
-      }
-      if (runId) follow(runId);
-      if (late) readAgain(d.id); // it left before the run was over
-    },
-    [put, follow, readAgain],
-  );
+  // Rule 4: the screen follows any build it shows as running, unless its stream was lost or given up here. Set while
+  // rendering, from what is shown, so no reply and no step has to say it (React's "state from props" pattern).
+  const toFollow = live.running && live.runId !== live.lost ? live.runId : null;
+  if (toFollow && toFollow !== streamRun) setStreamRun(toFollow);
 
   const failed = useCallback((err: unknown) => {
     if (err instanceof DraftError) {
@@ -448,16 +373,17 @@ export function Compose({
   const ensureDraft = useCallback(async (): Promise<string | null> => {
     if (idRef.current) return idRef.current;
     try {
+      const left = shownTop();
       const made = await client.create(createKey.current);
       idRef.current = made.draft.id;
       setDraftId(made.draft.id);
-      adopt(made.draft, made.run_id);
+      adopt(made.draft, left);
       return made.draft.id;
     } catch (err) {
       failed(err);
       return null;
     }
-  }, [client, adopt, failed]);
+  }, [client, adopt, failed, shownTop]);
 
   // ── C-PROMPT.attach (DEC-124, BLD-C214): files in the box belong to the draft. An empty S-04 makes the draft on
   // the first file, in turn with the box's own saves, so a file and the first words never make two drafts. ──────
@@ -476,8 +402,8 @@ export function Compose({
   // ── loading ─────────────────────────────────────────────────────────────────────────────────────────────────
   useEffect(() => {
     let gone = false;
-    const before = shown.current;
     if (givenId) {
+      const left = shownTop();
       client
         .get(givenId, true)
         .then((d) => {
@@ -488,9 +414,7 @@ export function Compose({
             routerRef.current.replace(`/share/${encodeURIComponent(givenId)}/check`);
             return;
           }
-          const show = (now: Draft) => adopt(now, now.run?.state === "running" ? now.run.id : null);
-          if (shown.current === before) show(d);
-          else readDraft(givenId, show).catch(() => undefined); // a queued message went meanwhile (BLD-C260)
+          adopt(d, left); // a running build is followed by rule 4; a queued message that went meanwhile stays
           loadBoxFiles(boxFilesOf(d.files)); // the draft's files, back in the box (C-PROMPT.attach)
           setSave("saved");
           const ageMs = Date.now() - new Date(d.saved_at).getTime();
@@ -529,17 +453,13 @@ export function Compose({
     return () => {
       gone = true;
     };
-  }, [givenId, startNew, client, adopt, readDraft, loadBoxFiles]);
+  }, [givenId, startNew, client, adopt, shownTop, loadBoxFiles]);
 
   // ── the stream: one run at a time, from its start (A-API.draft-stream `?run=`) ───────────────────────────────
   // C-DRAFT-LOADER.failure: a part past 10 × its mean is given up; a stream that is closed, sends the server's
   // `error`, keeps failing to reconnect or ends while parts wait is lost, and every part still out fails. Either way
   // the draft is read again, and again every few seconds while the server is still building, so no slot waits on a
   // stream that will never come (J-RECOVER).
-  const liveRef = useRef(live);
-  useEffect(() => {
-    liveRef.current = live;
-  }, [live]);
   useEffect(() => {
     if (!draftId || !streamRun) return;
     let closed = false; // this effect is gone (a newer run, or the screen)
@@ -551,14 +471,14 @@ export function Compose({
     const opened = Date.now();
 
     const reread = (left: number) => {
-      const show = (d: Draft) => {
-        put(d);
+      const show = (d: Draft, top: number) => {
+        adopt(d, top);
         // S-04's box: the saved message's spans, as the web edge converted them (BLD-C121).
         const first = d.messages.find((m) => m.id === firstMid.current);
         if (first) setBoxSpans(first.spans ?? null);
         if (d.run?.state === "running" && left > 1) poll = setTimeout(() => reread(left - 1), RECOVER_MS);
       };
-      readDraft(draftId, show).catch(() => {
+      read(draftId, show).catch(() => {
         if (!closed && left > 1) poll = setTimeout(() => reread(left - 1), RECOVER_MS);
       });
     };
@@ -570,7 +490,6 @@ export function Compose({
     const lose = () => {
       if (settled || closed) return;
       finish();
-      over.current = streamRun;
       setLive((l) => loseStream(l, Date.now()));
       reread(RECOVER_TRIES);
     };
@@ -595,11 +514,12 @@ export function Compose({
         return;
       }
       errors = 0;
-      setLive((l) => applyEvent(l, { event: name, data } as DraftStreamEvent, Date.now()));
+      // The server's number is on the event's `id:` line (BLD-C261).
+      const n = numberOf(e.lastEventId);
+      setLive((l) => applyEvent(l, { event: name, data } as DraftStreamEvent, Date.now(), n, streamRun));
       if (name === "done") {
         finish();
-        over.current = streamRun;
-        reread(1);
+        reread(1); // it brings each message's receipt
       }
     };
     for (const name of ["run", "hidden", "part", "receipt", "done"] as const)
@@ -627,7 +547,6 @@ export function Compose({
       setLive((cur) => giveUp(cur, now));
       if (!next.running) {
         finish();
-        over.current = streamRun;
         reread(RECOVER_TRIES);
       }
     }, GIVE_UP_TICK_MS);
@@ -636,26 +555,27 @@ export function Compose({
       finish();
       if (poll) clearTimeout(poll);
     };
-  }, [draftId, streamRun, readDraft, put]);
+  }, [draftId, streamRun, read, adopt]);
 
   // ── the outbox: back online, the waiting messages go, in order ───────────────────────────────────────────────
   const flush = useCallback(async () => {
     const id = idRef.current;
     if (!id || !client.outbox(id).length) return;
     setSave("saving");
+    const top = shownTop();
     const { sent, refused } = await client.flush(id);
     const left = client.outbox(id);
     setPending((p) =>
       p.filter((m) => left.some((x) => x.clientId === m.clientId)).map((m) => ({ ...m, queued: true })),
     );
     const last = sent[sent.length - 1];
-    if (last) adopt(last.draft, last.run_id);
+    if (last) adopt(last.draft, top);
     if (refused.length) {
       setBox((b) => [b, ...refused.map((r) => r.message.text)].filter(Boolean).join("\n"));
       setProblem(refused[0]!.error.text);
     }
     setSave(left.length ? "offline" : refused.length ? "changed" : "saved");
-  }, [client, adopt]);
+  }, [client, adopt, shownTop]);
 
   useEffect(() => {
     const offline = () => setSave("offline");
@@ -681,6 +601,7 @@ export function Compose({
         if (!words || text === savedText.current) return;
         setSave("saving");
         try {
+          const left = shownTop();
           let id = idRef.current;
           if (!id) {
             const made = await client.create(createKey.current, text);
@@ -689,16 +610,16 @@ export function Compose({
             setDraftId(id);
             firstMid.current = made.draft.messages[0]?.id ?? null;
             setBoxSpans(made.draft.messages[0]?.spans ?? null);
-            adopt(made.draft, made.run_id);
+            adopt(made.draft, left);
           } else if (firstMid.current) {
             const out = await client.editMessage(id, firstMid.current, text);
             setBoxSpans(out.message?.spans ?? null);
-            adopt(out.draft, out.run_id);
+            adopt(out.draft, left);
           } else {
             const out = await client.addMessage(id, { clientId: newClientId(), text, via: "typed" });
             firstMid.current = out.message?.id ?? null;
             setBoxSpans(out.message?.spans ?? null);
-            adopt(out.draft, out.run_id);
+            adopt(out.draft, left);
           }
           markSaved(text);
           setProblem(null);
@@ -710,7 +631,7 @@ export function Compose({
       chain.current = chain.current.then(run, run);
       return chain.current;
     },
-    [client, adopt, failed, markSaved],
+    [client, adopt, failed, markSaved, shownTop],
   );
 
   // A note waiting after the typed words (BLD-C150) is not part of the first message: only what was typed saves.
@@ -763,6 +684,7 @@ export function Compose({
         if (!id) return;
         setSave("saving");
         try {
+          const left = shownTop();
           const out = await client.addMessage(id, {
             clientId: newClientId(),
             text: words,
@@ -771,7 +693,7 @@ export function Compose({
           });
           firstMid.current = out.message?.id ?? null;
           setBoxSpans(out.message?.spans ?? null);
-          adopt(out.draft, out.run_id);
+          adopt(out.draft, left);
           setSave("saved");
         } catch (err) {
           markSaved(null); // the box's autosave takes the words instead, once it can
@@ -781,7 +703,7 @@ export function Compose({
       };
       chain.current = chain.current.then(run, run);
     },
-    [box, voiceNotes, conversation, client, adopt, failed, ensureDraft, markSaved],
+    [box, voiceNotes, conversation, client, adopt, failed, ensureDraft, markSaved, shownTop],
   );
 
   const handled = useRef<VoiceCaptureState | null>(null);
@@ -917,8 +839,9 @@ export function Compose({
       for (let i = 0; i < spoken.length; i += 1) {
         setSave("saving");
         try {
+          const left = shownTop();
           const sent = await client.addMessage(id, spoken[i]!);
-          adopt(sent.draft, sent.run_id);
+          adopt(sent.draft, left);
           setSave("saved");
         } catch (err) {
           // The notes that did not go stay in the box, each with its stream; the ones that went are not sent twice.
@@ -947,9 +870,10 @@ export function Compose({
     for (let i = 0; i < out.length; i += 1) {
       const m = out[i]!;
       try {
+        const left = shownTop();
         const sent = await client.addMessage(id, m);
         setPending((p) => p.filter((x) => x.clientId !== m.clientId));
-        adopt(sent.draft, sent.run_id);
+        adopt(sent.draft, left);
       } catch (err) {
         const rest = out.slice(i);
         if (
@@ -990,14 +914,15 @@ export function Compose({
     phone,
     screen,
     settleBoxFiles,
+    shownTop,
   ]);
 
   // ── Team up from a similar idea (C-PREVIEW → lane F's C-SHEET-TEAMUP; J-SIMILAR/3–5) ───────────────────────
   const [waiting, setWaiting] = useState<Record<string, string>>({});
   const refresh = useCallback(() => {
     const id = idRef.current;
-    if (id) readDraft(id, adopt).catch(() => undefined);
-  }, [readDraft, adopt]);
+    if (id) read(id).catch(() => undefined);
+  }, [read]);
   const teamUp = useTeamUpSheet({
     onSent: (sent) => {
       setWaiting((w) => ({ ...w, [sent.ideaId]: sent.after?.line ?? "" }));
@@ -1034,14 +959,15 @@ export function Compose({
     if (interviewOn || !id || ivAsked.current.finish) return;
     if (!place.started || place.ended || !Object.values(place.done).includes("answered")) return;
     ivAsked.current.finish = true;
+    const left = shownTop();
     client.interview(id, { action: "finish" }).then(
       (out) => {
         setPlace(out.interview);
-        if (out.draft) adopt(out.draft, out.run_id);
+        if (out.draft) adopt(out.draft, left);
       },
       () => undefined,
     );
-  }, [interviewOn, draft?.id, place, client, adopt]);
+  }, [interviewOn, draft?.id, place, client, adopt, shownTop]);
 
   const ivStep = useCallback(
     async (step: InterviewStep): Promise<InterviewResponse | null> => {
@@ -1050,11 +976,11 @@ export function Compose({
       setIvBusy(true);
       setIvError(null);
       try {
+        const left = shownTop();
         const out = await client.interview(id, step);
         setIvMoved(true);
         setPlace(out.interview);
-        if (out.draft) adopt(out.draft, out.run_id);
-        else if (out.run_id) follow(out.run_id);
+        if (out.draft) adopt(out.draft, left); // it always sends the draft with a build: rule 4 follows it
         if (out.interview.ended) requestAnimationFrame(() => boxRef.current?.focus());
         return out;
       } catch (err) {
@@ -1066,7 +992,7 @@ export function Compose({
         setIvBusy(false);
       }
     },
-    [client, adopt, follow],
+    [client, adopt, shownTop],
   );
   /** "Move to Review" while questions wait: the draft is built with what was answered, then on to Check it. It goes
    * only once the server says the questions are over; if that fails, the person stays, with the failure's words under
@@ -1164,26 +1090,24 @@ export function Compose({
     ? {
         show: async (hid: string, reason: ShowReason) => {
           const d = await client.showHidden(draftId, hid, reason);
-          shown.current += 1;
-          hidAgain.current.delete(hid);
-          setLive((l) => ({ ...l, hidden: l.hidden.map((x) => (x.id === d.id ? d : x)) }));
+          setLive((l) => withDetail(l, d)); // with its own number (BLD-C261)
           // The server put the value back in its line, which may be the title or a part (BLD-C268).
-          readAgain(draftId);
+          read(draftId).catch(() => undefined);
         },
         hide: async (hid: string) => {
           const d = await client.hideHidden(draftId, hid);
-          shown.current += 1;
-          hidAgain.current.add(hid);
-          setLive((l) => ({ ...l, hidden: l.hidden.map((x) => (x.id === d.id ? d : x)) }));
-          // The server hid the value in the title, the parts and their other places too (BLD-C264).
-          readAgain(draftId);
+          setLive((l) => withDetail(l, d));
+          // The server hid the value in the title, the parts and their other places too (BLD-C264). A reply or an
+          // update that left before it is older than that read, so it never shows the value again (case 12).
+          read(draftId).catch(() => undefined);
         },
       }
     : null;
   const changePart = draftId
     ? async (part: Parameters<DraftClient["setPart"]>[1], value: unknown) => {
+        const left = shownTop();
         const out = await client.setPart(draftId, part, { value });
-        adopt(out.draft, out.run_id);
+        adopt(out.draft, left);
       }
     : undefined;
   const boxIsSaved = boxTyped === savedBox;
@@ -1401,10 +1325,11 @@ export function Compose({
               onClick={() => {
                 const id = idRef.current;
                 if (!id) return;
+                const left = shownTop();
                 client
                   .get(id, true)
                   .then((d) => {
-                    adopt(d, d.run?.state === "running" ? d.run.id : null); // followed here too (BLD-C260)
+                    adopt(d, left); // a build it shows as running is followed (rule 4)
                     setElsewhere(null);
                     setSave(savedText.current === boxTyped ? "saved" : "changed");
                     setNetTick((n) => n + 1); // S-04's box saves again now that this device is the editor
@@ -1465,8 +1390,9 @@ export function Compose({
                       quote={quote}
                       onEdit={async (text) => {
                         if (!draftId) return;
+                        const left = shownTop();
                         const out = await client.editMessage(draftId, m.id, text);
-                        adopt(out.draft, out.run_id);
+                        adopt(out.draft, left);
                       }}
                       last={i === messages.length - 1 && pending.length === 0}
                       receipt={

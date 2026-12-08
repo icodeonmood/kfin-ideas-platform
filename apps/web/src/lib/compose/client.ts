@@ -12,10 +12,10 @@ import {
   IDEMPOTENCY_HEADER,
   type AddMessageResponse,
   type CreateDraftResponse,
+  type DetailReply,
   type Draft,
   type DraftListItem,
   type DraftPartKey,
-  type HiddenDetail,
   type Message,
   type MessageVia,
   type PartResponse,
@@ -395,14 +395,14 @@ export class DraftClient {
   }
 
   /** C-HIDDEN "Show it" with one of the three reasons, and "Hide it" (A-API.drafts, L-HIDE.rules/6). */
-  showHidden(draftId: string, hid: string, reason: ShowReason): Promise<HiddenDetail> {
+  showHidden(draftId: string, hid: string, reason: ShowReason): Promise<DetailReply> {
     return this.once(`/api/drafts/${encodeURIComponent(draftId)}/hidden/${encodeURIComponent(hid)}/show`, {
       method: "POST",
       body: JSON.stringify({ reason }),
     });
   }
 
-  hideHidden(draftId: string, hid: string): Promise<HiddenDetail> {
+  hideHidden(draftId: string, hid: string): Promise<DetailReply> {
     return this.once(`/api/drafts/${encodeURIComponent(draftId)}/hidden/${encodeURIComponent(hid)}/hide`, {
       method: "POST",
       body: JSON.stringify({}),

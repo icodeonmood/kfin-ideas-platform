@@ -78,13 +78,36 @@ const part = (
   data: { key, state, value, took_ms: 400 },
 });
 
+/** The draft reply that says `id` is building `keys`, as the screen has it before the build's stream: only a draft says
+ * which build is newest and which parts it builds; the stream's `run` sets the loader and touches no part (BLD-C261). */
+function startedBy(
+  id: string,
+  keys: readonly DraftPartKey[] = MEANS.map((m) => m.key),
+  from: Live = fromDraft(null),
+): Live {
+  const parts = { ...from.parts };
+  for (const k of keys) {
+    parts[k] = { ...parts[k], state: "updating" } as never;
+    if (k === "title") parts.summary = { ...parts.summary, state: "updating" };
+  }
+  const d = {
+    parts,
+    hidden: from.hidden,
+    ready: false,
+    run: { id, state: "running" },
+    receipt: [],
+    suggestions: [],
+  };
+  return withDraft(from, d as unknown as Draft);
+}
+
 /** One run from its `run` event: each part lands with `values[key]` (null: the words do not support it), then done. */
 function runOf(
   values: Partial<Record<DraftPartKey, unknown>>,
   { done = true, ready = false, start = fromDraft(null), id = "run-1", keys = MEANS.map((m) => m.key) } = {},
 ): Live {
   let live = applyEvent(
-    start,
+    startedBy(id, keys, start),
     { event: "run", data: { run_id: id, parts: MEANS.filter((m) => keys.includes(m.key)) } },
     0,
   );
@@ -186,7 +209,7 @@ describe("C-DRAFT-LOADER.maths/7, L-DRAFT.parts/1: a part the words do not suppo
 
   it("C-DRAFT-LOADER.failure/1 a failed part counts as in: the all-in line plays", () => {
     // One part errors (`failed` from the stream), the other five fill.
-    let live = applyEvent(fromDraft(null), { event: "run", data: { run_id: "run-1", parts: MEANS } }, 0);
+    let live = applyEvent(startedBy("run-1"), { event: "run", data: { run_id: "run-1", parts: MEANS } }, 0);
     for (const m of MEANS)
       live = applyEvent(
         live,
@@ -202,7 +225,7 @@ describe("C-DRAFT-LOADER.maths/7, L-DRAFT.parts/1: a part the words do not suppo
   });
 
   it("C-DRAFT-LOADER.failure/1 a part given up past 10 × its mean counts as in", () => {
-    let live = applyEvent(fromDraft(null), { event: "run", data: { run_id: "run-1", parts: MEANS } }, 0);
+    let live = applyEvent(startedBy("run-1"), { event: "run", data: { run_id: "run-1", parts: MEANS } }, 0);
     for (const m of MEANS) if (m.key !== "area") live = applyEvent(live, part(m.key, FILLED[m.key]), 200);
     live = giveUp(live, 7001); // area: 10 × 700
     expect(live.parts.area.state).toBe("failed");
@@ -332,7 +355,7 @@ describe("C-DRAFT-LOADER.maths with parts waiting for words (BLD-C157)", () => {
   });
 
   it("maths/4 failure/1 a part past 10 × its mean while the run builds: under 97% and no all-in line until the page marks it failed", () => {
-    let live = applyEvent(fromDraft(null), { event: "run", data: { run_id: "run-1", parts: MEANS } }, 0);
+    let live = applyEvent(startedBy("run-1"), { event: "run", data: { run_id: "run-1", parts: MEANS } }, 0);
     for (const m of MEANS) if (m.key !== "area") live = applyEvent(live, part(m.key, FILLED[m.key]), 200);
     for (let t = 0; t <= 9000; t += 250) {
       expect(barValue(live.loader!, t)).toBeLessThanOrEqual(0.97);

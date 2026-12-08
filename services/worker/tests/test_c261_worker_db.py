@@ -143,14 +143,16 @@ def test_bld_c261_a_draft_is_never_read_inside_an_open_transaction(drafting: Any
 def test_bld_c261_a_new_build_takes_over_the_parts_an_older_build_has_not_finished(
     drafting: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Case 7: two messages close together. The second build owns everything still building, so one build fills
-    every slot, and the first asks the model for nothing."""
+    """Case 7: a second build plans only the title ("Suggest again", or a message that changes only it) while the
+    first still builds the rest. The second owns everything still building, so one build fills every slot, and the
+    first asks the model for nothing. On main, How often stays the first build's."""
     db, owner = drafting
     idea, first = store.create(db, owner, LAPTOP, text=WORDS)
     assert first
     building = {k for k, r in _rows(db, idea).items() if r["state"] == "updating"}
     assert {"title", "often"} <= building
-    _, second = store.add_message(db, owner, idea, LAPTOP, text=MORE)
+    with db.transaction():
+        second = runs.begin(db, idea, trigger="unpin", only=["title"])
     assert second
     now = _rows(db, idea)
     still = {k for k, r in now.items() if r["state"] == "updating"}
