@@ -264,6 +264,45 @@ def test_bld_c261_a_build_whose_parts_never_answer_still_says_it_could_not_build
     assert COULDNT in receipt
 
 
+def test_bld_c261_a_build_that_built_a_part_the_person_then_changed_does_not_say_it_could_not_build_the_draft(
+    drafting: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane A's N1: the build wrote How often, the person then set their own, and every other part failed. It did
+    build a part, so its receipt does not say it could not build the draft (as on main)."""
+    db, owner = drafting
+    idea, first = store.create(db, owner, LAPTOP, text=WORDS)
+    assert first
+    with db.transaction():
+        run_id = runs.begin(db, idea, trigger="unpin", only=["title", "often", "who"])
+    assert run_id
+
+    class _Answer:
+        dropped: tuple[str, ...] = ()
+
+        def __init__(self, data: dict[str, Any]) -> None:
+            self.data = data
+
+    def only_often(_agent: str, inputs: dict[str, Any], *_a: Any, **_k: Any) -> Any:
+        if inputs.get("part") == "often":
+            return _Answer({"often": "again and again", "evidence": ["again and again"]})
+        raise AgentFailed("timeout")
+
+    real_finish = runs.finish
+
+    def theirs_first(conn: Any, rid: str, *, before: Any) -> None:
+        store.set_part(db, owner, idea, "often", LAPTOP, {"value": "About 20 times a week"})
+        real_finish(conn, rid, before=before)
+
+    monkeypatch.setattr(runs, "run_agent", only_often)
+    monkeypatch.setattr(runs, "finish", theirs_first)
+    runs.execute(run_id)
+    rows = _rows(db, idea)
+    assert rows["often"]["state"] == "pinned"
+    assert rows["title"]["state"] == "failed"
+    receipt = db.execute("SELECT receipt FROM draft_runs WHERE id = %s", (run_id,)).fetchone()["receipt"]
+    assert COULDNT not in receipt
+
+
 # ---- case 11: the half that is being built ------------------------------------------------------------------------
 
 
