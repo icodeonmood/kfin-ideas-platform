@@ -86,6 +86,7 @@ import {
   withDetail,
   withDraft,
   type Live,
+  type SlotKey,
 } from "@/lib/compose/live";
 import {
   NO_INTERVIEW,
@@ -326,8 +327,9 @@ export function Compose({
   /** The highest number shown here, taken as a request leaves: its reply cannot honestly come back lower. */
   const shownTop = useCallback(() => liveRef.current.at.top, []);
 
-  const adopt = useCallback((d: Draft, left?: number) => {
-    setLive((l) => withDraft(l, d, left));
+  /** `own`: the part this draft answers the person's change of; it shows even under a "Hide it" (case 5). */
+  const adopt = useCallback((d: Draft, left?: number, own?: SlotKey) => {
+    setLive((l) => withDraft(l, d, left, own));
   }, []);
 
   /** Reads the draft, once, and shows it. */
@@ -1097,8 +1099,8 @@ export function Compose({
         hide: async (hid: string) => {
           const d = await client.hideHidden(draftId, hid);
           setLive((l) => withDetail(l, d));
-          // The server hid the value in the title, the parts and their other places too (BLD-C264). A reply or an
-          // update that left before it is older than that read, so it never shows the value again (case 12).
+          // The server hid the value in the title, the parts and their other places too (BLD-C264). Nothing that left
+          // before it goes on screen, whether it lands before this read or after (`withDetail`, case 12).
           read(draftId).catch(() => undefined);
         },
       }
@@ -1107,7 +1109,7 @@ export function Compose({
     ? async (part: Parameters<DraftClient["setPart"]>[1], value: unknown) => {
         const left = shownTop();
         const out = await client.setPart(draftId, part, { value });
-        adopt(out.draft, left);
+        adopt(out.draft, left, part);
       }
     : undefined;
   const boxIsSaved = boxTyped === savedBox;

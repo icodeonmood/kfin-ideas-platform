@@ -330,6 +330,17 @@ async function release() {
   await settle();
 }
 
+/** Only the held replies of this kind land now, oldest first; the others stay held. */
+async function releaseOnly(kind: Kind) {
+  holding.delete(kind);
+  const landing = held.filter((h) => h.kind === kind);
+  held = held.filter((h) => h.kind !== kind);
+  await act(async () => {
+    for (const h of landing) h.go();
+  });
+  await settle();
+}
+
 /** The stream this screen follows for `run`, if it opened one. */
 const streamOf = (run: string) => FakeStream.all.findLast((s) => s.url.includes(`run=${run}`));
 
@@ -619,6 +630,58 @@ describe("S-04B BLD-C261: the newest draft wins, piece by piece (red first)", ()
     await emit("r-1", "part", late.data, late.id);
     expect(titleText()).not.toContain("Kiran Rao");
     expect(titleText()).toContain(HIDDEN);
+  });
+
+  it("case 12, before the read: a part's update that left before Hide it and lands before the read that follows it does not show the value", async () => {
+    const SHOWN = "Refunds for Kiran Rao are late";
+    const HIDDEN = "Refunds for Name ••••ao are late";
+    server.draft = {
+      ...building(),
+      hidden: [{ id: "h-1", kind: "name", masked: "Name ••••ao", state: "shown", reason: "made_up_example" }],
+    };
+    onHide = (how) => {
+      if (how !== "hide") return;
+      const p = server.draft.parts;
+      server.draft = { ...server.draft, parts: { ...p, title: { state: "filled", value: HIDDEN } } };
+    };
+    await mount();
+    await emit("r-1", "run", { run_id: "r-1", parts: [{ key: "title", mean_ms: 60_000 }] });
+    land("title", { title: SHOWN, summary: SUMMARY });
+    const late = { data: partEvent("title"), id: server.n }; // on its way when the person presses Hide it
+    hold("read");
+    act(() => (host.querySelector(".hidb") as HTMLButtonElement).click());
+    await act(async () => button("Hide it")!.click());
+    await settle();
+    await emit("r-1", "part", late.data, late.id);
+    expect(titleText()).not.toContain("Kiran Rao");
+    expect(titleGrey()).toBe(true); // still being built here, not "Waiting for your words"
+    await release();
+    expect(titleText()).toContain(HIDDEN);
+  });
+
+  it("case 12, a reply: a change's reply that left before Hide it and lands before the read that follows it shows nothing older than Hide it", async () => {
+    const SHOWN = "Each time Kiran Rao calls";
+    const HIDDEN = "Each time Name ••••ao calls";
+    server.draft = built({
+      hidden: [{ id: "h-1", kind: "name", masked: "Name ••••ao", state: "shown", reason: "made_up_example" }],
+    });
+    onHide = (how) => {
+      if (how !== "hide") return;
+      const p = server.draft.parts;
+      server.draft = { ...server.draft, parts: { ...p, often: { state: "filled", value: HIDDEN } } };
+    };
+    await mount();
+    change({ parts: { ...server.draft.parts, often: { state: "filled", value: SHOWN } } }); // not read here yet
+    hold("part", "read");
+    await changePart("Area", "Operations"); // its reply takes How often with the name, and waits
+    act(() => (host.querySelector(".hidb") as HTMLButtonElement).click());
+    await act(async () => button("Hide it")!.click());
+    await settle();
+    await releaseOnly("part");
+    expect(rowText("How often")).not.toContain("Kiran Rao");
+    await release();
+    expect(rowText("How often")).toContain(HIDDEN);
+    expect(rowText("Area")).toContain("Operations");
   });
 
   it("a part given up while its build goes on stays given up when a draft reply says it is still building", async () => {

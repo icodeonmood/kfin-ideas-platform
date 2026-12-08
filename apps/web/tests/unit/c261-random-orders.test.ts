@@ -8,14 +8,18 @@
  * `done`. Replies land in any order; a stream's events land in their own order, and a stream the screen stops
  * following says nothing more.
  *
+ * The person also presses "Hide it" or "Show it" on a name in the words, as the screen shows it; the server hides or
+ * shows it in every row at once, and the screen reads the draft once after the reply, as Tell it does.
+ *
  * On the way: once the reply to the person's own change has landed, the part shows as theirs ("Your call", never
- * grey) until a newer change of theirs. At the end: every part's state and value, the receipt, and nothing building.
- * Synthetic words only.
+ * grey) until a newer change of theirs; and once a "Hide it" reply has landed, no part takes the name from anything
+ * read before it (BLD-C264's rule, case 12). At the end: every part's state and value, the receipt, the name's state,
+ * and nothing building. Synthetic words only.
  */
 import { describe, expect, it } from "vitest";
 
-import { applyEvent, fromDraft, withDraft, type Live, type SlotKey } from "@/lib/compose/live";
-import type { Draft, DraftStreamEvent } from "@/lib/contracts";
+import { applyEvent, fromDraft, withDetail, withDraft, type Live, type SlotKey } from "@/lib/compose/live";
+import type { DetailReply, Draft, DraftStreamEvent } from "@/lib/contracts";
 
 type Row = "title" | "often" | "area";
 type Half = "title" | "summary";
@@ -23,6 +27,9 @@ const ROWS: Row[] = ["title", "often", "area"];
 const SLOTS: SlotKey[] = ["title", "summary", "often", "area"];
 const SEEDS = 300;
 const STEPS = 40;
+/** A made-up name in the words: as shown, and as hidden. */
+const NAME = "~Kiran Rao";
+const MASK = "~Name ••••ao";
 
 function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -62,10 +69,18 @@ interface Change {
 class Server {
   n = 500;
   builds: Build[] = [];
+  /** The name is shown in the words; "Hide it" hides it in every row (BLD-C264). */
+  shown = true;
   rows: Record<Row, ServerRow> = {
-    title: { state: "filled", value: "title@r-0", summary: "summary@r-0", pinned: new Set(), run: null },
-    often: { state: "filled", value: "often@r-0", summary: "", pinned: new Set(), run: null },
-    area: { state: "filled", value: "area@r-0", summary: "", pinned: new Set(), run: null },
+    title: {
+      state: "filled",
+      value: `title@r-0${NAME}`,
+      summary: `summary@r-0${NAME}`,
+      pinned: new Set(),
+      run: null,
+    },
+    often: { state: "filled", value: `often@r-0${NAME}`, summary: "", pinned: new Set(), run: null },
+    area: { state: "filled", value: `area@r-0${NAME}`, summary: "", pinned: new Set(), run: null },
   };
   /** Events go to the stream of the build the screen follows. */
   constructor(private readonly onEvent: (build: string, e: Ev) => void) {}
@@ -94,12 +109,38 @@ class Server {
       area: { state: this.rows.area.state, value: this.rows.area.value },
     };
   }
+  detail() {
+    return {
+      id: "h-1",
+      kind: "name",
+      masked: "Name ••••ao",
+      state: this.shown ? "shown" : "hidden",
+    } as const;
+  }
+  /** "Hide it" or "Show it" (`hide/desk.py`): every row at once; pressed again, nothing changes. The reply carries the
+   * number read after the change (`hide/api.py`). */
+  press(hide: boolean): DetailReply {
+    if (hide === this.shown) {
+      this.n += 1;
+      this.shown = !hide;
+      const [from, to] = hide ? [NAME, MASK] : [MASK, NAME];
+      for (const r of Object.values(this.rows)) {
+        r.value = r.value.replace(from, to);
+        r.summary = r.summary.replace(from, to);
+      }
+    }
+    return { ...this.detail(), as_of: this.n };
+  }
+  /** The words a build writes: with the name as it is now. */
+  private words(k: string, b: Build): string {
+    return `${k}@${b.id}${this.shown ? NAME : MASK}`;
+  }
   draft(): Draft {
     const b = this.builds.at(-1);
     return {
       id: "d-1",
       parts: this.wire(),
-      hidden: [],
+      hidden: [this.detail()],
       receipt: this.receipt(),
       suggestions: [],
       ready: !b || b.done,
@@ -150,9 +191,9 @@ class Server {
     this.n += 1;
     const r = this.rows[k];
     if (k === "title") {
-      if (!r.pinned.has("title")) r.value = `title@${b.id}`;
-      if (!r.pinned.has("summary")) r.summary = `summary@${b.id}`;
-    } else r.value = `${k}@${b.id}`;
+      if (!r.pinned.has("title")) r.value = this.words("title", b);
+      if (!r.pinned.has("summary")) r.summary = this.words("summary", b);
+    } else r.value = this.words(k, b);
     r.state = "filled";
     b.wrote.push(k);
     this.onEvent(b.id, this.partEvent(k));
@@ -208,10 +249,12 @@ function play(seed: number): string[] {
   const server = new Server((build, e) => {
     if (build === following) queue.push(e);
   });
-  const replies: { d: Draft; left: number; change?: Change }[] = [];
+  const replies: ({ d: Draft; left: number; change?: Change } | { detail: DetailReply })[] = [];
   const changes: Change[] = [];
   let live: Live = withDraft(fromDraft(null), server.draft());
   let clock = 0;
+  /** The number of the newest "Hide it" reply this screen has taken. */
+  let hidAt = -1;
 
   const ask = (change?: Change) => replies.push({ d: server.draft(), left: live.at.top, change });
   const follow = () => {
@@ -234,16 +277,33 @@ function play(seed: number): string[] {
         wrong.push(`seed ${seed}, ${step}: own ${slot} shows ${p.state} "${String(p.value)}"`);
     }
   };
+  /** A part that takes the name from something read before a "Hide it" this screen has already taken. */
+  const nameBack = (step: string, before: Live, read: number | undefined) => {
+    for (const slot of SLOTS) {
+      const v = String(live.parts[slot].value);
+      if (v !== String(before.parts[slot].value) && v.includes(NAME) && read !== undefined && read < hidAt)
+        wrong.push(`seed ${seed}, ${step}: ${slot} took the name from ${read}, after Hide it at ${hidAt}`);
+    }
+  };
   const deliver = (step: string): boolean => {
     const canEvent = queue.length > 0;
     if (!replies.length && !canEvent) return false;
+    const before = live;
     if (replies.length && (!canEvent || random() < 0.5)) {
       const [r] = replies.splice(Math.floor(random() * replies.length), 1);
-      live = withDraft(live, r!.d, r!.left);
-      if (r!.change) r!.change.landed = true;
+      if ("detail" in r!) {
+        live = withDetail(live, r.detail);
+        if (r.detail.state === "hidden") hidAt = Math.max(hidAt, r.detail.as_of!);
+        ask(); // the one read after Show it or Hide it
+      } else {
+        live = withDraft(live, r!.d, r!.left, r!.change?.slot);
+        if (r!.change) r!.change.landed = true;
+        nameBack(step, before, r!.d.as_of);
+      }
     } else {
       const e = queue.shift()!;
       live = applyEvent(live, e.ev, (clock += 100), e.n, following!);
+      nameBack(step, before, e.n);
       if (e.ev.event === "done") {
         queue = []; // the stream closes
         ask(); // the one read after done
@@ -270,6 +330,9 @@ function play(seed: number): string[] {
       ask(change);
     } else if (roll < 0.28) {
       ask(); // a read: Team up, Continue that draft
+    } else if (roll < 0.34) {
+      const h = live.hidden.find((x) => x.id === "h-1");
+      replies.push({ detail: server.press(h?.state === "shown") }); // "Hide it" on a shown name, else "Show it"
     } else if (roll < 0.5 && server.landable().length) {
       server.land(...pick(server.landable()));
     } else if (roll < 0.62 && server.finishable().length) {
@@ -299,6 +362,9 @@ function play(seed: number): string[] {
       );
   }
   if (live.running) wrong.push(`seed ${seed}, at the end: still building ${live.runId}`);
+  const name = live.hidden.find((x) => x.id === "h-1")?.state;
+  if (name !== server.detail().state)
+    wrong.push(`seed ${seed}, at the end: the name shows ${name}, the server has ${server.detail().state}`);
   if (JSON.stringify(live.receipt) !== JSON.stringify(server.receipt()))
     wrong.push(
       `seed ${seed}, at the end: receipt ${JSON.stringify(live.receipt)}, the server has ${JSON.stringify(server.receipt())}`,

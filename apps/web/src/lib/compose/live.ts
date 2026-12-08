@@ -39,6 +39,9 @@ export interface Numbers {
   receipt: number;
   /** The highest number shown here. A request that left after it cannot honestly come back lower (a new Postgres). */
   top: number;
+  /** The number of the last "Hide it": nothing read before it goes on screen, since its words, receipt and details
+   * can still hold the value; only the part the person changed, in the reply to that change (case 5, case 12). */
+  floor: number;
 }
 
 export interface Live {
@@ -97,7 +100,7 @@ function blank(): Live {
     suggestions: [],
     ready: false,
     hidden: [],
-    at: { draft: NONE, parts: {}, hidden: {}, receipt: NONE, top: NONE },
+    at: { draft: NONE, parts: {}, hidden: {}, receipt: NONE, top: NONE, floor: NONE },
     ended: [],
     lost: null,
     gaveUp: null,
@@ -135,10 +138,11 @@ export function fromDraft(d: Draft | null): Live {
  * A reply older than the whole draft on screen loses on every piece (each piece is at least that new), so it is dropped
  * and nothing is read again: what it carried is already in the newer one.
  */
-export function withDraft(live: Live, d: Draft, left?: number): Live {
+export function withDraft(live: Live, d: Draft, left?: number, own?: SlotKey): Live {
   const n = numberOf(d.as_of);
-  if (n !== undefined && left !== undefined && n < left) return withDraft(restarted(live), d);
+  if (n !== undefined && left !== undefined && n < left) return withDraft(restarted(live), d, undefined, own);
   if (n !== undefined && n < live.at.draft) return live;
+  if (n !== undefined && n < live.at.floor) return ownOnly(live, d, n, own);
 
   const run = d.run ?? null;
   const ended =
@@ -198,29 +202,54 @@ export function withDraft(live: Live, d: Draft, left?: number): Live {
       hidden: hiddenAt,
       receipt: receiptWins && n !== undefined ? n : live.at.receipt,
       top: Math.max(live.at.top, n ?? NONE),
+      floor: live.at.floor,
     },
     ended,
     gaveUp,
   };
 }
 
-/** The numbers started again (a new Postgres): every piece takes the next reply as it is. Builds stay as they were. */
-function restarted(live: Live): Live {
-  return { ...live, at: { draft: NONE, parts: {}, hidden: {}, receipt: NONE, top: NONE } };
+/** A draft read before the last "Hide it" (`at.floor`): its words can still hold the value, so it goes on screen only
+ * for the part the person changed, when it is the reply to that change and nothing newer of that part is shown
+ * (case 5). The read after "Hide it" brings the rest. */
+function ownOnly(live: Live, d: Draft, n: number, own?: SlotKey): Live {
+  const p = own && d.parts ? d.parts[own] : undefined;
+  if (!own || !p || !wins(n, live.at.parts[own])) return live;
+  const parts = { ...live.parts, [own]: p };
+  const row = rowOf(own);
+  return {
+    ...live,
+    parts,
+    updating: building(parts, row) ? live.updating : live.updating.filter((k) => k !== row),
+    at: { ...live.at, parts: { ...live.at.parts, [own]: n }, top: Math.max(live.at.top, n) },
+  };
 }
 
-/** The reply to "Show it" or "Hide it": the detail and the number read with it. It changes that detail only. */
+/** The numbers started again (a new Postgres): every piece takes the next reply as it is. Builds stay as they were. */
+function restarted(live: Live): Live {
+  return { ...live, at: { draft: NONE, parts: {}, hidden: {}, receipt: NONE, top: NONE, floor: NONE } };
+}
+
+/** The reply to "Show it" or "Hide it": the detail and the number read with it. It changes that detail only. After
+ * "Hide it" its number is the floor (`at.floor`): the server hid the value in the words, the receipt and the other
+ * places at that number, and an older reply or update can still hold it, so none goes on screen but the person's own
+ * change in its reply (BLD-C264's rule, by number; case 12 both ways; case 5). The read that follows brings the rest. */
 export function withDetail(live: Live, reply: DetailReply): Live {
   const { as_of, ...detail } = reply;
   const n = numberOf(as_of);
-  if (!wins(n, live.at.hidden[detail.id]) || !live.hidden.some((h) => h.id === detail.id)) return live;
+  const top = Math.max(live.at.top, n ?? NONE);
+  // The server hid it at `n`, even when this screen already has newer word of the detail itself.
+  const floor = n !== undefined && detail.state === "hidden" ? Math.max(live.at.floor, n) : live.at.floor;
+  if (!wins(n, live.at.hidden[detail.id]) || !live.hidden.some((h) => h.id === detail.id))
+    return { ...live, at: { ...live.at, top, floor } };
   return {
     ...live,
     hidden: live.hidden.map((h) => (h.id === detail.id ? detail : h)),
     at: {
       ...live.at,
       hidden: n === undefined ? live.at.hidden : { ...live.at.hidden, [detail.id]: n },
-      top: Math.max(live.at.top, n ?? NONE),
+      top,
+      floor,
     },
   };
 }
@@ -229,6 +258,8 @@ export function withDetail(live: Live, reply: DetailReply): Live {
  * the build whose stream sent it. */
 export function applyEvent(live: Live, e: DraftStreamEvent, now: number, n?: number, run?: string): Live {
   const top = Math.max(live.at.top, n ?? NONE);
+  /** Sent before the last "Hide it": its words or details can still hold the value (case 12, before the read). */
+  const beforeHide = n !== undefined && n < live.at.floor;
   switch (e.event) {
     case "run": {
       // The browser's own reconnect replays `?run=` from its start: the run already followed keeps its clock and
@@ -251,7 +282,7 @@ export function applyEvent(live: Live, e: DraftStreamEvent, now: number, n?: num
       const hidden = [...live.hidden];
       const hiddenAt = { ...live.at.hidden };
       for (const h of e.data.details ?? []) {
-        if (!wins(n, hiddenAt[h.id])) continue;
+        if (beforeHide || !wins(n, hiddenAt[h.id])) continue;
         const i = hidden.findIndex((x) => x.id === h.id);
         if (i >= 0) hidden[i] = h;
         else hidden.push(h);
@@ -264,9 +295,11 @@ export function applyEvent(live: Live, e: DraftStreamEvent, now: number, n?: num
       const parts = { ...live.parts };
       const partsAt = { ...live.at.parts };
       const extra = { ...(why ? { why } : {}), ...(source_quote ? { source_quote } : {}) };
+      let took = false;
       const take = (k: SlotKey, p: Part<unknown>) => {
-        if (!wins(n, partsAt[k])) return;
+        if (beforeHide || !wins(n, partsAt[k])) return;
         parts[k] = p as never;
+        took = true;
         if (n !== undefined) partsAt[k] = n;
       };
       if (key === "title") {
@@ -308,13 +341,15 @@ export function applyEvent(live: Live, e: DraftStreamEvent, now: number, n?: num
         ...live,
         parts,
         loader,
-        updating: live.updating.filter((k) => k !== key),
+        // An update older than what is shown leaves the row as it is: still being built if it was, and not "Waiting
+        // for your words" (case 12, before the read).
+        updating: took ? live.updating.filter((k) => k !== key) : live.updating,
         gaveUp,
         at: { ...live.at, parts: partsAt, top },
       };
     }
     case "receipt":
-      if (!wins(n, live.at.receipt)) return { ...live, at: { ...live.at, top } };
+      if (beforeHide || !wins(n, live.at.receipt)) return { ...live, at: { ...live.at, top } };
       return {
         ...live,
         receipt: e.data.lines ?? [],

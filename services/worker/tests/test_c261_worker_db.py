@@ -334,9 +334,15 @@ def test_bld_c261_show_it_and_hide_it_reply_with_the_number(
     )
     assert shown.status_code == 200
     assert shown.json()["state"] == "shown" and shown.json()["as_of"] > read
+    # The reply's shape is as before, with the number besides (lane B's nit (a)).
+    assert set(shown.json()) - {"as_of"} == {"id", "kind", "masked", "state", "reason", "shown_at"}
     hidden = client.post(f"/internal/hide/{idea}/details/{hid}/hide", json={"by": owner.user_id})
     assert hidden.status_code == 200
     assert hidden.json()["state"] == "hidden" and hidden.json()["as_of"] > shown.json()["as_of"]
     after = store.view(db, owner, idea, LAPTOP)
     assert after["as_of"] >= hidden.json()["as_of"]
     assert {d["id"]: d["state"] for d in after["hidden"]}[hid] == "hidden"
+    # Besides the number, the reply is the detail as a draft read shows it (lane B's nit (a)).
+    assert {k: v for k, v in hidden.json().items() if k != "as_of"} == next(
+        d for d in after["hidden"] if d["id"] == hid
+    )
