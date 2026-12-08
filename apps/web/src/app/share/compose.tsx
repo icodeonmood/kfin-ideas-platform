@@ -478,7 +478,9 @@ export function Compose({
         // S-04's box: the saved message's spans, as the web edge converted them (BLD-C121).
         const first = d.messages.find((m) => m.id === firstMid.current);
         if (first) setBoxSpans(first.spans ?? null);
-        if (d.run?.state === "running" && left > 1) poll = setTimeout(() => reread(left - 1), RECOVER_MS);
+        // Once this effect is gone, nothing clears a new timer: the newer build's own effect reads (lane A's F2).
+        if (!closed && d.run?.state === "running" && left > 1)
+          poll = setTimeout(() => reread(left - 1), RECOVER_MS);
       };
       read(draftId, show).catch(() => {
         if (!closed && left > 1) poll = setTimeout(() => reread(left - 1), RECOVER_MS);

@@ -15,6 +15,7 @@ from __future__ import annotations
 import threading
 import uuid
 from collections.abc import Iterator
+from concurrent.futures import wait as wait_all
 from typing import Any
 
 import pytest
@@ -254,14 +255,61 @@ def test_bld_c261_a_build_whose_parts_never_answer_still_says_it_could_not_build
         let_go.wait(10)
         raise AgentFailed("timeout")
 
+    out: list[Any] = []
+
+    def none_in_time(futures: Any, timeout: Any = None) -> Any:
+        out.extend(futures)
+        return set(), set(futures)
+
     monkeypatch.setattr(runs, "run_agent", never_in_time)
-    monkeypatch.setattr(runs, "wait", lambda futures, timeout=None: (set(), set(futures)))
+    monkeypatch.setattr(runs, "wait", none_in_time)
     try:
         runs.execute(run_id)
     finally:
         let_go.set()
+        # The parts finish writing before the next test empties the tables (lane A's N5).
+        wait_all(out, timeout=30)
     receipt = db.execute("SELECT receipt FROM draft_runs WHERE id = %s", (run_id,)).fetchone()["receipt"]
     assert COULDNT in receipt
+
+
+def test_bld_c261_a_build_that_built_a_part_the_person_then_changed_does_not_say_it_could_not_build_the_draft(
+    drafting: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane A's N1: the build wrote How often, the person then set their own, and every other part failed. It did
+    build a part, so its receipt does not say it could not build the draft (as on main)."""
+    db, owner = drafting
+    idea, first = store.create(db, owner, LAPTOP, text=WORDS)
+    assert first
+    with db.transaction():
+        run_id = runs.begin(db, idea, trigger="unpin", only=["title", "often", "who"])
+    assert run_id
+
+    class _Answer:
+        dropped: tuple[str, ...] = ()
+
+        def __init__(self, data: dict[str, Any]) -> None:
+            self.data = data
+
+    def only_often(_agent: str, inputs: dict[str, Any], *_a: Any, **_k: Any) -> Any:
+        if inputs.get("part") == "often":
+            return _Answer({"often": "again and again", "evidence": ["again and again"]})
+        raise AgentFailed("timeout")
+
+    real_finish = runs.finish
+
+    def theirs_first(conn: Any, rid: str, *, before: Any) -> None:
+        store.set_part(db, owner, idea, "often", LAPTOP, {"value": "About 20 times a week"})
+        real_finish(conn, rid, before=before)
+
+    monkeypatch.setattr(runs, "run_agent", only_often)
+    monkeypatch.setattr(runs, "finish", theirs_first)
+    runs.execute(run_id)
+    rows = _rows(db, idea)
+    assert rows["often"]["state"] == "pinned"
+    assert rows["title"]["state"] == "failed"
+    receipt = db.execute("SELECT receipt FROM draft_runs WHERE id = %s", (run_id,)).fetchone()["receipt"]
+    assert COULDNT not in receipt
 
 
 # ---- case 11: the half that is being built ------------------------------------------------------------------------
@@ -303,6 +351,50 @@ def test_bld_c261_case_11_the_title_changed_between_the_read_and_the_write_stays
     assert title["value"]["title"] == MINE
     assert title["value"]["pinned"] == ["title"]
     assert title["value"]["summary"]
+
+
+def test_bld_c261_case_11_the_summary_changed_while_the_title_builds_keeps_the_summary_and_the_title_lands(
+    drafting: Any,
+) -> None:
+    """Case 11 the other way round (lane A's review)."""
+    db, owner = drafting
+    idea, run_id = store.create(db, owner, LAPTOP, text=WORDS)
+    assert run_id and _rows(db, idea)["title"]["state"] == "updating"
+    store.set_part(db, owner, idea, "summary", LAPTOP, {"value": MINE})
+    runs.execute(run_id)
+    title = _rows(db, idea)["title"]
+    assert title["value"]["summary"] == MINE
+    assert title["value"]["pinned"] == ["summary"]
+    assert title["value"]["title"], "the title's answer has somewhere to land"
+    assert title["state"] == "filled"
+
+
+def test_bld_c261_case_11_an_empty_answer_keeps_the_summary_the_person_set_after_the_read(
+    drafting: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane A's F1: the model says nothing for the title, and the person set the summary after the build read the
+    row. The answer's write must not empty the half they typed."""
+    db, owner = drafting
+    idea, run_id = store.create(db, owner, LAPTOP, text=WORDS)
+    assert run_id
+    real_prior, real_result = runs._prior, runs.result_of
+
+    def changed_after_the_read(conn: Any, idea_uuid: str, key: str) -> Any:
+        out = real_prior(conn, idea_uuid, key)
+        if key == "title":
+            store.set_part(db, owner, idea, "summary", LAPTOP, {"value": MINE})
+        return out
+
+    def nothing_for_the_title(key: str, data: dict[str, Any], said: Any, prior: Any) -> Any:
+        return (None, None, None, []) if key == "title" else real_result(key, data, said, prior)
+
+    monkeypatch.setattr(runs, "_prior", changed_after_the_read)
+    monkeypatch.setattr(runs, "result_of", nothing_for_the_title)
+    runs.execute(run_id)
+    title = _rows(db, idea)["title"]
+    assert title["value"] is not None, "the person's summary was emptied"
+    assert title["value"]["summary"] == MINE
+    assert title["value"]["pinned"] == ["summary"]
 
 
 # ---- "Show it" and "Hide it" (W-764) ------------------------------------------------------------------------------

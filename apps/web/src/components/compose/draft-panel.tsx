@@ -186,6 +186,11 @@ export type PanelHandle = {
   editTitle(): void;
 };
 
+/** Rule 6 (BLD-C261): a half given up beside one the person set keeps the words it had, as the server's settle does. */
+function keepsWords(half: Part<unknown>, other: Part<unknown>): boolean {
+  return half.state === "failed" && other.state === "pinned" && hasWords(half);
+}
+
 /** C-DRAFT-PANEL.behaviour/2: the part that landed last, said once ("How often: About 15 times a week …"). */
 export function landedLine(live: Live): string {
   const answered = live.loader?.answered ?? {};
@@ -200,8 +205,11 @@ export function landedLine(live: Live): string {
   if (!key) return "";
   const p = live.parts[key] as Part<unknown>;
   const label = key === "title" ? "Title" : key === "similar" ? "" : FACTS.find((f) => f.key === key)!.label;
-  if (p.state === "failed")
+  if (p.state === "failed") {
+    // A title that keeps its words beside the person's summary shows no change, so nothing is said (lane A's N10).
+    if (key === "title" && keepsWords(p, live.parts.summary as Part<unknown>)) return "";
     return key === "similar" ? PANEL_COPY.similarFailed : `${label}: ${PANEL_COPY.failed}`;
+  }
   if (!hasValue(p)) return "";
   if (key === "similar") {
     const n = Array.isArray(p.value) ? p.value.length : 0;
@@ -461,8 +469,8 @@ function TitleSlot(props: SlotProps) {
   const building = live.updating.includes("title");
   const updating = building && title.state === "updating";
   const summaryUpdating = building && summary.state === "updating";
-  const titleWords = title.state === "failed" && summary.state === "pinned" && hasWords(title);
-  const summaryWords = summary.state === "failed" && title.state === "pinned" && hasWords(summary);
+  const titleWords = keepsWords(title as Part<unknown>, summary as Part<unknown>);
+  const summaryWords = keepsWords(summary as Part<unknown>, title as Part<unknown>);
   const changeRef = useRef<HTMLButtonElement>(null);
   const change = useChange("title", props, changeRef);
   const canChange = Boolean(props.onChangePart) && !updating && (hasValue(title) || title.state === "failed");

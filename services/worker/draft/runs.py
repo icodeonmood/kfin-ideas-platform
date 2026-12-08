@@ -500,8 +500,11 @@ def _write(
     the person may have pressed "Hide it" since the run read their words (BLD-C264)."""
     with conn.transaction():
         hide_core.lock(conn, idea_uuid)
-        if key == "title" and state != "keep" and isinstance(value, dict):
-            value = _with_halves_now(conn, idea_uuid, value)
+        if key == "title" and state != "keep":
+            # Also beside an empty answer: a half the person set after the read is never emptied (lane A's F1).
+            empty = {"title": None, "summary": None}
+            mine = _with_halves_now(conn, idea_uuid, value if isinstance(value, dict) else empty)
+            value = mine if mine["pinned"] or mine.get("title") or mine.get("summary") else None
         value, why, quote = _as_hidden_now(conn, idea_uuid, key, value, why, quote)
         if state == "keep":
             # Keeps a value it had; failed only when there was none.
@@ -632,9 +635,15 @@ def _finish(conn: Conn, run_id: str, *, before: dict[str, Any] | None) -> None:
             (str(run["message_id"]),),
         ).fetchall()
     ] if run["message_id"] else []  # fmt: skip
-    # Every part still this run's failed, including one settled at the time limit with no time of its own.
+    # Every part still this run's failed, including one settled at the time limit with no time of its own, and none
+    # it wrote has since become the person's or a newer run's: that one it did build (lane A's N1, as on main).
     built = [k for k in run["parts"] if k in parts.AGENT_PARTS and k in mine]
-    all_failed = bool(built) and ai_on(conn) and all(mine[k] == "failed" for k in built)
+    all_failed = (
+        bool(built)
+        and ai_on(conn)
+        and set(run["part_ms"] or {}) <= set(mine)
+        and all(mine[k] == "failed" for k in built)
+    )
     similar_found = 0
     if "similar" in wrote and now.get("similar", ("", None))[0] == "filled":
         similar_found = len(now["similar"][1] or [])

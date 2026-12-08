@@ -48,6 +48,8 @@ vi.mock("@/components/teamup/teamup-sheet", async (actual) => ({
 }));
 
 const { Compose } = await import("@/app/share/compose");
+const { landedLine } = await import("@/components/compose/draft-panel");
+const { fromDraft } = await import("@/lib/compose/live");
 
 const DRAFT = "6f1c2a8e-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
 const WORDS =
@@ -702,6 +704,54 @@ describe("S-04B BLD-C261: the newest draft wins, piece by piece (red first)", ()
     await changePart("Area", "Operations"); // its reply says the run still builds how often
     expect(rowText("How often")).toContain("Couldn't work this out. Add it yourself.");
     expect(grey("How often")).toBe(false);
+  });
+
+  it("a lost stream's reads stop once the screen follows a newer build (lane A's F2)", async () => {
+    const base = `/api/drafts/${DRAFT}`;
+    const reads = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(
+          ([u, init]) =>
+            (init?.method ?? "GET") === "GET" &&
+            String(u).startsWith(base) &&
+            !String(u).slice(base.length).startsWith("/"),
+        ).length;
+    server.draft = building();
+    await mount();
+    await emit("r-1", "run", { run_id: "r-1", parts: [{ key: "title", mean_ms: 60_000 }] });
+    hold("read");
+    await emit("r-1", "error", { code: "stream_failed" }); // the server's own error: r-1's stream is lost, a read goes out
+    await send(MORE); // its reply shows r-2 running: the screen follows r-2, and r-1's stream is done with
+    await emit("r-2", "run", { run_id: "r-2", parts: [{ key: "title", mean_ms: 60_000 }] });
+    await release(); // r-1's read lands, saying a build is still running
+    const after = reads();
+    await settle(15_000);
+    expect(reads()).toBe(after);
+  });
+});
+
+describe("C-DRAFT-PANEL.behaviour/2 BLD-C261: what the panel says matches what it shows (lane A's N10)", () => {
+  it("a title given up beside a summary the person set keeps its words, so nothing is said about it", () => {
+    const d = built({
+      parts: {
+        ...filled,
+        title: { state: "failed", value: TITLE },
+        summary: { state: "pinned", value: MINE },
+      },
+    });
+    const live = fromDraft(d);
+    const said = landedLine({
+      ...live,
+      loader: {
+        parts: [{ key: "title", mean_ms: 60_000 }],
+        startedAt: 0,
+        answered: { title: 1 },
+        waiting: [],
+      },
+    });
+    expect(said).not.toContain("Couldn't work this out");
+    expect(said).toBe("");
   });
 });
 
