@@ -305,6 +305,50 @@ def test_bld_c261_case_11_the_title_changed_between_the_read_and_the_write_stays
     assert title["value"]["summary"]
 
 
+def test_bld_c261_case_11_the_summary_changed_while_the_title_builds_keeps_the_summary_and_the_title_lands(
+    drafting: Any,
+) -> None:
+    """Case 11 the other way round (lane A's review)."""
+    db, owner = drafting
+    idea, run_id = store.create(db, owner, LAPTOP, text=WORDS)
+    assert run_id and _rows(db, idea)["title"]["state"] == "updating"
+    store.set_part(db, owner, idea, "summary", LAPTOP, {"value": MINE})
+    runs.execute(run_id)
+    title = _rows(db, idea)["title"]
+    assert title["value"]["summary"] == MINE
+    assert title["value"]["pinned"] == ["summary"]
+    assert title["value"]["title"], "the title's answer has somewhere to land"
+    assert title["state"] == "filled"
+
+
+def test_bld_c261_case_11_an_empty_answer_keeps_the_summary_the_person_set_after_the_read(
+    drafting: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lane A's F1: the model says nothing for the title, and the person set the summary after the build read the
+    row. The answer's write must not empty the half they typed."""
+    db, owner = drafting
+    idea, run_id = store.create(db, owner, LAPTOP, text=WORDS)
+    assert run_id
+    real_prior, real_result = runs._prior, runs.result_of
+
+    def changed_after_the_read(conn: Any, idea_uuid: str, key: str) -> Any:
+        out = real_prior(conn, idea_uuid, key)
+        if key == "title":
+            store.set_part(db, owner, idea, "summary", LAPTOP, {"value": MINE})
+        return out
+
+    def nothing_for_the_title(key: str, data: dict[str, Any], said: Any, prior: Any) -> Any:
+        return (None, None, None, []) if key == "title" else real_result(key, data, said, prior)
+
+    monkeypatch.setattr(runs, "_prior", changed_after_the_read)
+    monkeypatch.setattr(runs, "result_of", nothing_for_the_title)
+    runs.execute(run_id)
+    title = _rows(db, idea)["title"]
+    assert title["value"] is not None, "the person's summary was emptied"
+    assert title["value"]["summary"] == MINE
+    assert title["value"]["pinned"] == ["summary"]
+
+
 # ---- "Show it" and "Hide it" (W-764) ------------------------------------------------------------------------------
 
 
