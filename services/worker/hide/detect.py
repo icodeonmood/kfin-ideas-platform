@@ -57,11 +57,13 @@ _DEVA_LETTER = "[\u0904-\u0939\u0958-\u0961\u0972-\u097f]\u093c?[\u093e-\u094c\u
 _DEVA_LETTER_NAMES = "एफ|एच|एल|एम|एन|एस|आर|आई|वाई|क्यू|एक्स|डब्ल्यू|जेड|ज़ेड"
 _INITIAL = f"(?:[A-Za-z]|{_DEVA_LETTER_NAMES}|{_DEVA_LETTER})"
 # BLD-C291: what may stand just before a title or an initial. A space, a bracket or a quote, and also a mark that joins it
-# to an email or another word with no space ("asha40@gmail.com/R. Subbulakshmi", "kr@x.in.P. Thangavel"). A capital
-# initial may also follow a small letter: run into the email, "\u2026gmail.comK. Venkatesh". Both only ever hide more.
+# to an email or another word with no space ("asha40@gmail.com/R. Subbulakshmi", "kr@x.in.P. Thangavel").
 _LEAD_AFTER = "\\s(\"'\u201c\u2018)\\[\\]{}<>/\\\\|;:,=_.-"
+# And a capital initial typed straight after an email's ending: "…gmail.comK. Venkatesh". Not after any small letter: the
+# last capital of "PoA." or "MoU." is no initial (lane B). Both only ever hide more.
+_RUN_IN = "(?:(?<=\\.[a-z]{2})|(?<=\\.[a-z]{3})|(?<=\\.[a-z]{4}))(?=[A-Z]\\.)"
 _LEAD = re.compile(
-    f"(?:(?:(?<![^{_LEAD_AFTER}])|(?<=[a-z])(?=[A-Z]\\.))"
+    f"(?:(?:(?<![^{_LEAD_AFTER}])|{_RUN_IN})"
     f"(?:(?i:{_TITLES})|{_DEVA_TITLES}|{_INITIAL}(?:\\.{_INITIAL})*)\\.[ \u00a0]+)+$"
 )
 _LEAD_REACH = 80  # characters looked back from a name for its titles and initials
@@ -877,8 +879,11 @@ def _said_again(
             theirs_at = meeting([Found(a, b, "name", text[a:b], "patterns") for a, b in others()])
         theirs = [t for f in found for t in theirs_at(f.start, f.end)]
         places = _outside(text, found, [*met(found), *dict.fromkeys(theirs)])
+        # A place hidden as a name already, beside a detail through a title before it, is a place all the same: the names
+        # beside it are hidden as they are beside a copy hidden here (BLD-C291, lane A).
+        held = [f for f in found if any(o.kind == "name" for o in met([f])) and not theirs_at(f.start, f.end)]
         near = near or _Near(text, people())
-        beside = near.beside(places)
+        beside = near.beside([*places, *held])
         new = non_overlapping([*places, *_outside(text, beside, [*met(beside), *places])])
         if not new:
             return order
