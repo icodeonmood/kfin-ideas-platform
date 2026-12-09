@@ -1,123 +1,66 @@
-# CI for kfin-ideas-platform. The Makefile is the contract; this file only calls it, so the same gates can
-# move to KFin's own CI (GitLab, Azure DevOps) unchanged when IT provides the internal repo (BLD-026).
-# Synthetic data only. No secrets are needed: LLM_MODE=fake, EMBEDDINGS_MODE=hash, OIDC_MODE=mock.
+# Lane A's counts for lane C's BLD-C291 (C269 part 3) on its tip (c/email-name-1 1eb19a73 = e/train-84 c88ea89f + part 3's
+# `_LEAD` + RULES r9.4; lane E's W-778; throwaway branch a/c291-counts-2, never landed), against 5a1570e6 (T84). Pure
+# Python in the worker's own environment: no database, no stack, no key, no held names; made-up texts only
+# (lane-a-checks/c269_run.py's corpus, seed 2690, and lane A's 300 made-up pairs of the T2 price).
 name: ci
 
-# Every code push to main and every pull request runs the full gates (DEC-093, BLD-159); a newer push cancels the
-# run still going for the same branch, and pushes that change only docs skip it. Also by hand (Run workflow).
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["docs/**", "*.md"]  # docs and top-level notes only; seed and agent Markdown still run it
-  pull_request:
-    paths-ignore: ["docs/**", "*.md"]  # docs and top-level notes only; seed and agent Markdown still run it
   workflow_dispatch:
 
 concurrency:
-  # On main every commit gets its own check, so a new push never cancels the one already running (BLD-A184:
-  # 5 of 25 main runs were cancelled on 16 Nov). Other branches keep only their latest run.
-  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  # The journey suite is a gate too (BLD-A230; the Thu 19 Nov 14:00 gates in SHIP_PLAN_1PC.md, added from 09:30 at
-  # lane G's ask): every run off main walks every journey (apps/web/journeys) on its own runner, beside the gates,
-  # with no retries. On main the suite runs from journeys.yml's own push trigger instead, and lane G reads those runs.
   journeys:
-    if: github.ref != 'refs/heads/main'
+    if: false
     uses: ./.github/workflows/journeys.yml
 
-  gates:
+  read:
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    env:
-      # BLD-A244: make test and make e2e also write JUnit XML here; uploaded below as the go/no-go CI report.
-      TEST_RESULTS: ${{ github.workspace }}/test-results
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.9.27"
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
+      - name: The worker's environment
+        run: cd services/worker && uv sync --frozen
 
-      - name: Install dependencies
-        # BLD-A262: usually about a minute; the slowest that passed took 10 min 48 s. A download that hangs fails here.
-        timeout-minutes: 15
+      - name: The builds are lane C's 1eb19a73 (here) and T84 5a1570e6 (beside it)
         run: |
-          cd services/worker && uv sync --frozen
-          # BLD-G012: Chromium's deps come from Ubuntu's archive; the runner's packages.microsoft.com source can 403 and fail apt-get update.
-          { grep -ls packages.microsoft.com /etc/apt/sources.list.d/* || true; } | xargs -r sudo rm -fv
-          cd ../../apps/web && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
+          test "$(git rev-parse HEAD^)" = 1eb19a73cb7bd8affb519d5183fb6f9d39a5fe83
+          test "$(git hash-object services/worker/hide/detect.py)" = 796e3610c264c1634cf901f31b82919054d1a789
+          test "$(git hash-object services/worker/hide/core.py)" = 321a8c7abe5e18383e3283791967f8fa7c14b080
+          git diff --stat HEAD
+          git worktree add "$RUNNER_TEMP/base" 5a1570e6c2b0436a206201478498d48e8c82b181
+          test "$(git -C "$RUNNER_TEMP/base" hash-object services/worker/hide/detect.py)" = 01be955cecad9d39440f913a13ba74211b129ea5
+          test "$(git -C "$RUNNER_TEMP/base" hash-object services/worker/hide/core.py)" = 321a8c7abe5e18383e3283791967f8fa7c14b080
 
-      - name: Lint (ruff, mypy, eslint, prettier, tsc, OKF validator, no model SDK outside the gateway, log scrubber)
-        run: make lint
-
-      - name: Start the local stack (AT-B1-01)
-        # The worker runs as the runner's user so it and the host-side seed share ./.data (Linux keeps file owners).
+      - name: "Read: T84 5a1570e6"
         run: |
-          make .env
-          printf 'WORKER_UID=%s\nWORKER_GID=%s\n' "$(id -u)" "$(id -g)" >> .env
-          make up
+          mkdir -p "$RUNNER_TEMP/out"
+          services/worker/.venv/bin/python lane-a-checks/c269m_run.py "$RUNNER_TEMP/base/services/worker" > "$RUNNER_TEMP/out/base.jsonl"
+          grep -v '^\[[0-9]' "$RUNNER_TEMP/out/base.jsonl" | grep -v '^\["names_in"\|^\["old tails"\|^\["tails"'
 
-      - name: Seed the company repo
-        run: make seed
-
-      - name: Unit and integration tests (B1 acceptance tests)
-        run: make test
-
-      - name: End-to-end and accessibility (axe)
-        run: make e2e
-
-      - name: Golden sets
-        run: make eval
-
-      - name: Container logs carry no idea text or personal data
-        id: logcheck
-        if: always()
+      - name: "Read: 1eb19a73"
         run: |
-          docker compose -f infra/docker-compose.yml --project-directory . --env-file .env \
-            logs --no-color --no-log-prefix worker web > container.log
-          cd services/worker && uv run --frozen python ../../scripts/ci/check_logs.py ../../container.log
+          services/worker/.venv/bin/python lane-a-checks/c269m_run.py services/worker > "$RUNNER_TEMP/out/new.jsonl"
+          grep -v '^\[[0-9]' "$RUNNER_TEMP/out/new.jsonl" | grep -v '^\["names_in"\|^\["old tails"\|^\["tails"'
 
-      # The CI report for the go/no-go (ARCHITECTURE §9.3, "Every B1-B7 acceptance test passes"; BLD-A244): the JUnit
-      # XML of the Python, web unit and end-to-end tests, and the golden-set reports, on every run, pass or fail. Test
-      # names and synthetic data only (non-negotiable 11); no container log goes in it.
-      - name: Keep the test results (the go/no-go CI report)
+      - name: "Compare: 1eb19a73 against 5a1570e6"
+        run: services/worker/.venv/bin/python lane-a-checks/c269m_cmp.py "$RUNNER_TEMP/out/base.jsonl" "$RUNNER_TEMP/out/new.jsonl" | tee "$RUNNER_TEMP/out/cmp.jsonl"
+
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: test-results
-          path: |
-            test-results/
-            eval/reports/*.json
-          retention-days: 30
-          if-no-files-found: warn
-
-      # BLD-A263: Playwright keeps a trace and the page's text for every try that failed, also when the retry passed and
-      # the run ends green. Nothing is uploaded when every first try passed. Made-up data only (non-negotiable 11).
-      - name: Keep the traces of browser tests that failed a try
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: e2e-failed-tries
-          path: apps/web/test-results/
-          retention-days: 7
-          if-no-files-found: ignore
-
-      # IDs-only logs (non-negotiable 3, checked just above), kept for a week so a failure can be diagnosed
-      # after the run (BLD-A171). Never a log the check just refused: artifacts are readable by anyone who can
-      # read the repo.
-      - name: Keep the container logs of a failed run
-        if: failure() && steps.logcheck.outcome == 'success'
-        uses: actions/upload-artifact@v4
-        with:
-          name: container-logs
-          path: container.log
-          retention-days: 7
-          if-no-files-found: ignore
+          name: c291-counts
+          path: ${{ runner.temp }}/out/
+          retention-days: 3
