@@ -20,6 +20,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const me = await authorize("submit");
   if (me instanceof NextResponse) return me;
   const id = (await params).id;
+  // The version before the first view (BLD-A270, W-796): a scan that settles between the two reads then shows as a
+  // change on the first tick. Read the other way round, the stream kept the first view and sent nothing more until
+  // it closed, up to 5 minutes later. The version is never sent; scanStatus still checks ownership before any byte.
+  const before = await scanVersion(id).catch(() => null);
   let first: Record<string, unknown>;
   try {
     first = await scanStatus(me, id); // ownership and the first view, before any byte is streamed
@@ -38,7 +42,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
         send(`event: status\ndata: ${JSON.stringify(view)}\n\n`);
       const opened = Date.now();
       let lastBeat = opened;
-      let version = await scanVersion(id).catch(() => null);
+      let version = before;
       status(first);
       try {
         while (!cancelled && !request.signal.aborted && Date.now() - opened < MAX_OPEN_MS) {
