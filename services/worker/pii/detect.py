@@ -688,10 +688,12 @@ def name_left_over(at: int, value: str, over: Iterable[Span]) -> list[tuple[int,
 def _parts(f: Found, over: list[Found], d: Directory) -> list[Found]:
     """What is left to tag of a name that runs into a number or an address ("Asha ९७६२६७१६११", read as one name). With no space
     before the number a colleague or a client has no find of their own, and gets their own tag here. What is never a person
-    stays as it is, and so does a name with a colleague or a code in it. Outside a client's name the rest is a person's:
-    "Rahul" of "Rahul Bajaj" beside "Bajaj Finserv" (BLD-C276). A part of a colleague's or a client's name ranks with the
-    people's, and so does a client's whole name: it must not push a whole one out ("Suresh Birla", "Birla 9876543210")."""
-    never = (2, 3) if f.type == "PERSON" else (2, 3, 4)
+    stays as it is, and so does a name with a code in it. Outside a client's name the rest is a person's: "Rahul" of "Rahul
+    Bajaj" beside "Bajaj Finserv" (BLD-C276). Outside a colleague's it is too: "Zorawar Kulkarni" of "Zorawar Kulkarni Anita
+    Desai" is a customer, and was dropped whole with the colleague's run (BLD-F128). A part of a colleague's or a client's name
+    ranks with the people's, and so does a client's whole name: it must not push a whole one out ("Suresh Birla", "Birla
+    9876543210")."""
+    never = (2,) if f.type == "PERSON" else (2, 3, 4)
     if f.priority not in (3, 4, 5, 6) or any(c.priority in never for c in over):
         return []
     out: list[Found] = []
