@@ -16,7 +16,7 @@ Desktop: a full-height mail reader. Left, the list (grouped "Today", "This week"
 
 ## `C-INBOX-READER.row` A row
 
-Sender avatar (a person's initials, or the logo's symbol for the system, `C-AVATAR.crew/3`), sender ("Meera from the review desk"), time ("11:20 am", "Sun, 15 Nov", "2 Nov"), the idea's title, what happened in a few words ("asked you 3 questions", "approved your team-up request", "kept your draft from your phone", "reversed a decision on your idea", "mentioned you", "picked your idea"), and, if it waits on the person, a countdown ("3 days left", "By Thu, 19 Nov"). Unread rows are weight 500 with a blue dot.
+Sender avatar (a person's initials, or the logo's symbol for the system, `C-AVATAR.crew/3`; not built yet in the Inbox, which types "1%" on the ink disc, `P-GAPS.build`), sender ("Meera from the review desk"), time ("11:20 am", "Sun, 15 Nov", "2 Nov"), the idea's title, what happened in a few words ("asked you 3 questions", "approved your team-up request", "kept your draft from your phone", "reversed a decision on your idea", "mentioned you", "picked your idea"), and, if it waits on the person, a countdown ("3 days left", "By Thu, 19 Nov"). Unread rows are weight 500 with a blue dot.
 
 ## `C-INBOX-READER.reader` The reader
 
