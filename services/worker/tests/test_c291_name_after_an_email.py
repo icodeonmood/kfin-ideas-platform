@@ -108,16 +108,70 @@ def test_bld_c291_the_lone_initial_stays_as_bld_c270_has_it() -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        # "OK" is no initial: its full stop ends the sentence.
+        # "OK" and "done" are no initials: their full stop ends the sentence.
         "Customer asha40@gmail.com/OK. Ravi Kumar called.",
         "Customer asha40@gmail.com/done. Ravi Kumar called.",
-        # No detail in the text.
-        "Plan B. Ravi Kumar called.",
-        "Ref:A. Ravi Kumar called.",
+        # Lane B (F1): nor is the last capital of an office short form, after a small letter.
+        "Folio 1234567/89 is held under PoA. Ravi Kumar called.",
+        "Customer asha40@gmail.com SoA. Ravi Kumar called.",
+        "Customer asha40@gmail.com/MoU. Ravi Kumar called.",
+        "Folio 1234567/89, DoB. Ravi Kumar called.",
     ],
 )
 def test_bld_c291_a_full_stop_that_is_no_title_or_initial_still_ends_the_sentence(text: str) -> None:
     assert not [f for f in _found(text) if "Ravi" in f.value or "Kumar" in f.value]
+
+
+def test_bld_c291_an_everyday_word_after_an_office_short_form_stays_readable() -> None:
+    """Lane B (F1): "Nominee" is not led into the folio's sentence by "PoA.", nor hidden again where the text says it."""
+    text = "Folio 1234567/89 is held under PoA. Nominee details are pending. Nominee to sign."
+    assert not [f for f in _found(text) if "Nominee" in f.value]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Folio 1234567/89 Plan B. Ravi Kumar called.",
+        "Folio 1234567/89 Ref:A. Ravi Kumar called.",
+    ],
+)
+def test_bld_c291_a_capital_with_a_full_stop_after_a_space_or_a_mark_reads_as_an_initial(text: str) -> None:
+    """Lane B (N1), the row's known class: a one-letter word leads the name into the detail's sentence, after a space
+    since BLD-C256 and after a mark since this part. It only hides more."""
+    assert _readable(text, "Ravi Kumar", _hidden_spans(text)) == ""
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Lane A's six: the copy's title, after a mark, now leads it into the phone's sentence.
+        "Dr. Ramesh Verma 9876543210.Dr. Ramesh Verma and Sunita Joshi came.",
+        "Customer Dr. Ramesh Verma, phone 9876543210.Dr. Ramesh Verma and Sunita Joshi came again.",
+        "Customer Dr. Ramesh Verma, phone 9876543210/Dr. Ramesh Verma and Sunita Joshi came again.",
+        "Customer Mr. Ramesh Verma, phone 9876543210:Mr. Ramesh Verma and Sunita Joshi came again.",
+        "Customer Dr. Ramesh Verma, phone 9876543210-Dr. Ramesh Verma and Sunita Joshi came again.",
+        # The same with a space, as since BLD-C256.
+        "Customer Dr. Ramesh Verma, phone 9876543210 Dr. Ramesh Verma and Sunita Joshi came again.",
+    ],
+)
+def test_bld_c291_a_name_beside_a_name_said_again_is_hidden_however_the_copy_came_to_be_hidden(
+    text: str,
+) -> None:
+    """Lane A: BLD-C269 hides the names beside a hidden name where the text says it again. It still does when the copy is
+    hidden already, here beside the phone through its title."""
+    spans = _hidden_spans(text)
+    assert _readable(text, "Sunita Joshi", spans) == "", (text, spans)
+    assert [s for s, e in spans if text[s:e] == "Ramesh Verma"] == [
+        i for i in range(len(text)) if text.startswith("Ramesh Verma", i)
+    ]
+
+
+def test_bld_c291_a_name_with_no_detail_and_none_said_again_in_its_sentence_shows() -> None:
+    """Rule 4: the name the title leads into the folio's sentence hides; the one beside it, in a sentence of its own, shows."""
+    text = "Folio 1234567/89 R. Ravi Kumar and Sunita Joshi came."
+    spans = _hidden_spans(text)
+    assert _readable(text, "Ravi Kumar", spans) == ""
+    assert _readable(text, "Sunita Joshi", spans) == "SunitaJoshi"
 
 
 @pytest.mark.parametrize(
