@@ -31,7 +31,7 @@ Each line is one test: given, when, then. Write them as end-to-end tests (the re
 | 11 | In every sheet and pop-up, focus moves inside on open, Escape closes it, and focus returns to the opener. | |
 | 12 | The primary button of every view is at the bottom right (in the dock on phone); none is left-aligned or at the top. | |
 | 13 | Every logo is a supplied file from `apps/web/public/brand/` (`1pc-logo-handoff/checks/brand.sha256`), sized by height: its rendered width ÷ height is 3.40 (horizontal), 0.84 (stacked) or 0.61 (symbol), and it is at least 20, 40 or 16px tall. Only `S-LAUNCH` and the office screen draw the Spark mark (`1pc-logo-handoff/checks/find-old-mark.sh apps/web` prints nothing under headings 1, 2, 3 and 5). | |
-| 14 | The sidebar's logo link is named "1% Club, Home" and the signed-out top row's "1% Club"; no "1% Club" text sits beside a logo. With reduced motion, Landing's figure is fully drawn and still from first paint. | |
+| 14 | The logo links of the sidebar, the phone's top row and the signed-out top bar (`pub-top`) are named "1% Club, Home", with a decorative logo; the logos in the top rows of `S-01` and `S-02` (each a link's only content) and on the constellation (standing alone) carry `alt` "1% Club"; no "1% Club" text sits beside a logo. With reduced motion, Landing's figure is fully drawn and still from first paint. | |
 
 ## `V-ACC.share` Sharing (`J-SHARE`)
 

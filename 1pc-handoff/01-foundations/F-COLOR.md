@@ -16,7 +16,7 @@ Machine-readable values: `tokens.json` and `tokens.css` in this folder. Build ev
 
 1. The page is quiet: warm grey paper, near-black ink, white glass cards. Colour means something.
 2. **Blue is the one interactive colour**: links on hover, focus rings, selected chips, current nav item, progress, primary status ("With the review desk", "Picked", "Being built").
-3. **Spark orange is the product's orange, not the logo's.** It colours the spark icon on the match badge, is one of the colours in the burst of slashes on Send (`F-MOTION.inside`), and tints one ambient glow on browsing screens; nothing else in the interface chrome. The logo's own orange, `#FF6A00`, stays inside the logo's files and is never a token (`F-ICONS.mark/6`, DEC-172): on white it measures 2.87:1, under the 3:1 that icons and control edges need.
+3. **Spark orange is the product's orange, not the logo's.** It colours the spark icon on the match badge and the "why it matches" spark in previews, is one of the colours in the burst of slashes on Send (`F-MOTION.inside`), and tints one ambient glow on browsing screens. The build also gives it a few small accents: the dot on the Wall's "Latest" pill, the Cheer pill's tint on a One's post (hover and pressed), the short slash on Home's routes and on Share another way, the One dashboard's top edge when no tier colour is set, and the default heat until a One's tier sets its own. The logo's own orange, `#FF6A00`, stays inside the logo's files and is never a token (`F-ICONS.mark/6`, DEC-172): on white it measures 2.87:1, under the 3:1 that icons and control edges need.
 4. **Warm colour means "needs you".** Amber is used for anything waiting on the signed-in person (pill "Needs you", countdowns, a question waiting). Because of that, avatar rings are neutral grey everywhere except where a tier is the subject (see `F-COLOR.tiers`).
 5. **Status is never colour alone.** Every status has a dot plus words (see `C-PILL`). Errors have an icon plus words.
 6. No colour at full saturation and full brightness. All accents were conditioned in OKLCH to 87% of their original chroma at the same lightness (round R34). Do not "brighten" them.
@@ -40,7 +40,7 @@ Machine-readable values: `tokens.json` and `tokens.css` in this folder. Build ev
 | `--blue` | `#395DED` | Interactive, focus ring, selection ring, progress |
 | `--blueT` | `#2948C6` | Blue text on white or wash (passes 4.5:1) |
 | `--wash` | `#EEF1FF` | Selected chip fill, blue pill fill, blue note fill |
-| `--spark` | `#F46835` | The match badge's spark icon, one colour of the Send burst, one ambient glow (`F-COLOR.principles/3`); never the logo |
+| `--spark` | `#F46835` | The product's orange: the spark icons, one colour of the Send burst, one ambient glow and the small accents `F-COLOR.principles/3` lists; never the logo |
 
 Supporting neutrals that are fixed values in the kit (keep them as tokens in the build; suggested names in `tokens.json`):
 

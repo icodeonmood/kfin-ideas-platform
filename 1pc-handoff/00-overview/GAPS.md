@@ -1,11 +1,11 @@
 ---
 id: P-GAPS
 title: Everything the canvas leaves open or does not draw
-rev: 2
+rev: 3
 status: changed
 source: none
 depends_on: []
-last_delta: D-0003
+last_delta: D-0004
 ---
 
 # Gaps: open questions and undrawn behaviour
@@ -111,8 +111,11 @@ Not from the pack. Each is the build's default wording, marked `// NOT DRAWN (BL
 
 ## `P-GAPS.build` Drawn, and waiting in the build
 
-Not a pack gap: what the pack draws but the build has not wired yet, and when it will be. Each line names its build decision.
+Not a pack gap: what the pack draws or describes but the build has not wired yet, and when it will be. Each line names its build decision.
 
 | Module | Line |
 |---|---|
 | `C-PROMPT` | Attach in the prompt box (`C-PROMPT.anatomy/2`, `C-PROMPT.attach`) waits for `POST /api/files` with `draft_id` (c/files-2). Until it is on main, the prompt's tool row has the mic and send only; `Prompt` takes an `attach` slot, first in the row, where `C-FILE.uploader` mounts in a later small round (BLD-C124). |
+| `S-02` | On a phone the colour band holds the logo's symbol in white beside the title (`logo-symbol-mono-white.svg`, 46px tall; 38px in the email sheet's head), as the PhoneSignIn board draws it (the logo pack's L5). Main has no place for it (BLD-D058): the band holds the title only, under the top row's horizontal lock-up. Default: build it as drawn, after launch (BLD-D061). |
+| `S-07` | My ideas' first-time empty card shows the logo's symbol on light above "Nothing shared yet" (`logo-symbol-on-light.svg`, 48px tall), as the MyIdeas board draws it (the logo pack's L6). Main has no place for it (BLD-D058). Default: build it as drawn, after launch (BLD-D061). |
+| `S-06` | First arrival on "Just shared": the logo's symbol draws once in the page header, stroke by stroke as on Landing (`F-ICONS.mark/7`), within 1.6s and never covering content (`L-SUBMIT.send/2`). The board does not draw it, and main shows only "Done in 40 seconds". Default: build it so, after launch (BLD-D061). |

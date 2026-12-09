@@ -249,7 +249,7 @@ Summary: **reusable with enhancement** are `C-BUTTON`, `C-CARD`, `C-CHIP`, `C-FI
 9. **Contrast on glass over ambient light** (`F-COLOR.contrast/1`): there is no glass yet. Add a token-pair contrast test (like the email tests that compute AA) against the lightest and darkest the glass can get.
 10. **Reduced motion is stricter**: `V-ACC.visual/6` ("no element changes position or opacity after first paint, no hand-over plays") also covers script-driven motion.
 11. **Live announcements**: one polite announcement per draft part that fills, per count change and per sort change; countdowns as `role="timer"` that do not tick aloud.
-12. **Brand mark name**: `F-A11Y.rules/16` says the mark is named "1% Club". The repo hides it when the word "1% Club" sits beside it, which avoids reading the name twice. Keep that, and name it only where it stands alone.
+12. **Logo name**: `F-A11Y.rules/16` matches the repo (BLD-D058): the logo is decorative inside a link that carries the name ("1% Club, Home") or a panel named by other words, and has `alt` "1% Club" where it is a link's only content or stands alone, as on the constellation.
 13. **Check**: one `h1` per screen. Several repo pages style the title as `.t-display`; check the level when screens are rebuilt.
 
 ---
