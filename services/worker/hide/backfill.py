@@ -12,6 +12,8 @@ their sentence. It applies every rule each time, and runs once for each set of t
 - r9: a customer whose last name is also a client's short name (BLD-C276), and about 6,700 more names (BLD-C274).
 - r9.3: a word in both name tables, a given name and a surname, with the capitalised word before it and the one after
   it (BLD-C281); and a name whose pieces the person shows is left shown, not hidden again whole (BLD-C271).
+- r9.4: a customer's name in the same capitalised run as a colleague's, cut at the colleague and hidden; the colleague
+  is never hidden (BLD-F128).
 
 How it runs:
 
@@ -69,6 +71,8 @@ ACTOR = "system:hide"
 # `pii/patterns.yaml` come to find more: the pass then runs once more, on the worker's next start (BLD-C263).
 # r9.3 is BLD-C281 and BLD-C271 in one train (lane E, W-680): C271 first, so that the pass does not hide again a name
 # whose two pieces a person shows (BLD-C270).
+# r9.4 has BLD-F128 (lane E's T84, W-777). RULES moves to it with the last r9.4 piece before the tag, BLD-C269 part 3 or
+# a one-line commit (lane E, W-762).
 RULES = "r9.3"
 ENTITY = f"job:{JOB}:{RULES}"  # a full run's audit row; a run limited to some ideas audits on SOME
 SOME = f"{ENTITY}:ideas"
