@@ -1,11 +1,11 @@
 ---
 id: C-INBOX-READER
 title: Inbox: list and reader
-rev: 1
-status: baseline
+rev: 2
+status: changed
 source: reference/css/boards/Inbox.css
 depends_on: [C-TABS, C-AVATAR, C-QCARD]
-last_delta: none
+last_delta: D-0004
 ---
 
 # C-INBOX-READER: Inbox: list and reader
@@ -16,7 +16,7 @@ Desktop: a full-height mail reader. Left, the list (grouped "Today", "This week"
 
 ## `C-INBOX-READER.row` A row
 
-Sender avatar (a person's initials, or the mark for the system), sender ("Meera from the review desk"), time ("11:20 am", "Sun, 15 Nov", "2 Nov"), the idea's title, what happened in a few words ("asked you 3 questions", "approved your team-up request", "kept your draft from your phone", "reversed a decision on your idea", "mentioned you", "picked your idea"), and, if it waits on the person, a countdown ("3 days left", "By Thu, 19 Nov"). Unread rows are weight 500 with a blue dot.
+Sender avatar (a person's initials, or the logo's symbol for the system, `C-AVATAR.crew/3`), sender ("Meera from the review desk"), time ("11:20 am", "Sun, 15 Nov", "2 Nov"), the idea's title, what happened in a few words ("asked you 3 questions", "approved your team-up request", "kept your draft from your phone", "reversed a decision on your idea", "mentioned you", "picked your idea"), and, if it waits on the person, a countdown ("3 days left", "By Thu, 19 Nov"). Unread rows are weight 500 with a blue dot.
 
 ## `C-INBOX-READER.reader` The reader
 

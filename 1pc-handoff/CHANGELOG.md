@@ -17,6 +17,31 @@ To find what changed between two canvas versions, run `tools/changed_boards.py` 
 
 ---
 
+## D-0004 · 2026-12-09 · canvas v116, boards in the next entry · The Balance Mark replaces the Spark mark
+
+Summary: The logo is the Balance Mark, "1 % CLUB" (DEC-172, which supersedes DEC-029 and DEC-052): the designer's files, three lock-ups, sized by height, never with the name typed beside it. Already built (BLD-D058, train T78), so **Old** is what the pack said before, not what the code does. The boards still draw the Spark mark in 34 places on 29 boards, and the next entry redraws them on the canvas. Until then this entry and `F-ICONS.mark` win over any board, its screenshot and `reference/icons/`.
+
+| # | Type | ID | Old | New | Build impact |
+|---|---|---|---|---|---|
+| 1 | CHANGE | `F-ICONS.mark` | The Spark mark: two rings and a slash with a dot, drawn inline (`viewBox="0 0 200 240"`), 22×26px beside the word "1% Club" | The Balance Mark from the supplied files: horizontal (3.40 wide to 1 tall, 20px at least), stacked (0.84, 40px), symbol (0.61, 16px), five tones by the ground, sized by height, no name typed beside it | FE |
+| 2 | CHANGE | `F-ICONS.style/4` | "The only coloured icons are file-type badges (`C-FILE`) and the brand mark" | File-type badges; the logo keeps its own colours | doc |
+| 3 | CHANGE | `F-COLOR.principles/3`, `F-COLOR.core` `--spark` | "Spark orange belongs to the brand mark"; `--spark` "Brand mark only" | `--spark` is the product's orange: the match badge's spark icon, one colour of the Send burst, one ambient glow. The logo's `#FF6A00` stays in its files and is never a token | FE |
+| 4 | CHANGE | `F-A11Y.rules/16` | "The brand mark has the accessible name "1% Club"" | Decorative inside a link that carries the name; `alt` "1% Club" where it is a link's only content; Landing's figure is named "The 1% Club mark: two crescents either side of a split slash" | FE |
+| 5 | CHANGE | `F-TYPE.faces/5` | 600 "for the brand word, badges, avatar initials and the current phone tab" | 600 for badges, avatar initials and the current phone tab; the name is artwork | FE |
+| 6 | CHANGE | `C-SIDEBAR.anatomy/1`, `C-SIDEBAR.fold/1` | "the brand (mark + "1% Club", links to Home)" | The horizontal lock-up, 24px; folded, the symbol, 28px; the link is named "1% Club, Home" | FE |
+| 7 | CHANGE | `S-01.layout/1`, `S-01.layout/3` | "the mark drawn large … a ring, … the slash, … a ring" | The symbol, 360px tall (140px on a phone), drawn stroke by stroke and tilting toward the pointer; the legend keyed by colour: black crescent, two-tone slash, orange crescent (`key-*.svg`, 24px; 20px on a phone) | FE |
+| 8 | CHANGE | `S-02.layout` | Desktop "a lit panel with the mark"; phone "holding the logo and title" | Desktop: the stacked lock-up on dark, 38% of the panel's width and 220px at most; phone: the symbol in white, 46px tall (38px in the sheet's head) | FE |
+| 9 | CHANGE | `S-06.states` Just shared, `L-SUBMIT.send/2`, `J-SHARE.steps` 12 | "the mark draws once in the header" | The logo's symbol draws once in the header, stroke by stroke, within 1.6s | FE |
+| 10 | CHANGE | `C-AVATAR.crew/3`, `C-INBOX-READER.row`, `L-INBOX.kinds` | System senders "use the mark" | The logo's symbol, `on-dark` on the ink disc, half the disc's height and 16px at least | FE |
+| 11 | ADD | `V-ACC.visual/13`, `V-ACC.visual/14` | none | The supplied files at their ratios and smallest heights, and no Spark mark outside Launch and the office screen; the names "1% Club, Home" and "1% Club", no name typed beside a logo, Landing's figure still under reduced motion | test |
+
+Kept: `S-LAUNCH` and the office screen (`S-OFFICE`, `L-DISPLAY`) keep the Spark mark, as their boards draw it. The spark icon, the burst of slashes on Send, "1% spark. 99% sweat." and every token are unchanged. The email header, the tab and home-screen icons and the Teams icons have no module of their own; `F-ICONS.mark/8` records them. Boards: none changed in this entry.
+
+Read: 01-foundations/F-ICONS.md#mark, #style; F-COLOR.md#principles, #core; F-A11Y.md#rules; F-TYPE.md#faces; 02-components/C-SIDEBAR.md#anatomy, #fold; C-AVATAR.md#crew; C-INBOX-READER.md#row; 04-screens/S-01.md#layout; S-02.md#layout; S-06.md#states; 05-logic/L-SUBMIT.md#send; L-INBOX.md#kinds; 03-journeys/J-SHARE.md#steps
+Tests: `V-ACC.visual/13`, `V-ACC.visual/14`, `V-ACC.visual/4`, `V-ACC.visual/6`
+
+---
+
 ## D-0003 · 2026-12-07 · canvas v116, no board change · The crew see the idea's own checked files on S-09
 
 Summary: On a colleague's idea (`S-09`), the idea's crew see the files the sharer attached to the idea itself, each once it has passed its checks, under "Attached", drawn as `S-06` draws them. That is the exception to `S-09.rules/1` that `P-PRODUCT.privacy` already gives the crew (DEC-104), and it holds only while the idea is open for team-up (DEC-170). Everyone else still sees no files; DEC-107 holds. Already built (BLD-F125), so **Old** is what the pack said before, not what the code does.

@@ -5,8 +5,8 @@
   "canvas_version": 106,
   "date": "2026-11-16"
  },
- "generated": "2026-12-07",
- "last_delta": "D-0003",
+ "generated": "2026-12-09",
+ "last_delta": "D-0004",
  "modules": [
   {
    "id": "P-DECISIONS",
@@ -139,7 +139,7 @@
    "id": "F-A11Y",
    "title": "Accessibility",
    "file": "01-foundations/F-A11Y.md",
-   "rev": 2,
+   "rev": 3,
    "status": "changed",
    "source": "reference/css/kit.css",
    "source_sha": "001aef650dc8a98e",
@@ -156,14 +156,14 @@
     "F-A11Y.rules",
     "F-A11Y.shortcuts"
    ],
-   "last_delta": "D-0001"
+   "last_delta": "D-0004"
   },
   {
    "id": "F-COLOR",
    "title": "Colour",
    "file": "01-foundations/F-COLOR.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "reference/css/kit.css",
    "source_sha": "001aef650dc8a98e",
    "depends_on": [],
@@ -199,7 +199,7 @@
     "F-COLOR.status",
     "F-COLOR.tiers"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0004"
   },
   {
    "id": "F-COPY",
@@ -228,10 +228,10 @@
   },
   {
    "id": "F-ICONS",
-   "title": "Icons and the brand mark",
+   "title": "Icons and the logo",
    "file": "01-foundations/F-ICONS.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "reference/icons/INDEX.md",
    "source_sha": "e1515403aea8bd28",
    "depends_on": [
@@ -247,7 +247,7 @@
     "F-ICONS.mark",
     "F-ICONS.style"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0004"
   },
   {
    "id": "F-MOTION",
@@ -334,8 +334,8 @@
    "id": "F-TYPE",
    "title": "Type",
    "file": "01-foundations/F-TYPE.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "reference/css/kit.css",
    "source_sha": "001aef650dc8a98e",
    "depends_on": [],
@@ -349,14 +349,14 @@
     "F-TYPE.rules",
     "F-TYPE.scale"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0004"
   },
   {
    "id": "C-AVATAR",
    "title": "Avatars and crew faces",
    "file": "02-components/C-AVATAR.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "reference/css/sidebar.css",
    "source_sha": "f5073ad106badcb0",
    "depends_on": [
@@ -380,7 +380,7 @@
     "C-AVATAR.reference",
     "C-AVATAR.ring"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0004"
   },
   {
    "id": "C-BUTTON",
@@ -753,8 +753,8 @@
    "id": "C-INBOX-READER",
    "title": "Inbox: list and reader",
    "file": "02-components/C-INBOX-READER.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "reference/css/boards/Inbox.css",
    "source_sha": "29ba96165b6f0c15",
    "depends_on": [
@@ -773,7 +773,7 @@
     "C-INBOX-READER.reference",
     "C-INBOX-READER.row"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0004"
   },
   {
    "id": "C-LISTEN",
@@ -1080,8 +1080,8 @@
    "id": "C-SIDEBAR",
    "title": "Sidebar (desktop navigation)",
    "file": "02-components/C-SIDEBAR.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "reference/css/sidebar.css",
    "source_sha": "f5073ad106badcb0",
    "depends_on": [
@@ -1122,7 +1122,7 @@
     "C-SIDEBAR.rules",
     "C-SIDEBAR.states"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0004"
   },
   {
    "id": "C-SIMGRID",
@@ -1469,8 +1469,8 @@
    "id": "J-SHARE",
    "title": "Share a problem for the first time",
    "file": "03-journeys/J-SHARE.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "reference/prototype/Landing.dc.html",
    "source_sha": "56f78ff973f9c124",
    "depends_on": [
@@ -1496,7 +1496,7 @@
     "J-SHARE.steps",
     "J-SHARE.variants"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0004"
   },
   {
    "id": "J-SIMILAR",
@@ -1588,8 +1588,8 @@
    "id": "S-01",
    "title": "Landing",
    "file": "04-screens/S-01.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "reference/prototype/Landing.dc.html",
    "source_sha": "56f78ff973f9c124",
    "depends_on": [
@@ -1614,14 +1614,14 @@
     "S-01.reference",
     "S-01.rules"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0004"
   },
   {
    "id": "S-02",
    "title": "Sign in",
    "file": "04-screens/S-02.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "reference/prototype/SignIn.dc.html",
    "source_sha": "7471cde5eb6012a7",
    "depends_on": [
@@ -1650,7 +1650,7 @@
     "S-02.rules",
     "S-02.states"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0004"
   },
   {
    "id": "S-03",
@@ -1910,8 +1910,8 @@
    "id": "S-06",
    "title": "Status: your idea's page",
    "file": "04-screens/S-06.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "reference/prototype/Status.dc.html",
    "source_sha": "e5d7d867ba89e8e5",
    "depends_on": [
@@ -1983,7 +1983,7 @@
     "S-06.rules",
     "S-06.states"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0004"
   },
   {
    "id": "S-06B",
@@ -3062,8 +3062,8 @@
    "id": "L-INBOX",
    "title": "Inbox: one list of what waits on you and what changed",
    "file": "05-logic/L-INBOX.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "reference/copy/Inbox.md",
    "source_sha": "4546f77250600383",
    "depends_on": [
@@ -3086,7 +3086,7 @@
     "L-INBOX.rules",
     "L-INBOX.touchpoints"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0004"
   },
   {
    "id": "L-LISTEN",
@@ -3357,8 +3357,8 @@
    "id": "L-SUBMIT",
    "title": "Sending, the edit window, withdrawing and restoring",
    "file": "05-logic/L-SUBMIT.md",
-   "rev": 1,
-   "status": "baseline",
+   "rev": 2,
+   "status": "changed",
    "source": "reference/copy/Status.md",
    "source_sha": "f5aafae7e8856e2d",
    "depends_on": [
@@ -3386,7 +3386,7 @@
     "L-SUBMIT.touchpoints",
     "L-SUBMIT.withdraw"
    ],
-   "last_delta": "none"
+   "last_delta": "D-0004"
   },
   {
    "id": "L-TEAMUP",
@@ -3623,7 +3623,7 @@
    "id": "V-ACC",
    "title": "Acceptance tests",
    "file": "07-validation/V-ACC.md",
-   "rev": 4,
+   "rev": 5,
    "status": "changed",
    "source": "reference/prototype/Handoff.dc.html",
    "source_sha": "e0334143c46807a2",
@@ -3661,7 +3661,7 @@
     "V-ACC.track",
     "V-ACC.visual"
    ],
-   "last_delta": "D-0003"
+   "last_delta": "D-0004"
   },
   {
    "id": "V-FIELDS",

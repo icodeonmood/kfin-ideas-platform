@@ -1,11 +1,11 @@
 ---
 id: F-TYPE
 title: Type
-rev: 1
-status: baseline
+rev: 2
+status: changed
 source: reference/css/kit.css
 depends_on: []
-last_delta: none
+last_delta: D-0004
 ---
 
 # Type
@@ -21,7 +21,7 @@ last_delta: none
 2. Global settings on the app root: `font-feature-settings: 'cv11' 1` (single-storey a), `-webkit-font-smoothing: antialiased`, `font-kerning: normal`, `text-rendering: optimizeLegibility`, `letter-spacing: -0.006em`.
 3. Headings and legends use `text-wrap: balance`; paragraphs, list items and captions use `text-wrap: pretty`.
 4. Any number that changes or lines up in a column uses tabular figures (`font-variant-numeric: tabular-nums`): counts, times, references, countdowns, money.
-5. Headings are weight 500, never bold. 600 is used only for the brand word, badges, avatar initials and the current phone tab.
+5. Headings are weight 500, never bold. 600 is used only for badges, avatar initials and the current phone tab. The name in the logo is artwork, not type (`F-ICONS.mark`).
 
 ## `F-TYPE.scale` Scale
 

@@ -1,11 +1,11 @@
 ---
 id: C-AVATAR
 title: Avatars and crew faces
-rev: 1
-status: baseline
+rev: 2
+status: changed
 source: reference/css/sidebar.css
 depends_on: [F-COLOR, F-ICONS]
-last_delta: none
+last_delta: D-0004
 ---
 
 # C-AVATAR: Avatars and crew faces
@@ -24,7 +24,7 @@ A disc with initials (two letters, 600 weight). Sizes: 44px (bars), 36px (`.sm`:
 
 1. Up to 4 faces overlap by 8px, each with a 2px white ring; then a text line: "Ravi Nair and 3 others on it" or "4 colleagues on it".
 2. Each face is focusable and names its person on hover and focus (a small ink tooltip above), and exposes the name to screen readers.
-3. System senders use the mark in place of initials ("1%").
+3. System senders ("1%") show the logo's symbol in place of initials: `on-dark` on the ink disc, half the disc's height and at least 16px (`F-ICONS.mark`).
 
 ## `C-AVATAR.reference` Reference (generated)
 

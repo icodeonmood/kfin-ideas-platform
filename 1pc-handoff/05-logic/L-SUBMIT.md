@@ -1,11 +1,11 @@
 ---
 id: L-SUBMIT
 title: Sending, the edit window, withdrawing and restoring
-rev: 1
-status: baseline
+rev: 2
+status: changed
 source: reference/copy/Status.md
 depends_on: [L-SORT, L-HIDE, L-SIMILAR, E-ENTITIES]
-last_delta: none
+last_delta: D-0004
 ---
 
 # L-SUBMIT: Sending, the edit window, withdrawing and restoring
@@ -22,7 +22,7 @@ last_delta: none
 ## `L-SUBMIT.send` Sending
 
 1. On success the idea gets its reference at once, in the form `IDEA-<year>-<six-digit running number>`, and stage "Shared". The person lands on their idea's page (`S-06`, "Just shared").
-2. The first-share moment: the mark draws once in the page header (≤ 1.6s) and never covers content; the reference and the next step are readable immediately.
+2. The first-share moment: the logo's symbol draws once in the page header, stroke by stroke as on Landing (`F-ICONS.mark/7`), in 1.6s at most and never covers content; the reference and the next step are readable immediately.
 3. "Checked and matched" then runs in the background (final hidden-detail pass, similar ideas) and completes within minutes; its result line appears on the track.
 4. The review clock starts: decision due 5 working days after sharing ("The review desk will look at it by Friday 20 November"). Working days follow the KFintech holiday calendar.
 5. The sharer is told on Teams and by email when anything changes (`L-NOTIFY`).
