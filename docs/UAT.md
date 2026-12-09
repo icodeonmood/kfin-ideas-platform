@@ -268,10 +268,10 @@ Run every command from the release checkout, the one the server was deployed or 
 
    Paste back: all of it. Pass: the tag and commit lane A sent for full mode, the same commit in `installed.json`, and `scripts/eval/live.sh`.
 
-   **Then check that every stored text could be opened (BLD-A267).** On its first start on a release that changes the hiding rules (r9, and again r9.3), the worker reads every stored text once more and counts the ones it can't open; the row below is this release's. The assistant can never check such a text, so somebody looks at each one before it is switched on. Do this now, not later: step 5 makes a new worker container, and the old one's log goes with it.
+   **Then check that every stored text could be opened (BLD-A267).** On its first start on a release that changes the hiding rules (r9, and again r9.3 and r9.4), the worker reads every stored text once more and counts the ones it can't open; the row below is this release's. The assistant can never check such a text, so somebody looks at each one before it is switched on. Do this now, not later: step 5 makes a new worker container, and the old one's log goes with it.
 
    ```bash
-   docker exec kfin-ideas-uat-postgres-1 psql -U ideas -d ideas -c "SELECT at, after->>'failed' AS failed, after->>'unreadable' AS unreadable FROM audit_log WHERE action = 'hide.names_backfilled' AND entity = 'job:hide.names_backfill:r9.3' ORDER BY at DESC LIMIT 1"
+   docker exec kfin-ideas-uat-postgres-1 psql -U ideas -d ideas -c "SELECT at, after->>'failed' AS failed, after->>'unreadable' AS unreadable FROM audit_log WHERE action = 'hide.names_backfilled' AND entity = 'job:hide.names_backfill:r9.4' ORDER BY at DESC LIMIT 1"
    ```
 
    Paste back: the row. Pass: one row with `failed` 0 and `unreadable` 0. No row means the worker hasn't finished, or could not: don't go on, and tell lane A. With `unreadable` above 0, don't go on to step 2 yet. List those texts; the lines have IDs only, never a word of a text:

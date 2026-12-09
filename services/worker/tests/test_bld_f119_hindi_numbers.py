@@ -367,8 +367,8 @@ def test_bld_f119_nn3_a_phone_in_hindi_digits_is_refused_in_a_log_line() -> None
 
 
 def test_bld_f119_the_stored_words_pass_runs_once_more_for_these_rules() -> None:
-    assert backfill.RULES == "r9.3"  # moved on by BLD-C281 and BLD-C271, one train (lane E, W-680)
-    assert re.fullmatch(r"job:hide\.names_backfill:r9\.3", backfill.ENTITY)
+    assert backfill.RULES == "r9.4"  # moved on by BLD-C291, with BLD-F128 in it (lane E, W-762)
+    assert re.fullmatch(r"job:hide\.names_backfill:r9\.4", backfill.ENTITY)
 
 
 # ---- "Hide it" and "Hide this": the same number in the other digits ------------------------------------------------
