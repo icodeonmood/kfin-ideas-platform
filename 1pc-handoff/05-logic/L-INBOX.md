@@ -30,7 +30,7 @@ last_delta: D-0004
 | Decision reversed | Sharer, crew, the reviewer | "reversed a decision on your idea" | No | Read the note → `S-06` |
 | Ideas merged by the desk (`NOT DRAWN:` row text) | Both sharers | "merged your idea with Ravi's" | No | Open the idea |
 | Worth revised (`NOT DRAWN:` row text) | Sharer | "revised what your idea is worth" | No | Open the idea |
-| Stage moved | Sharer, crew | "moved your idea to Being built" (sender: the system, shown with the logo's symbol) | No | Open the idea |
+| Stage moved | Sharer, crew | "moved your idea to Being built" (sender: the system, shown with the logo's symbol; not built yet in the Inbox, `P-GAPS.build`) | No | Open the idea |
 | A build team asks | Sharer, crew | "asked you to check new messages" + "By Thu, 19 Nov" | Yes, until done | Opens the conversation |
 | Mention | The person mentioned | "mentioned you" | No | Opens the conversation at the message |
 | Joined your crew | Lead | "joined your crew" | No | Open the idea |
@@ -39,7 +39,7 @@ last_delta: D-0004
 | Sent to the review desk | Sharer | "sent your idea to the review desk" | No | Open the idea |
 | Answer reminder (`NOT DRAWN:` row text) | Sharer | "1 day left to answer Meera's questions" | Yes | "Answer the questions" |
 
-Sender display: a person's name with their role where it matters ("Meera from the review desk", "Rohan Mehta from the Ones Committee"); the system shows as "1%" with the logo's symbol (`C-AVATAR.crew/3`).
+Sender display: a person's name with their role where it matters ("Meera from the review desk", "Rohan Mehta from the Ones Committee"); the system shows as "1%" with the logo's symbol (`C-AVATAR.crew/3`; not built yet in the Inbox, which types "1%" on the ink disc, `P-GAPS.build`).
 
 Contract: `A-API.inbox`.
 
