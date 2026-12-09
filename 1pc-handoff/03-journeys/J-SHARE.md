@@ -1,11 +1,11 @@
 ---
 id: J-SHARE
 title: Share a problem for the first time
-rev: 1
-status: baseline
+rev: 2
+status: changed
 source: reference/prototype/Landing.dc.html
 depends_on: [S-01, S-02, S-04, S-04B, S-05, S-06, L-AUTH, L-DRAFT, L-HIDE, L-SORT, L-SIMILAR, L-SUBMIT]
-last_delta: none
+last_delta: D-0004
 ---
 
 # J-SHARE: Share a problem for the first time
@@ -27,7 +27,7 @@ last_delta: none
 | 9 | `S-05` part 3 | Looks at similar ideas; previews; keeps theirs separate or asks to merge | See `J-SIMILAR` | `L-SIMILAR`, `L-MERGE.request` |
 | 10 | `S-05` parts 4 to 6 | Skips, or adds proof, a fix, who would help | Checks each file for personal details | `L-HIDE.files` |
 | 11 | `S-05` part 7 | Reads the summary and the declaration; presses "Submit" | Creates the idea with its reference; starts "Checked and matched" and the 5-working-day clock | `L-SUBMIT.pre`, `L-SUBMIT.send` |
-| 12 | `S-06` | Sees the reference, the stage track, "The review desk will look at it by …", and that they can edit or withdraw until a date | Draws the mark once in the header; notifies on Teams and email | `S-06.states` "Just shared" |
+| 12 | `S-06` | Sees the reference, the stage track, "The review desk will look at it by …", and that they can edit or withdraw until a date | Draws the logo's symbol once in the header (`F-ICONS.mark/7`); notifies on Teams and email | `S-06.states` "Just shared" |
 
 ## `J-SHARE.variants` Variations
 

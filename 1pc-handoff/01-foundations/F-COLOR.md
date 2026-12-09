@@ -1,11 +1,11 @@
 ---
 id: F-COLOR
 title: Colour
-rev: 1
-status: baseline
+rev: 2
+status: changed
 source: reference/css/kit.css
 depends_on: []
-last_delta: none
+last_delta: D-0004
 ---
 
 # Colour
@@ -16,7 +16,7 @@ Machine-readable values: `tokens.json` and `tokens.css` in this folder. Build ev
 
 1. The page is quiet: warm grey paper, near-black ink, white glass cards. Colour means something.
 2. **Blue is the one interactive colour**: links on hover, focus rings, selected chips, current nav item, progress, primary status ("With the review desk", "Picked", "Being built").
-3. **Spark orange belongs to the brand mark** (the slash and dot of the % glyph) and to nothing else in the interface chrome. It also tints one ambient glow on browsing screens.
+3. **Spark orange is the product's orange, not the logo's.** It colours the spark icon on the match badge, is one of the colours in the burst of slashes on Send (`F-MOTION.inside`), and tints one ambient glow on browsing screens; nothing else in the interface chrome. The logo's own orange, `#FF6A00`, stays inside the logo's files and is never a token (`F-ICONS.mark/6`, DEC-172): on white it measures 2.87:1, under the 3:1 that icons and control edges need.
 4. **Warm colour means "needs you".** Amber is used for anything waiting on the signed-in person (pill "Needs you", countdowns, a question waiting). Because of that, avatar rings are neutral grey everywhere except where a tier is the subject (see `F-COLOR.tiers`).
 5. **Status is never colour alone.** Every status has a dot plus words (see `C-PILL`). Errors have an icon plus words.
 6. No colour at full saturation and full brightness. All accents were conditioned in OKLCH to 87% of their original chroma at the same lightness (round R34). Do not "brighten" them.
@@ -40,7 +40,7 @@ Machine-readable values: `tokens.json` and `tokens.css` in this folder. Build ev
 | `--blue` | `#395DED` | Interactive, focus ring, selection ring, progress |
 | `--blueT` | `#2948C6` | Blue text on white or wash (passes 4.5:1) |
 | `--wash` | `#EEF1FF` | Selected chip fill, blue pill fill, blue note fill |
-| `--spark` | `#F46835` | Brand mark only |
+| `--spark` | `#F46835` | The match badge's spark icon, one colour of the Send burst, one ambient glow (`F-COLOR.principles/3`); never the logo |
 
 Supporting neutrals that are fixed values in the kit (keep them as tokens in the build; suggested names in `tokens.json`):
 

@@ -1,11 +1,11 @@
 ---
 id: C-SIDEBAR
 title: Sidebar (desktop navigation)
-rev: 1
-status: baseline
+rev: 2
+status: changed
 source: reference/css/sidebar.css
 depends_on: [F-COLOR, F-ICONS, C-AVATAR]
-last_delta: none
+last_delta: D-0004
 ---
 
 # C-SIDEBAR: Sidebar (desktop navigation)
@@ -14,7 +14,7 @@ last_delta: none
 
 Fixed to the left edge, full height, 256px wide, frosted glass (`F-COLOR.glass`), with a soft blue glow at its top left. Padding 16px 12px. Top to bottom:
 
-1. **Top row** (48px): the brand (mark + "1% Club", links to Home) and the fold button (40px, radius 12px).
+1. **Top row** (48px): the logo, a link to Home named "1% Club, Home" (the horizontal lock-up, 24px tall; folded, the symbol alone, 28px tall; `F-ICONS.mark`), and the fold button (40px, radius 12px).
 2. **Share a problem**: ink button, 46px tall, radius 12px, a plus icon, and a `P` key hint at the right end (22px tile, white 16% fill). Links to `S-04`.
 3. **Nav items** (44px tall, radius 12px, 20px icon + label, 450 15px, `--ink2`): Home, Find your crew, Wall, Inbox. Inbox has a count badge at the right end (22px tall, `--blue` fill, white 600 12px). Role-specific items follow: "Review desk" for reviewers, "Ones Committee" for committee members.
 4. **Sections** (22px above the first, 16px between): a small heading (500 12.5px `--mute`) with optional actions, then rows (36px, 14px text, a 7px status dot, ellipsis).
@@ -34,7 +34,7 @@ Fixed to the left edge, full height, 256px wide, frosted glass (`F-COLOR.glass`)
 
 ## `C-SIDEBAR.fold` Folding
 
-1. The fold button narrows the bar to 76px. Icons stay put; labels, the key hint and the sections slide 8px left and fade (220 to 300ms). The content area widens with it over 340ms (`cubic-bezier(.2,0,0,1)`).
+1. The fold button narrows the bar to 76px. The lock-up gives way to the symbol (`C-SIDEBAR.anatomy/1`). Icons stay put; labels, the key hint and the sections slide 8px left and fade (220 to 300ms). The content area widens with it over 340ms (`cubic-bezier(.2,0,0,1)`).
 2. Folded: items are 52px wide icon buttons; the Inbox count becomes a small badge on the icon; each icon names itself in an ink tooltip to its right on hover and focus; a "My ideas" icon appears (it has no item when the bar is open because "Your ideas" covers it).
 3. The fold state is remembered per person and device.
 4. The button's label is "Fold the side bar" / "Open the side bar", with `aria-controls` and `aria-expanded`.
