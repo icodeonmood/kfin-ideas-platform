@@ -56,8 +56,13 @@ _DEVA_LETTER = "[\u0904-\u0939\u0958-\u0961\u0972-\u097f]\u093c?[\u093e-\u094c\u
 # English letters said in Hindi in two letters (एम, आर); one-letter ones (ए, के) are _DEVA_LETTER.
 _DEVA_LETTER_NAMES = "एफ|एच|एल|एम|एन|एस|आर|आई|वाई|क्यू|एक्स|डब्ल्यू|जेड|ज़ेड"
 _INITIAL = f"(?:[A-Za-z]|{_DEVA_LETTER_NAMES}|{_DEVA_LETTER})"
+# BLD-C291: what may stand just before a title or an initial. A space, a bracket or a quote, and also a mark that joins it
+# to an email or another word with no space ("asha40@gmail.com/R. Subbulakshmi", "kr@x.in.P. Thangavel"). A capital
+# initial may also follow a small letter: run into the email, "\u2026gmail.comK. Venkatesh". Both only ever hide more.
+_LEAD_AFTER = "\\s(\"'\u201c\u2018)\\[\\]{}<>/\\\\|;:,=_.-"
 _LEAD = re.compile(
-    f"(?:(?<![^\\s(\"'\u201c\u2018])(?:(?i:{_TITLES})|{_DEVA_TITLES}|{_INITIAL}(?:\\.{_INITIAL})*)\\.[ \u00a0]+)+$"
+    f"(?:(?:(?<![^{_LEAD_AFTER}])|(?<=[a-z])(?=[A-Z]\\.))"
+    f"(?:(?i:{_TITLES})|{_DEVA_TITLES}|{_INITIAL}(?:\\.{_INITIAL})*)\\.[ \u00a0]+)+$"
 )
 _LEAD_REACH = 80  # characters looked back from a name for its titles and initials
 
