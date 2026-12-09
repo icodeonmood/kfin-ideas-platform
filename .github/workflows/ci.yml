@@ -1,123 +1,980 @@
-# CI for kfin-ideas-platform. The Makefile is the contract; this file only calls it, so the same gates can
-# move to KFin's own CI (GitLab, Azure DevOps) unchanged when IT provides the internal repo (BLD-026).
-# Synthetic data only. No secrets are needed: LLM_MODE=fake, EMBEDDINGS_MODE=hash, OIDC_MODE=mock.
+# Rehearsal 14, DRY RUN (lane A; throwaway branch a/rehearsal14-dry-1, never landed). The r8 path only, to e/train-84 (RULES still r9.3,
+# F128 in): tries rehearsal 14's new planted case (a customer's name run into a colleague's, BLD-F128) before lane E names r9.4's commit.
+# Not the tag rehearsal. Made-up data only.
 name: ci
 
-# Every code push to main and every pull request runs the full gates (DEC-093, BLD-159); a newer push cancels the
-# run still going for the same branch, and pushes that change only docs skip it. Also by hand (Run workflow).
 on:
-  push:
-    branches: [main]
-    paths-ignore: ["docs/**", "*.md"]  # docs and top-level notes only; seed and agent Markdown still run it
-  pull_request:
-    paths-ignore: ["docs/**", "*.md"]  # docs and top-level notes only; seed and agent Markdown still run it
   workflow_dispatch:
+    inputs:
+      to:
+        description: "TO: the r9.3 candidate (dry run), all 40 characters (no branch, tag or short SHA)"
+        required: true
+        type: string
 
 concurrency:
-  # On main every commit gets its own check, so a new push never cancels the one already running (BLD-A184:
-  # 5 of 25 main runs were cancelled on 16 Nov). Other branches keep only their latest run.
-  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TO: ${{ inputs.to }}   # checked to be 40 hex characters before anything else runs
+  OUTCOMES: db/migrations/20261122300900_suggestion_outcomes.sql
 
 jobs:
-  # The journey suite is a gate too (BLD-A230; the Thu 19 Nov 14:00 gates in SHIP_PLAN_1PC.md, added from 09:30 at
-  # lane G's ask): every run off main walks every journey (apps/web/journeys) on its own runner, beside the gates,
-  # with no retries. On main the suite runs from journeys.yml's own push trigger instead, and lane G reads those runs.
   journeys:
-    if: github.ref != 'refs/heads/main'
+    if: false
     uses: ./.github/workflows/journeys.yml
 
   gates:
+    name: "rehearse ${{ matrix.from }} -> TO (prod)${{ matrix.keep == 1 && ', kept, drill' || (matrix.hold == 1 && ', held' || '') }}"
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    env:
-      # BLD-A244: make test and make e2e also write JUnit XML here; uploaded below as the go/no-go CI report.
-      TEST_RESULTS: ${{ github.workspace }}/test-results
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { from: launch-2026-11-20-r8, keep: 1, hold: 0 }
+    defaults:
+      run:
+        shell: bash   # -eo pipefail
     steps:
+      - name: TO is one exact commit (40 hex characters)
+        run: |
+          [[ "$TO" =~ ^[0-9a-f]{40}$ ]] || { echo "TO must be exactly 40 lowercase hex characters, not a branch, tag or short SHA"; exit 1; }
+          echo "TO $TO"
+
       - uses: actions/checkout@v4
-
-      - uses: astral-sh/setup-uv@v6
         with:
-          version: "0.9.27"
+          ref: ${{ env.TO }}
+          fetch-depth: 0   # the launch tags: FROM
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
-
-      - name: Install dependencies
-        # BLD-A262: usually about a minute; the slowest that passed took 10 min 48 s. A download that hangs fails here.
-        timeout-minutes: 15
+      - name: The runner (disk for two builds, Docker, the tags, the exact TO)
         run: |
-          cd services/worker && uv sync --frozen
-          # BLD-G012: Chromium's deps come from Ubuntu's archive; the runner's packages.microsoft.com source can 403 and fail apt-get update.
-          { grep -ls packages.microsoft.com /etc/apt/sources.list.d/* || true; } | xargs -r sudo rm -fv
-          cd ../../apps/web && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
+          echo "docker $(docker version --format '{{.Server.Version}}'), compose $(docker compose version --short)"
+          echo "FROM ${{ matrix.from }} = $(git rev-parse '${{ matrix.from }}^{commit}')"
+          echo "TO   $(git rev-parse HEAD)"
+          [[ "$(git rev-parse HEAD)" == "$TO" ]] || { echo "HEAD is not TO"; exit 1; }
+          for t in launch-2026-11-20-r9.3 launch-2026-11-20-r9.2 launch-2026-11-20-r9.1 launch-2026-11-20-r9 launch-2026-11-20-r8 launch-2026-11-20-r7 launch-2026-11-20-r6 launch-2026-11-20-r5; do
+            git merge-base --is-ancestor "$t" HEAD && echo "$t is an ancestor of TO" || echo "$t is NOT an ancestor of TO"
+          done
+          # r6.1 was cut on a side branch: not an ancestor. TO carries it when its fix commit has a patch-equivalent
+          # here ("-"); 8dfdd988 holds r6.1's own docs rows only, so it shows "+".
+          echo "r6.1's commits against TO (- = carried):"; git cherry HEAD launch-2026-11-20-r6.1 launch-2026-11-20-r6 | cut -c1-12
+          echo "migrations TO has that FROM lacks: $(LC_ALL=C comm -13 <(git ls-tree --name-only '${{ matrix.from }}' db/migrations/ | sort) <(git ls-tree --name-only HEAD db/migrations/ | sort) | grep -c . || true)"
+          git cat-file -e "HEAD:$OUTCOMES" 2>/dev/null && echo "TO carries $OUTCOMES" || echo "TO does not carry $OUTCOMES"
+          [[ -z "$(git status --porcelain)" ]] && echo "checkout clean"
+          # From r9.3 the candidate changes the worker's hiding code (C269, C289, F128, C291) and draft code (C261), the web app and docs;
+          # the database, stack files, agents and seed are r9.3's.
+          echo "r9.3 -> TO, files changed: $(git diff --name-only launch-2026-11-20-r9.3 HEAD | wc -l)"
+          echo "  outside the web app (services db infra agents seed scripts Makefile): $(git diff --name-only launch-2026-11-20-r9.3 HEAD -- services db infra agents seed scripts Makefile | wc -l)"
+          git diff --name-only launch-2026-11-20-r9.3 HEAD -- services db infra agents seed scripts Makefile | grep -v '^services/worker/tests/' || true
+          echo "  of them db infra agents seed Makefile (none wanted): $(git diff --name-only launch-2026-11-20-r9.3 HEAD -- db infra agents seed Makefile | wc -l)"
+          grep -n '^RULES = ' services/worker/hide/backfill.py
+          grep -qx 'RULES = "r9.3"' services/worker/hide/backfill.py && echo "check ok: RULES is r9.3" || { echo "check FAILED: RULES is not r9.3"; exit 1; }
+          # docs/UAT.md, full mode's check that every stored text could be opened: the sentence names this release, and its command
+          # this release's row (lane G's catch, W-781; the command is run word for word in full mode's step 1 below).
+          grep -n 'a release that changes the hiding rules' docs/UAT.md | cut -c1-220
+          grep -q 'a release that changes the hiding rules (r9, .*r9\.3)' docs/UAT.md && echo "check ok: UAT.md's sentence names r9.3" || { echo "check FAILED: UAT.md's sentence does not name r9.3"; exit 1; }
+          grep -n "entity = 'job:hide.names_backfill:" docs/UAT.md | cut -c1-80
+          [[ "$(grep -c "entity = 'job:hide.names_backfill:r9\.3'" docs/UAT.md)" -ge 1 && "$(grep "entity = 'job:hide.names_backfill:" docs/UAT.md | grep -vc "names_backfill:r9\.3'")" == 0 ]] \
+            && echo "check ok: UAT.md reads r9.3's row only" || { echo "check FAILED: UAT.md reads another release's row"; exit 1; }
 
-      - name: Lint (ruff, mypy, eslint, prettier, tsc, OKF validator, no model SDK outside the gateway, log scrubber)
-        run: make lint
-
-      - name: Start the local stack (AT-B1-01)
-        # The worker runs as the runner's user so it and the host-side seed share ./.data (Linux keeps file owners).
+      - name: "The made-up texts, the stand-in for the model, and IT's reads"
         run: |
-          make .env
-          printf 'WORKER_UID=%s\nWORKER_GID=%s\n' "$(id -u)" "$(id -g)" >> .env
-          make up
+          cat > "$RUNNER_TEMP/texts.py" <<'PY'
+          """Made-up texts for rehearsal 7. plant: on r8, once its own names pass has finished. check / on: on r9, the same texts after
+          its one-time jobs, and with the assistant on. Prints ids, counts and yes or no only."""
+          import json, sys, time
+          from core.db import connect
+          from hide import backfill
+          from onepc.context import open_text
 
-      - name: Seed the company repo
-        run: make seed
+          NUMBER = "१२३४५६७/८९"
+          COLLEAGUE = "Anita Desai"  # made up, as in lane F's test; planted as a users row, so the directory reads her as a colleague
+          TEXTS = {  # whose, the words, what must not show on r9
+              "hindi": ("SYN-00013", f"फोलियो {NUMBER} का फॉर्म दो बार वापस आया।", "१२३४५६७"),  # BLD-F119
+              "glued": ("SYN-00014", "Asha 6990323479 asked why the form is late.", "Asha"),  # BLD-F119
+              "spaces": ("SYN-00015", "Customer Sunita  Joshi waits for Meera Nair.", "Sunita"),  # BLD-C265: stopped r8's pass
+              "again": ("SYN-00016", "Folio 1234567/89 belongs to Farhan Qureshi. The form came back twice.", "Farhan"),  # BLD-C264
+              "broken": ("SYN-00017", "The form came back twice.", None),  # its sealed words are made unreadable
+              "gate": ("SYN-00018", "We told Zubin Raxqqv to wait a week.", "Zubin"),  # only the assistant finds this one
+              "colleague": ("SYN-00012", f"Customer Jamburika Qureshi {COLLEAGUE} folio 1234567/89 waits.", "Jamburika"),  # BLD-F128
+          }
+          MORE = ["colleague"]  # also planted on the held r9.3 stack
+          LINES = {  # beside the messages: what is read, what must not show
+              "title_hindi": ("hindi", "SELECT title AS t FROM ideas WHERE id = %s", "१२३४५६७"),  # BLD-F120
+              "title_again": ("again", "SELECT title AS t FROM ideas WHERE id = %s", "Farhan"),  # BLD-C264
+              "file_name": ("hindi", "SELECT name AS t FROM attachments WHERE idea_uuid = %s", "1234567"),  # BLD-F121
+          }
+          FILES = {  # on the idea "again", both marked checked, as if the assistant had been on: what BLD-B296 reads again after a hide
+              "Waiting list.md": ("Synthetic. Ten forms wait for a second signature.\n", "checked"),
+              "Refund form.md": ("Synthetic. The refund for Farhan Qureshi is late.\n", "personal_data_found"),
+          }
+          R8, R9, R93, SWEEP = "job:hide.names_backfill:r8", "job:hide.names_backfill:r9", "job:hide.names_backfill:r9.3", "job:hide.rehidden_sweep"
+          RNEW = "job:hide.names_backfill:r9.3"  # TO's pass
 
-      - name: Unit and integration tests (B1 acceptance tests)
-        run: make test
 
-      - name: End-to-end and accessibility (axe)
-        run: make e2e
+          def colleague(conn):  # a made-up colleague, a users row as sign-in makes one; the same on r8 and r9.3
+              conn.execute("INSERT INTO users (emp_id_hash, name, email, source) VALUES ('rehearsal:colleague', %s, 'anita.desai@kfintech.example', "
+                           "'sign_in') ON CONFLICT DO NOTHING", (COLLEAGUE,))
 
-      - name: Golden sets
-        run: make eval
 
-      - name: Container logs carry no idea text or personal data
-        id: logcheck
-        if: always()
+          def rows(conn, entity):
+              return [r["after"] for r in conn.execute("SELECT after FROM audit_log WHERE entity = %s ORDER BY at", (entity,))]
+
+
+          def until(what, ok, seconds):
+              end = time.monotonic() + seconds
+              while not ok():
+                  if time.monotonic() > end:
+                      sys.exit(f"texts: STOPPED: {what} within {seconds} s")
+                  time.sleep(2)
+
+
+          def message(conn, idea):
+              r = conn.execute("SELECT id, text_encrypted FROM idea_messages WHERE idea_uuid = %s", (idea,)).fetchone()
+              if r is None:
+                  sys.exit(f"texts: STOPPED: draft {idea} has no message (planted after the backup?)")
+              masked = open_text("idea_messages", "text_encrypted", str(r["id"]), r["text_encrypted"])
+              if not masked:
+                  sys.exit(f"texts: STOPPED: the masked copy of draft {idea} does not open")
+              return str(r["id"]), masked
+
+
+          def line(conn, ids, name):
+              key, sql, _ = LINES[name]
+              r = conn.execute(sql, (ids[key],)).fetchone()
+              if r is None or not r["t"]:
+                  sys.exit(f"texts: STOPPED: {name} is empty (planted after the backup?)")
+              return r["t"]
+
+
+          def shows(conn, ids):
+              out = {k: w[2] in message(conn, ids[k])[1] for k, w in TEXTS.items() if w[2]}
+              return out | {n: w[2] in line(conn, ids, n) for n, w in LINES.items()}
+
+
+          def plant(conn):
+              from attachments import files, store
+              from core.config import get_settings
+              from desk.store import code_of
+              from draft.store import Device, Owner, create
+              from hide import desk
+              from identity.codes import emp_id_hash
+
+              def who(emp):
+                  return str(conn.execute("SELECT id FROM users WHERE emp_id_hash = %s AND active", (emp_id_hash(emp),)).fetchone()["id"])
+
+              if backfill.ENTITY != R8:
+                  sys.exit(f"texts: STOPPED: this build's pass is {backfill.ENTITY}, not r8's")
+              until("r8's own pass did not finish", lambda: len(rows(conn, R8)) == 1, 240)
+              colleague(conn)
+              ids, device = {}, Device.of("laptop", "rehearsal-7")
+              for key, (emp, text, _) in TEXTS.items():
+                  uid = who(emp)
+                  ids[key], _ = create(conn, Owner(uid, code_of(conn, uid)), device, channel="web", text=text)
+              conn.execute("UPDATE ideas SET title = %s WHERE id = %s", (f"फोलियो {NUMBER} अटका है", ids["hindi"]))
+              files.accept(conn, user_id=who("SYN-00013"), name="फोलियो 1234567.md", data=b"Synthetic. No personal data.\n", draft_id=ids["hindi"])
+              # The desk hides another name in a sent text, after it was saved with two spaces in the customer's.
+              conn.execute("UPDATE ideas SET status = 'with_review_desk', title = 'Forms wait', summary = 'Forms wait for a name', "
+                           "idea_id = next_idea_ref() WHERE id = %s", (ids["spaces"],))
+              text, other = TEXTS["spaces"][1], "Meera Nair"
+              at = text.index(other)
+              desk.desk_hide(conn, ids["spaces"], source_kind="message", source_id=message(conn, ids["spaces"])[0], start=at,
+                             end=at + len(other), by=who("SYN-00002"), selected=other)
+              n = conn.execute("SELECT count(*) AS n FROM attachments WHERE kind = 'file' AND file_state IN ('checked', 'hidden_checked')").fetchone()["n"]
+              print(f"texts: checked files on r8 with the assistant never on, before two are planted: {n} (0 wanted)", flush=True)
+              if n:
+                  sys.exit("texts: STOPPED: r8 checked a file with the assistant off")
+              for name, (words, _) in FILES.items():
+                  files.accept(conn, user_id=who("SYN-00016"), name=name, data=words.encode(), draft_id=ids["again"])
+                  f = conn.execute("SELECT id, store_key FROM attachments WHERE idea_uuid = %s AND name = %s", (ids["again"], name)).fetchone()
+                  store.put(get_settings().s3_bucket_clean, f["store_key"], words.encode())
+                  conn.execute("UPDATE attachments SET file_state = 'checked', state = %s, pages = 1, checks = (checks - 'waiting_for') || "
+                               "'{\"result\": \"clean\", \"gatekeeper\": \"ran\", \"ocr\": false, \"found\": []}' WHERE id = %s", (files.old_state("checked"), f["id"]))
+              # "Show it", a title written with the name meanwhile, then r8's own "Hide it", which masks the message only.
+              uid = who("SYN-00016")
+              hid = str(conn.execute("SELECT id FROM hidden_details WHERE idea_uuid = %s AND kind = 'name'", (ids["again"],)).fetchone()["id"])
+              desk.show(conn, ids["again"], hid, reason="made_up_example", by=uid)
+              conn.execute("UPDATE ideas SET title = 'Refunds for Farhan Qureshi are late' WHERE id = %s", (ids["again"],))
+              desk.hide_again(conn, ids["again"], hid, by=uid)
+              conn.execute("UPDATE idea_words_sealed SET text_encrypted = %s WHERE idea_uuid = %s", (b"\x00", ids["broken"]))
+              print("texts: ids " + json.dumps(ids), flush=True)
+              print("texts: r8 shows " + json.dumps(shows(conn, ids)), flush=True)
+
+
+          def checked(conn, ids):
+              bad = 0
+
+              def want(what, ok):
+                  nonlocal bad
+                  bad += not ok
+                  print(f"texts check {'ok' if ok else 'FAILED'}: {what}", flush=True)
+
+              until("TO's two one-time jobs did not finish", lambda: rows(conn, RNEW) and rows(conn, SWEEP), 600)
+              done, sweep = rows(conn, RNEW), rows(conn, SWEEP)
+              print("texts: r9.3's pass " + json.dumps(done[-1]) + ", the sweep " + json.dumps(sweep[-1]), flush=True)
+              want(f"r8's own finished rows: {len(rows(conn, R8))} (1 wanted)", len(rows(conn, R8)) == 1)
+              want(f"r9's finished rows: {len(rows(conn, R9))} (0 wanted: r8 -> r9.3 runs r9.3's pass only)", len(rows(conn, R9)) == 0)
+              want(f"r9.3's finished rows: {len(done)} (1 wanted)", len(done) == 1)
+              want(f"the sweep's finished rows: {len(sweep)} (1 wanted)", len(sweep) == 1)
+              stored = conn.execute("SELECT count(*) AS n FROM idea_words_sealed").fetchone()["n"]
+              want(f"r9.3's pass read {done[0]['texts']} of {stored} stored texts, {done[0]['unreadable']} unreadable (the broken one only)",
+                   done[0]["texts"] == stored - 1 and done[0]["unreadable"] == 1 and stored >= len(TEXTS))
+              want("nothing failed in either", done[0]["failed"] == 0 and sweep[0]["failed"] == 0)
+              # The names pass runs first and reads the title too, so the sweep can find it hidden already: what counts is that one of the two did it.
+              copies = done[0]["other_copies"] + sweep[0]["copies"]
+              want(f"the sweep looked at {sweep[0]['ideas']} ideas; copies changed by the two jobs: {copies} (the first time 1 or more)", sweep[0]["ideas"] == 2 and (copies >= 1 or done[0]["details"] == 0))
+              left = conn.execute("SELECT count(*) AS n FROM jobs WHERE type IN ('hide.names_backfill', 'hide.rehidden_sweep') AND state <> 'done'").fetchone()["n"]
+              want(f"of the two jobs, not done: {left} (0 wanted)", left == 0)
+              # BLD-B296: the two jobs close an idea's checked files, and each is read again after both have ended.
+              reading = "SELECT count(*) AS n FROM jobs WHERE type = 'file.look' AND state IN ('queued', 'running')"
+              until("the files were not all read again", lambda: not conn.execute(reading).fetchone()["n"], 600)
+              look = conn.execute("SELECT count(*) AS n FROM attachments WHERE checks ? 'look'").fetchone()["n"]
+              want(f"files still closed to be looked at: {look} (0 wanted)", look == 0)
+              closed = [r["after"] for r in conn.execute("SELECT after FROM audit_log WHERE action = 'file.closed_to_look' AND entity = %s", (f"idea:{ids['again']}",))]
+              want(f"the idea's files were closed first: {[len(c['file_ids']) for c in closed]} ([2, ...] wanted)", bool(closed) and len(closed[0]["file_ids"]) == 2)
+              other = conn.execute("SELECT count(*) AS n FROM jobs j WHERE type = 'file.look' AND NOT EXISTS (SELECT 1 FROM attachments a "
+                                   "WHERE a.id = j.payload->>'attachment_id' AND a.idea_uuid = %s)", (ids["again"],)).fetchone()["n"]
+              want(f"other files read again, which the assistant never checked: {other} (0 wanted)", other == 0)
+              for name, (_, state) in FILES.items():
+                  r = conn.execute("SELECT file_state, state FROM attachments WHERE idea_uuid = %s AND name = %s", (ids["again"], name)).fetchone()
+                  want(f"{name}: {r['file_state']} ({state} wanted)", r["file_state"] == state)
+              took = conn.execute("SELECT (SELECT max(at) FROM audit_log WHERE action = 'file.looked_at') - (SELECT max(at) FROM audit_log WHERE entity IN (%s, %s)) AS t", (RNEW, SWEEP)).fetchone()["t"]
+              print(f"texts: from the second job's finishing row to the last file read again: {took}", flush=True)
+              now = shows(conn, ids)
+              for key, still in now.items():
+                  if key != "gate":
+                      want(f"{key}: hidden", not still)
+              want("gate: still readable, as only the assistant finds it", now["gate"])
+              want(f"colleague: {COLLEAGUE} still readable beside the hidden customer (BLD-F128: a colleague is never hidden)",
+                   COLLEAGUE in message(conn, ids["colleague"])[1])
+              return bad
+
+
+          def on(conn, ids):
+              until("the assistant's find was not hidden", lambda: not shows(conn, ids)["gate"], 900)
+              still = [k for k, v in shows(conn, ids).items() if v]
+              print(f"texts check {'ok' if not still else 'FAILED'}: with the assistant on, still readable: {still or 'none'}", flush=True)
+              return len(still)
+
+
+          # BLD-C271 (lane C's test_c271_shown_pieces_db.py, its sentence word for word): the assistant, stood in, quotes the surname; the
+          # rules hide the given name as the rest of the name (BLD-C270); the person shows both pieces. It is planted on r9.3 after r9.3's own
+          # pass has finished, and r9.4's pass must leave it as it is. Beside it, MORE's texts, stored by r9.3, which r9.4's pass must hide.
+          C271_FOLIO = "1234567/89"
+          C271_WORDS = f"We told Sunita Joshi folio {C271_FOLIO} to wait a week."
+          SHOWN_ROWS = [["folio", "patterns", "hidden"], ["name", "gatekeeper", "shown"], ["name", "patterns", "shown"]]
+
+
+          def c271_rows(conn, iid, mid):
+              from hide.core import details_for
+              return sorted([d["kind"], d["found_by"], d["state"]] for d in details_for(conn, iid, "message", mid))
+
+
+          def c271_masked(conn, mid):
+              r = conn.execute("SELECT text_encrypted FROM idea_messages WHERE id = %s", (mid,)).fetchone()
+              return open_text("idea_messages", "text_encrypted", mid, r["text_encrypted"]) if r else None
+
+
+          def md5(text):
+              import hashlib
+              return hashlib.md5((text or "").encode()).hexdigest()
+
+
+          def c271plant(conn):
+              import secrets, uuid
+              from hide import detect, hide_message, show
+              from hide.core import details_for
+              from hide.detect import mask
+              from onepc.context import seal_text
+
+              if backfill.ENTITY != R93:
+                  sys.exit(f"texts: STOPPED: this build's pass is {backfill.ENTITY}, not r9.3's")
+              until("r9.3's own pass and sweep did not finish", lambda: len(rows(conn, R93)) == 1 and len(rows(conn, SWEEP)) == 1, 300)
+
+              def quotes(conn_, text, scope):  # the assistant, stood in: it quotes the surname
+                  return detect.Gate([detect.Found(s, e, "name", "Joshi", "gatekeeper") for s, e in detect.occurrences(text, "Joshi")], checked=True)
+
+              detect.gatekeeper_finds = quotes
+              suffix = secrets.token_hex(3)
+              uid = str(conn.execute("INSERT INTO users (emp_id_hash, name, email, source) VALUES (%s, %s, %s, 'sign_in') RETURNING id",
+                                     (f"rehearsal:{suffix}", f"Synthetic Tester {suffix}", f"tester.{suffix}@kfintech.example")).fetchone()["id"])
+              code = f"CTR-{suffix}"
+              conn.execute("INSERT INTO contributor_map (contributor_code, user_id) VALUES (%s, %s)", (code, uid))
+              iid = str(conn.execute("INSERT INTO ideas (contributor_code, status, kind, title, summary, idea_id) VALUES (%s, 'with_review_desk', "
+                                     "'problem', 'Forms wait a week', 'A customer was told to wait', next_idea_ref()) RETURNING id", (code,)).fetchone()["id"])
+              mid = str(uuid.uuid4())
+              with conn.transaction():
+                  out = hide_message(conn, iid, C271_WORDS, by=uid, source_id=mid, gatekeeper=True)
+                  conn.execute("INSERT INTO idea_messages (id, idea_uuid, seq, via, text_encrypted, char_count) VALUES (%s, %s, 1, 'typed', %s, %s)",
+                               (mid, iid, seal_text("idea_messages", "text_encrypted", mid, out.masked), len(C271_WORDS)))
+              pieces = f"We told {mask('name', 'Sunita')} {mask('name', 'Joshi')} folio {mask('folio', C271_FOLIO)} to wait a week."
+              if out.masked != pieces:
+                  sys.exit(f"texts: STOPPED: r9.3 did not find the name in two pieces: rows {c271_rows(conn, iid, mid)}")
+              for d in details_for(conn, iid, "message", mid):
+                  if d["kind"] == "name":
+                      show(conn, iid, str(d["id"]), reason="made_up_example", by=uid)
+              shown = c271_masked(conn, mid)
+              if shown != f"We told Sunita Joshi folio {mask('folio', C271_FOLIO)} to wait a week." or c271_rows(conn, iid, mid) != SHOWN_ROWS:
+                  sys.exit(f"texts: STOPPED: the two pieces are not both shown on r9.3: rows {c271_rows(conn, iid, mid)}")
+              colleague(conn)
+              more = {}
+              for key in MORE:
+                  words, word = TEXTS[key][1], TEXTS[key][2]
+                  iid2 = str(conn.execute("INSERT INTO ideas (contributor_code, status, kind, title, summary, idea_id) VALUES (%s, 'with_review_desk', "
+                                          "'problem', 'Forms come back', 'A form came back twice', next_idea_ref()) RETURNING id", (code,)).fetchone()["id"])
+                  mid2 = str(uuid.uuid4())
+                  with conn.transaction():
+                      out2 = hide_message(conn, iid2, words, by=uid, source_id=mid2, gatekeeper=False)
+                      conn.execute("INSERT INTO idea_messages (id, idea_uuid, seq, via, text_encrypted, char_count) VALUES (%s, %s, 1, 'typed', %s, %s)",
+                                   (mid2, iid2, seal_text("idea_messages", "text_encrypted", mid2, out2.masked), len(words)))
+                  more[key] = mid2
+                  print(f"texts: {key} on r9.3: {word} {'readable' if word in (c271_masked(conn, mid2) or '') else 'hidden'}", flush=True)
+              print("texts: c271 ids " + json.dumps({"iid": iid, "mid": mid, "md5": md5(shown), "more": more}), flush=True)
+              print(f"texts: c271 on r9.3: both pieces shown, rows {c271_rows(conn, iid, mid)}", flush=True)
+
+
+          def c271check(conn, ids):
+              from hide.detect import mask
+              bad = 0
+
+              def want(what, ok):
+                  nonlocal bad
+                  bad += not ok
+                  print(f"c271 check {'ok' if ok else 'FAILED'}: {what}", flush=True)
+
+              until("r9.4's pass did not finish", lambda: rows(conn, RNEW), 600)
+              done = rows(conn, RNEW)
+              print("texts: r9.4's pass " + json.dumps(done[-1]), flush=True)
+              want(f"r9.4's finished rows: {len(done)} (1 wanted: the pass ran once)", len(done) == 1)
+              want(f"r9.3's rows: {len(rows(conn, R93))}, the sweep's: {len(rows(conn, SWEEP))}, r9's: {len(rows(conn, R9))} (1, 1 and 0 wanted, r9.3's own)",
+                   len(rows(conn, R93)) == 1 and len(rows(conn, SWEEP)) == 1 and len(rows(conn, R9)) == 0)
+              stored = conn.execute("SELECT count(*) AS n FROM idea_words_sealed").fetchone()["n"]
+              want(f"r9.4's pass read {done[0]['texts']} of {stored} stored texts, failed {done[0]['failed']}, unreadable {done[0]['unreadable']}",
+                   done[0]["texts"] == stored and done[0]["failed"] == 0 and done[0]["unreadable"] == 0)
+              left = conn.execute("SELECT count(*) AS n FROM jobs WHERE type = 'hide.names_backfill' AND state <> 'done'").fetchone()["n"]
+              want(f"names pass jobs not done: {left} (0 wanted)", left == 0)
+              shown = c271_masked(conn, ids["mid"])
+              want("the copy others read is the one r9.3 stored, both pieces shown (md5)", md5(shown) == ids["md5"])
+              want("it reads the name as the person shows it, the folio hidden",
+                   shown == f"We told Sunita Joshi folio {mask('folio', C271_FOLIO)} to wait a week.")
+              got = c271_rows(conn, ids["iid"], ids["mid"])
+              want(f"the rows: {got} (C271's pin: {SHOWN_ROWS})", got == SHOWN_ROWS)
+              for key, mid2 in ids["more"].items():
+                  masked2 = c271_masked(conn, mid2) or ""
+                  want(f"{key}: r9.4's pass hid {TEXTS[key][2]} in the copy others read of a text r9.3 stored", bool(masked2) and TEXTS[key][2] not in masked2)
+                  if key == "colleague":
+                      want(f"colleague: {COLLEAGUE} still readable there (BLD-F128)", COLLEAGUE in masked2)
+              return bad
+
+
+          with connect(autocommit=True) as conn:
+              if sys.argv[1] == "plant":
+                  plant(conn)
+              elif sys.argv[1] == "c271plant":
+                  c271plant(conn)
+              else:
+                  sys.exit(1 if {"check": checked, "on": on, "c271check": c271check}[sys.argv[1]](conn, json.loads(sys.argv[2])) else 0)
+          PY
+          cat > "$RUNNER_TEMP/stub.py" <<'PY'
+          """A stand-in for the model on the rehearsal's own Docker network: it speaks the Messages API and answers each agent with that
+          agent's first example. Its log has the agent's name and two counts a request, never a word of it. Made-up data, no key."""
+          import http.server, json, pathlib, re
+
+          NEVER = ["१२३४५६७", "1234567", "6990323479", "Farhan", "Sunita", "Asha ", "Meera"]  # planted, and hidden before the switch-on
+          ANSWERS = {}
+          for p in sorted(pathlib.Path("/agents").glob("*/schema.json")):
+              examples = sorted((p.parent / "examples").glob("*.json"))
+              if examples:
+                  ANSWERS[json.loads(p.read_text())["title"]] = json.loads(examples[0].read_text())["output"]
+
+
+          class H(http.server.BaseHTTPRequestHandler):
+              def do_POST(self):
+                  req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                  said = "\n".join(m["content"] if isinstance(m["content"], str) else "\n".join(b.get("text", "") for b in m["content"]) for m in req["messages"])
+                  title = req["output_config"]["format"]["schema"].get("title", "")
+                  out = json.loads(json.dumps(ANSWERS.get(title)))
+                  if title.startswith("gatekeeper"):
+                      tag = re.search(r"We told (\[\[PERSON_\d+\]\]) to wait a week", said)
+                      if tag:
+                          out["investor_context_tags"] = [tag.group(1)]
+                      elif "Zubin Raxqqv" in said:
+                          out["personal_data"] = {"found": True, "confidence": 0.97, "spans": [{"field": "text", "quote": "Zubin Raxqqv",
+                              "data_type": "investor_or_customer_name", "confidence": 0.97, "reason": "a customer's name"}]}
+                  print(json.dumps({"agent": title, "answered": out is not None, "planted_values_seen": sum(v in said for v in NEVER),
+                                    "tags": len(set(re.findall(r"\[\[[A-Z_]+_\d+\]\]", said)))}), flush=True)
+                  body = json.dumps({"id": "msg_rehearsal", "type": "message", "role": "assistant", "model": req["model"],
+                                     "content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}], "stop_reason": "end_turn",
+                                     "stop_sequence": None, "usage": {"input_tokens": len(said) // 4, "output_tokens": 100}}).encode()
+                  self.send_response(200 if out is not None else 400)
+                  self.send_header("Content-Type", "application/json")
+                  self.send_header("Content-Length", str(len(body)))
+                  self.end_headers()
+                  self.wfile.write(body)
+
+              def log_message(self, *a):
+                  pass
+
+
+          print(json.dumps({"agents": len(ANSWERS)}), flush=True)
+          http.server.ThreadingHTTPServer(("0.0.0.0", 9999), H).serve_forever()
+          PY
+          python3 -I -m py_compile "$RUNNER_TEMP/texts.py" "$RUNNER_TEMP/stub.py" && echo "both compile"
+          cat > "$RUNNER_TEMP/reads.sh" <<'SH'
+          # IT's reads for r9's pack, word for word but for the container's name.
+          echo "== read: Hide it after Show it"
+          docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -c "SELECT count(*) AS hidden_again, count(DISTINCT a.entity) AS ideas, count(DISTINCT a.entity) FILTER (WHERE i.idea_id IS NOT NULL) AS already_sent, to_char(min(a.at) AT TIME ZONE 'Asia/Kolkata', 'DD Mon HH24:MI') AS first_ist, to_char(max(a.at) AT TIME ZONE 'Asia/Kolkata', 'DD Mon HH24:MI') AS last_ist FROM audit_log a LEFT JOIN ideas i ON a.entity = 'idea:' || i.id::text WHERE a.action = 'hide.rehidden'"
+          echo "== read: files in the client list"
+          docker exec kfin-ideas-uat-rehearsal-worker-1 sh -c 'cd "$COMPANY_REPO_PATH/taxonomy" && echo "client files: $(ls clients | grep -c "^CLI-"), glossary files: $(ls glossary | grep -c "^GL-")"'
+          echo "== read: how many ideas the sweep will look at"
+          docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -c "WITH acted AS ( SELECT i.id, bool_or(a.action = 'hide.rehidden') AS again, bool_or(a.action = 'hide.desk_hidden') AS desk FROM audit_log a JOIN ideas i ON a.entity = 'idea:' || i.id::text WHERE a.action IN ('hide.rehidden', 'hide.desk_hidden') GROUP BY i.id ), kept AS ( SELECT p.idea_uuid, m FROM idea_parts p CROSS JOIN LATERAL jsonb_array_elements( CASE WHEN jsonb_typeof(p.value) = 'array' THEN p.value ELSE '[]'::jsonb END) m WHERE p.key = 'similar' ), previewed AS ( SELECT DISTINCT i.id FROM kept JOIN ideas i ON i.idea_id = kept.m->'idea'->>'id' WHERE EXISTS (SELECT 1 FROM hidden_details d WHERE d.idea_uuid = i.id AND d.state = 'hidden' AND d.vault_tag IS NOT NULL) ) SELECT (SELECT count(*) FROM acted WHERE again) AS ideas_hidden_again, (SELECT count(*) FROM acted WHERE desk) AS ideas_desk_hidden, (SELECT count(*) FROM previewed) AS ideas_in_a_list, (SELECT count(*) FROM (SELECT id FROM acted UNION SELECT id FROM previewed) x) AS ideas_in_all, (SELECT count(DISTINCT idea_uuid) FROM kept WHERE m ? 'my_request' OR m->'idea' ?| ARRAY['compare', 'compare_with']) AS lists_to_clean"
+          echo "== read: numbers written in Hindi that are still readable"
+          docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -c "WITH t(place, idea, txt) AS ( SELECT 'title, summary, how often, helpers', i.id, x FROM ideas i CROSS JOIN LATERAL unnest(ARRAY[i.title, i.summary, i.often, i.helper_text]) x UNION ALL SELECT 'draft parts', p.idea_uuid, x FROM idea_parts p CROSS JOIN LATERAL unnest(ARRAY[p.value::text, p.why, p.source_quote]) x UNION ALL SELECT 'my fix', f.idea_uuid, x FROM idea_fix f CROSS JOIN LATERAL unnest(ARRAY[f.how, f.needs, f.risks, f.solved_note]) x UNION ALL SELECT 'file names', a.idea_uuid, a.name FROM attachments a ), m AS (SELECT place, idea, txt ~ '([\u0660-\u0669\u06F0-\u06F9\u0966-\u096F\u09E6-\u09EF\u0A66-\u0A6F\u0AE6-\u0AEF\u0B66-\u0B6F\u0BE6-\u0BEF\u0C66-\u0C6F\u0CE6-\u0CEF\u0D66-\u0D6F][ -]?){5,}[\u0660-\u0669\u06F0-\u06F9\u0966-\u096F\u09E6-\u09EF\u0A66-\u0A6F\u0AE6-\u0AEF\u0B66-\u0B6F\u0BE6-\u0BEF\u0C66-\u0C6F\u0CE6-\u0CEF\u0D66-\u0D6F]' AS own, txt ~ '(((\u092B\u093C?|\u095E)\u094B\u0932\u093F\u092F\u094B|\u0916\u093E\u0924|\u092C\u0948\u0902\u0915).{0,30}[0-9]{6,}|[0-9]{6,}.{0,30}((\u092B\u093C?|\u095E)\u094B\u0932\u093F\u092F\u094B|\u0916\u093E\u0924|\u092C\u0948\u0902\u0915))' AS near FROM t WHERE txt IS NOT NULL) SELECT place, count(*) AS texts_read, count(*) FILTER (WHERE own) AS indian_digits, count(*) FILTER (WHERE near) AS beside_a_hindi_word, count(DISTINCT idea) FILTER (WHERE own OR near) AS ideas FROM m GROUP BY place ORDER BY place"
+          echo "== read: files by where their check stands"
+          docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -c "SELECT coalesce(file_state, 'none') AS file_state, state AS old_state, count(*) AS files, count(*) FILTER (WHERE checks->>'gatekeeper' IN ('ran', 'true')) AS assistant_read_it, count(*) FILTER (WHERE delivery_id IS NOT NULL) AS on_a_delivery FROM attachments WHERE kind = 'file' GROUP BY 1, 2 ORDER BY 1, 2"
+          SH
+          bash -n "$RUNNER_TEMP/reads.sh" && echo "reads.sh: $(grep -c '^docker exec' "$RUNNER_TEMP/reads.sh") reads"
+
+      - name: "Install ${{ matrix.from }} in production mode with files, upgrade to TO, roll back, upgrade again"
         run: |
-          docker compose -f infra/docker-compose.yml --project-directory . --env-file .env \
-            logs --no-color --no-log-prefix worker web > container.log
-          cd services/worker && uv run --frozen python ../../scripts/ci/check_logs.py ../../container.log
+          W="$PWD/.data-uat-upgrade-rehearsal"
+          # As IT did once on the launch server (UAT.md): the data folder to the worker's uid 10001, ops/ and backups/
+          # to the deploy account. The rehearsal makes $W/data itself, so this waits for it.
+          (
+            for _ in $(seq 1 3000); do
+              if [[ -d "$W/data" ]]; then
+                sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" "$W/data/ops" "$W/data/backups"
+                sudo chown 10001 "$W/data"
+                echo "runner: $W/data owned by uid 10001; ops/ and backups/ by $(id -un), mode 700"
+                exit 0
+              fi
+              sleep 0.1
+            done
+            echo "runner: $W/data did not appear in 300 s"
+          ) &
+          CHOWN=$!
+          # Every start of the project's worker (not the one-off `compose run` ones): its log from that start on, to a file.
+          # The old containers go at each upgrade, so their logs are followed while they run.
+          mkdir -p "$RUNNER_TEMP/starts"
+          cat > "$RUNNER_TEMP/follow.sh" <<'SH'
+          n=0
+          docker events --filter type=container --filter event=start \
+            --filter label=com.docker.compose.project=kfin-ideas-uat-rehearsal \
+            --filter label=com.docker.compose.service=worker --filter label=com.docker.compose.oneoff=False \
+            --format '{{.Actor.ID}} {{.TimeNano}}' \
+          | while read -r id t; do
+              n=$(( n + 1 ))
+              docker logs -f --since "${t:0:10}.${t:10}" "$id" > "$RUNNER_TEMP/starts/$(printf '%02d' "$n")-${id:0:12}.log" 2>&1 &
+            done
+          SH
+          nohup bash "$RUNNER_TEMP/follow.sh" > "$RUNNER_TEMP/follow.out" 2>&1 &
+          # r8 only: the planted texts go in while r8 serves, after the people are in and before the upgrade's backup
+          # (its image builds come first). The check after the last upgrade reads them from the restored backup, so a
+          # text that missed the backup stops that check.
+          PLANT=""
+          if [[ "${{ matrix.keep }}" == "1" ]]; then
+            (
+              for _ in $(seq 1 6000); do
+                if grep -q '^smoke: all checks passed$' "$W/people-prod.log" 2>/dev/null; then
+                  docker exec -i kfin-ideas-uat-rehearsal-worker-1 python - plant < "$RUNNER_TEMP/texts.py" \
+                    > "$RUNNER_TEMP/planted.txt" 2> "$RUNNER_TEMP/planted.err" || exit 1
+                  bash "$RUNNER_TEMP/reads.sh" > "$RUNNER_TEMP/reads-r8.txt" 2>&1
+                  exit $?
+                fi
+                sleep 0.2
+              done
+              exit 1
+            ) &
+            PLANT=$!
+          fi
+          # r9.3 only: BLD-C271's case and MORE's texts go in while r9.3 serves, after its own names pass and sweep, before the upgrade's backup.
+          if [[ "${{ matrix.from }}" == "launch-2026-11-20-r9.3" ]]; then
+            (
+              for _ in $(seq 1 6000); do
+                if grep -q '^smoke: all checks passed$' "$W/people-prod.log" 2>/dev/null; then
+                  docker exec -i kfin-ideas-uat-rehearsal-worker-1 python - c271plant < "$RUNNER_TEMP/texts.py" \
+                    > "$RUNNER_TEMP/planted.txt" 2> "$RUNNER_TEMP/planted.err"
+                  exit $?
+                fi
+                sleep 0.2
+              done
+              exit 1
+            ) &
+            PLANT=$!
+          fi
+          make .env   # the dev env file, as the usual gates make it (gitignored, so the checkout stays clean)
+          KEEP=$(( ${{ matrix.keep }} | ${{ matrix.hold }} )) make uat-rehearsal-upgrade FROM=${{ matrix.from }} REHEARSE_APP_ENV=prod 2>&1 \
+            | tee "$RUNNER_TEMP/rehearsal.log"
+          wait "$CHOWN"
+          if [[ -n "$PLANT" ]]; then
+            if wait "$PLANT"; then cat "$RUNNER_TEMP/planted.txt"; if [[ -f "$RUNNER_TEMP/reads-r8.txt" ]]; then echo "IT's reads on r8, after the texts:"; cat "$RUNNER_TEMP/reads-r8.txt"; fi; else
+              cat "$RUNNER_TEMP/planted.txt" || true
+              echo "the texts were not planted: $(grep -oE '^[A-Za-z_.]+(Error|Exception|Stop)' "$RUNNER_TEMP/planted.err" | tail -1)"; exit 1
+            fi
+          fi
+          echo
+          echo "== summary lines"
+          grep -E '^(FROM|TO) |PASS|FAIL|migrations applied now|file checks:|^rehearsal: ' "$RUNNER_TEMP/rehearsal.log" || true
+          grep -qx 'rehearsal: upgrade, rollback and upgrade again all passed' "$RUNNER_TEMP/rehearsal.log"
 
-      # The CI report for the go/no-go (ARCHITECTURE §9.3, "Every B1-B7 acceptance test passes"; BLD-A244): the JUnit
-      # XML of the Python, web unit and end-to-end tests, and the golden-set reports, on every run, pass or fail. Test
-      # names and synthetic data only (non-negotiable 11); no container log goes in it.
-      - name: Keep the test results (the go/no-go CI report)
+      - name: "Migrations: the outcomes one applied once per upgrade from a build without it, never from r7, then nothing pending"
+        run: |
+          L="$RUNNER_TEMP/rehearsal.log"
+          V="$(basename "$OUTCOMES" | cut -d_ -f1)"
+          if ! git cat-file -e "HEAD:$OUTCOMES" 2>/dev/null; then
+            echo "SKIPPED: TO does not carry $OUTCOMES (T41 is not in this build): lane C's outcomes checks not run"
+            echo "**SKIPPED (${{ matrix.from }}): TO does not carry \`$(basename "$OUTCOMES")\`; lane C's outcomes checks not run.**" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          FAILED=0
+          # From r6.1 and r5: applied and listed by the upgrade and by the upgrade again. From r7, which has it already:
+          # applied once, by r7's own install, and never listed by an upgrade.
+          WANT=2 LIST=2
+          ! git cat-file -e "${{ matrix.from }}:$OUTCOMES" 2>/dev/null || { WANT=1; LIST=0; }
+          new="$(LC_ALL=C comm -13 <(git ls-tree --name-only '${{ matrix.from }}' db/migrations/ | sort) <(git ls-tree --name-only HEAD db/migrations/ | sort) | grep -c . || true)"
+          said="$(grep -cx "migrations applied now: $new" "$L" || true)"
+          [[ "$said" -eq 2 ]] && echo "check ok: both upgrades said: migrations applied now: $new" \
+            || { echo "check FAILED: \"migrations applied now: $new\" printed $said times, 2 wanted"; FAILED=1; }
+          applied="$(grep -c "Applying: $(basename "$OUTCOMES")" "$L" || true)"
+          # Once in the upgrade and once in the upgrade again: the rollback restores FROM's backup, which lacks it
+          # (lane C: "twice" holds only because the second upgrade starts from a restored FROM database).
+          [[ "$applied" -eq "$WANT" ]] && echo "check ok: applied $applied times (the install, the upgrade, the upgrade again)" \
+            || { echo "check FAILED: applied $applied times, $WANT wanted"; FAILED=1; }
+          pend="$(grep -E '^ *Pending: ' "$L" | sort | uniq -c || true)"; echo "Pending lines:"; printf '%s\n' "$pend"
+          ! grep -E '^ *Pending: [1-9]' "$L" > /dev/null && echo "check ok: no Pending above 0" \
+            || { echo "check FAILED: a Pending above 0"; FAILED=1; }
+          # Lane C's check 1: each upgrade lists the version exactly once among the migrations it applied.
+          listed="$(grep -cE "^ +$V\$" "$L" || true)"
+          [[ "$listed" -eq "$LIST" ]] && echo "check ok: $V listed $listed times over the two upgrades" \
+            || { echo "check FAILED: $V listed $listed times over two upgrades, $LIST wanted"; FAILED=1; }
+          grep -E '^migrations applied now: ' "$L" | sort | uniq -c || true
+          echo "outcomes migration (${{ matrix.from }}): $([[ $FAILED -eq 0 ]] && echo PASS || echo FAILED)" >> "$GITHUB_STEP_SUMMARY"
+          exit $FAILED
+
+      - name: "Lane C's outcomes checks on the kept stack (counts and names only), then again after a restart"
+        if: matrix.keep == 1
+        run: |
+          if ! git cat-file -e "HEAD:$OUTCOMES" 2>/dev/null; then
+            echo "SKIPPED: TO does not carry $OUTCOMES: lane C's outcomes checks not run"; exit 0
+          fi
+          W="$PWD/.data-uat-upgrade-rehearsal"
+          V="$(basename "$OUTCOMES" | cut -d_ -f1)"
+          compose() { UAT_APP_ENV_FILE="$W/app.env" UAT_DATA_DIR="$W/data" docker compose -p kfin-ideas-uat-rehearsal \
+            -f infra/docker-compose.yml -f infra/uat/compose.uat.yml --project-directory . \
+            --env-file "$W/app.env" --env-file "$W/db.env" "$@"; }
+          sql() { docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -X -v ON_ERROR_STOP=1 -U ideas -d ideas -tAq -c "$1"; }
+          FAILED=0
+          want() {  # <check> <wanted> <got>: print only the pass line or the FAIL line
+            if [[ "$3" == "$2" ]]; then echo "check $1 ok: $3"; else echo "check $1 FAILED: got $3, wanted $2"; FAILED=1; fi
+          }
+          PRIVS='ideas_web_svc:DELETE=false ideas_web_svc:INSERT=false ideas_web_svc:SELECT=false ideas_web_svc:TRUNCATE=false ideas_web_svc:UPDATE=false ideas_worker_svc:DELETE=false ideas_worker_svc:INSERT=true ideas_worker_svc:SELECT=true ideas_worker_svc:TRUNCATE=false ideas_worker_svc:UPDATE=false'
+          checks() {  # lane C's checks 2 to 6
+            want 2 1 "$(sql "SELECT count(*) FROM schema_migrations WHERE version = '$V'")"
+            want 3 '1|11|2|c' "$(sql "SELECT (to_regclass('public.suggestion_outcomes') IS NOT NULL)::int AS t, (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'suggestion_outcomes') AS cols, (SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'suggestion_outcomes' AND indexname IN ('suggestion_outcomes_idea', 'suggestion_outcomes_at')) AS idx, (SELECT confdeltype FROM pg_constraint WHERE conrelid = 'public.suggestion_outcomes'::regclass AND contype = 'f') AS fk")"
+            want 4 "$PRIVS" "$(sql "SELECT string_agg(r || ':' || p || '=' || has_table_privilege(r, 'public.suggestion_outcomes', p)::text, ' ' ORDER BY r, p) FROM unnest(ARRAY['ideas_web_svc', 'ideas_worker_svc']) r, unnest(ARRAY['DELETE', 'INSERT', 'SELECT', 'TRUNCATE', 'UPDATE']) p")"
+            want 5 'off|1' "$(sql "SELECT (SELECT state FROM kill_switches WHERE name = 'learning.outcomes') AS state, (SELECT count(*) FROM audit_log WHERE action = 'kill_switch.set' AND entity = 'kill_switch:learning.outcomes' AND actor = 'migration') AS audits")"
+            want 6 0 "$(sql "SELECT count(*) FROM suggestion_outcomes")"
+          }
+          echo "== after the rehearsal (upgrade again, restart and smoke done)"
+          checks
+          # Lane C's check 2, second half: a second dbmate up on the same database applies nothing.
+          again="$(compose run --rm --no-deps -T dbmate up 2>&1)"; printf '%s\n' "$again" | grep -E 'Applying|Pending|Writing' || true
+          ! grep -q 'Applying' <<< "$again" && echo "check 2b ok: a second dbmate up applied nothing" \
+            || { echo "check 2b FAILED: a second dbmate up applied a migration"; FAILED=1; }
+          st="$(compose run --rm --no-deps -T dbmate status 2>&1 | grep -E '^ *Pending: ' || true)"
+          want 2c 'Pending: 0' "$(sed -E 's/^ +//' <<< "$st")"
+          echo "== after a restart of web and worker"
+          # As upgrade.sh's step 6 does it (Postgres keeps running), recreated so both really restart.
+          compose up -d --wait --wait-timeout 240 --no-deps --no-build --force-recreate worker web > /dev/null 2>&1 \
+            && echo "web and worker healthy again" \
+            || { echo "check FAILED: web and worker not healthy after the restart"; FAILED=1; }
+          checks
+          echo "lane C's outcomes checks 2-6 (kept r8 job): $([[ $FAILED -eq 0 ]] && echo PASS || echo FAILED)" >> "$GITHUB_STEP_SUMMARY"
+          exit $FAILED
+
+      - name: "Texts stored on r8: what r9.3's two one-time jobs read and hid, once"
+        if: ${{ !cancelled() && matrix.keep == 1 }}
+        run: |
+          cat "$RUNNER_TEMP/planted.txt"
+          ids="$(sed -nE 's/^texts: ids (\{.*\})$/\1/p' "$RUNNER_TEMP/planted.txt")"
+          shown="$(sed -nE 's/^texts: r8 shows (\{.*\})$/\1/p' "$RUNNER_TEMP/planted.txt")"
+          [[ -n "$ids" && -n "$shown" ]] || { echo "check FAILED: the texts were not planted"; exit 1; }
+          jq -e '.hindi and .spaces and .title_hindi and .title_again and .file_name and .gate' <<< "$shown" > /dev/null \
+            && echo "check ok: r8 left them readable, so the checks below prove something" \
+            || { echo "check FAILED: r8 hid more than expected"; exit 1; }
+          echo "IDS=$ids" >> "$GITHUB_ENV"
+          rc=0
+          docker exec -i kfin-ideas-uat-rehearsal-worker-1 python - check "$ids" < "$RUNNER_TEMP/texts.py" || rc=$?
+          echo "texts stored on r8 (kept r8 job): $([[ $rc -eq 0 ]] && echo PASS || echo FAILED)" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
+      - name: "IT's reads on r9.3: the two one-time jobs, stored texts, jobs given up, and the three reads again"
+        if: ${{ !cancelled() && matrix.keep == 1 }}
+        run: |
+          PG=kfin-ideas-uat-rehearsal-postgres-1
+          cat > "$RUNNER_TEMP/after.sh" <<'SH'
+          docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -c "SELECT entity, to_char(at AT TIME ZONE 'Asia/Kolkata', 'DD Mon HH24:MI') AS at_ist, after FROM audit_log WHERE action IN ('hide.names_backfilled', 'hide.rehidden_swept') ORDER BY at"
+          docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -c "SELECT count(*) AS stored_texts FROM idea_words_sealed"
+          docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -c "SELECT type, state, attempts, last_error FROM jobs WHERE type IN ('hide.names_backfill', 'hide.rehidden_sweep') ORDER BY id DESC LIMIT 4"
+          docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -c "SELECT type, last_error, count(*) FROM jobs WHERE state = 'dead' GROUP BY 1, 2 ORDER BY 1, 2"
+          docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -c "SELECT (SELECT count(*) FROM jobs WHERE type = 'file.look' AND state IN ('queued', 'running')) AS files_still_to_read, (SELECT count(*) FROM attachments WHERE checks ? 'look') AS files_closed_meanwhile"
+          SH
+          bash "$RUNNER_TEMP/after.sh" | tee "$RUNNER_TEMP/reads-r9.txt"
+          bash "$RUNNER_TEMP/reads.sh" | tee -a "$RUNNER_TEMP/reads-r9.txt"
+          [[ "$(grep -c 'job:hide.names_backfill:r9.3 ' "$RUNNER_TEMP/reads-r9.txt")" == 1 && "$(grep -c 'job:hide.rehidden_sweep ' "$RUNNER_TEMP/reads-r9.txt")" == 1 && "$(grep -c 'job:hide.names_backfill:r9 ' "$RUNNER_TEMP/reads-r9.txt")" == 0 ]] \
+            && echo "check ok: one r9.3 row, one sweep row, no other release's pass" || { echo "check FAILED: not one r9.3 row and one sweep row"; exit 1; }
+
+      - name: "Full mode, step 1 (BLD-A267): the texts that can't be opened, with the runbook's own two commands, and listed again"
+        if: ${{ !cancelled() && matrix.keep == 1 }}
+        run: |
+          # Word for word from docs/UAT.md at TO; only the containers' names differ.
+          grep -E "^ +docker (exec kfin-ideas-uat-postgres-1 psql .*job:hide\.names_backfill:r9\.3'|logs kfin-ideas-uat-worker-1 .*hide\.stored_unreadable)" docs/UAT.md \
+            | sed -E 's/^ +//; s/kfin-ideas-uat-(postgres|worker)-1/kfin-ideas-uat-rehearsal-\1-1/' > "$RUNNER_TEMP/step1.sh"
+          cat "$RUNNER_TEMP/step1.sh"
+          [[ "$(wc -l < "$RUNNER_TEMP/step1.sh")" -eq 2 ]] || { echo "check FAILED: docs/UAT.md has not the two commands"; exit 1; }
+          cat > "$RUNNER_TEMP/again.sh" <<'SH'
+          docker exec kfin-ideas-uat-rehearsal-worker-1 python -c "from core.db import connect; from jobs.runner import enqueue; c = connect(autocommit=True); print('queued' if enqueue(c, 'hide.names_backfill', {}, dedupe_key='hide.names_backfill') else 'already in the queue')"
+          SH
+          cat > "$RUNNER_TEMP/step1-check.sh" <<'SH'
+          # <what> <log lines wanted>: runs the two commands and reads them as step 1 says.
+          out="$(bash "$RUNNER_TEMP/step1.sh")"; echo "== $1"; printf '%s\n' "$out"; rc=0
+          grep -qE '^ 20[0-9-]+ [^|]+\| 0 +\| 1$' <<< "$out" && echo "check ok: failed 0, unreadable 1" || { echo "check FAILED: not one row with failed 0 and unreadable 1"; rc=1; }
+          lines="$(grep -F hide.stored_unreadable <<< "$out" || true)"; n="$(grep -c . <<< "$lines" || true)"
+          [[ "$n" == "$2" ]] && echo "check ok: $n lines in the log" || { echo "check FAILED: $n lines in the log, $2 wanted"; rc=1; }
+          if [[ "$2" == 1 ]]; then
+            jq -e --arg id "$(jq -r .broken <<< "$IDS")" '.idea_id == $id and .source_code == "message" and ((.stored_id | tostring) | test("^[0-9a-f-]+$")) and (keys - ["event", "idea_id", "level", "logger", "name", "service", "source_code", "stored_id", "time", "timestamp", "ts"] == [])' <<< "$lines" > /dev/null \
+              && echo "check ok: it names the broken text, by IDs only" || { echo "check FAILED: another text, or more than IDs"; rc=1; }
+          fi
+          exit $rc
+          SH
+          rc=0
+          # The restart above made a new container, so its log does not have the pass: the case "fewer lines than unreadable".
+          bash "$RUNNER_TEMP/step1-check.sh" "a container that is newer than the pass" 0 || rc=1
+          before="$(docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -tAqc "SELECT count(*) FROM audit_log WHERE entity = 'job:hide.names_backfill:r9.3'")"
+          cat "$RUNNER_TEMP/again.sh"; bash "$RUNNER_TEMP/again.sh" || rc=1
+          end=$(( SECONDS + 600 ))
+          while (( SECONDS < end )) && [[ "$(docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -tAqc "SELECT count(*) FROM audit_log WHERE entity = 'job:hide.names_backfill:r9.3'")" == "$before" ]]; do sleep 3; done
+          bash "$RUNNER_TEMP/step1-check.sh" "after lane A's command that lists them again" 1 || rc=1
+          echo "full mode's step 1 (kept r8 job): $([[ $rc -eq 0 ]] && echo PASS || echo FAILED)" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
+      - name: "A wrong key: both one-time jobs stop before they change anything, and finish once the right key is back"
+        if: ${{ !cancelled() && matrix.keep == 1 }}
+        run: |
+          W="$PWD/.data-uat-upgrade-rehearsal"
+          compose_with() { local db="$1"; shift; UAT_APP_ENV_FILE="$W/app.env" UAT_DATA_DIR="$W/data" docker compose -p kfin-ideas-uat-rehearsal \
+            -f infra/docker-compose.yml -f infra/uat/compose.uat.yml --project-directory . --env-file "$W/app.env" --env-file "$db" "$@"; }
+          sql() { docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -X -v ON_ERROR_STOP=1 -U ideas -d ideas -tAq -c "$1"; }
+          until_is() {  # <seconds> <wanted> <what> <sql>
+            local end=$(( SECONDS + $1 )) got=""
+            while (( SECONDS < end )); do got="$(sql "$4")"; [[ "$got" == "$2" ]] && { echo "check ok: $3: $got"; return 0; }; sleep 3; done
+            echo "check FAILED: $3: $got after $1 s, $2 wanted"; return 1
+          }
+          state() { sql "SELECT md5(coalesce((SELECT string_agg(id::text || md5(text_encrypted), '' ORDER BY id) FROM idea_messages), '') || coalesce((SELECT string_agg(id::text || coalesce(title, '') || coalesce(summary, ''), '' ORDER BY id) FROM ideas), '') || coalesce((SELECT string_agg(id::text || name, '' ORDER BY id) FROM attachments), '') || coalesce((SELECT string_agg(id::text || state, '' ORDER BY id) FROM hidden_details), ''))"; }
+          # The two jobs have finished here, so their rows go first (a throwaway database), as on a server that has not run them.
+          sql "BEGIN; ALTER TABLE audit_log DISABLE TRIGGER audit_log_append_only; DELETE FROM audit_log WHERE entity IN ('job:hide.names_backfill:r9.3', 'job:hide.rehidden_sweep'); ALTER TABLE audit_log ENABLE TRIGGER audit_log_append_only; COMMIT"
+          DONE="SELECT count(*) FROM audit_log WHERE entity IN ('job:hide.names_backfill:r9.3', 'job:hide.rehidden_sweep')"
+          before="$(state)"
+          (umask 077; sed -E "s/^PSEUDONYM_VAULT_KEY=.*/PSEUDONYM_VAULT_KEY=$(openssl rand -hex 24)/" "$W/db.env" > "$W/db-wrong.env")
+          compose_with "$W/db-wrong.env" up -d --wait --wait-timeout 240 --no-deps --no-build --force-recreate worker > /dev/null 2>&1 \
+            && echo "the worker is healthy with another key" || { echo "check FAILED: the worker is not healthy"; exit 1; }
+          rc=0
+          until_is 240 2 "jobs stopped with stored_texts_wrong_key" "SELECT count(DISTINCT type) FROM jobs WHERE type IN ('hide.names_backfill', 'hide.rehidden_sweep') AND last_error = 'stored_texts_wrong_key'" || rc=1
+          bash "$RUNNER_TEMP/after.sh" | sed -n 1,40p
+          until_is 5 0 "finishing rows with the wrong key" "$DONE" || rc=1
+          [[ "$(state)" == "$before" ]] && echo "check ok: no text, title, file name or hidden detail changed" || { echo "check FAILED: something changed"; rc=1; }
+          [[ "$(docker logs kfin-ideas-uat-rehearsal-worker-1 2>&1 | grep -c '"event":"hide.wrong_key"')" -ge 2 ]] \
+            && echo "check ok: the log says hide.wrong_key" || { echo "check FAILED: no hide.wrong_key in the log"; rc=1; }
+          compose_with "$W/db.env" up -d --wait --wait-timeout 240 --no-deps --no-build --force-recreate worker > /dev/null 2>&1 \
+            && echo "the worker is healthy with its own key again" || { echo "check FAILED: the worker is not healthy"; exit 1; }
+          rm -f "$W/db-wrong.env"
+          until_is 900 2 "finishing rows with the right key" "$DONE" || rc=1
+          bash "$RUNNER_TEMP/after.sh" | sed -n 1,40p
+          docker exec -i kfin-ideas-uat-rehearsal-worker-1 python - check "$IDS" < "$RUNNER_TEMP/texts.py" | grep -v 'the sweep looked at' || true
+          bash "$RUNNER_TEMP/step1-check.sh" "full mode's step 1 again: this container ran the pass itself" 1 || rc=1
+          echo "a wrong key (kept r8 job): $([[ $rc -eq 0 ]] && echo PASS || echo FAILED)" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
+      - name: The drill's checks
+        if: ${{ !cancelled() && matrix.keep == 1 }}
+        run: |
+          cat > "$RUNNER_TEMP/drill-checks.sh" <<'SH'
+          W="$GITHUB_WORKSPACE/.data-uat-upgrade-rehearsal"
+          PROJECT=kfin-ideas-uat-rehearsal
+          PG="$PROJECT-postgres-1"
+          HINT="  docker exec $PG psql -U ideas -d postgres -c \"DROP DATABASE ideas_restore_drill WITH (FORCE)\""
+          FAILED=0
+          ok() { echo "check ok: $*"; }
+          bad() { echo "check FAILED: $*"; FAILED=1; }
+          n() { grep -c . || true; }
+          sql() { docker exec "$PG" psql -X -v ON_ERROR_STOP=1 -U ideas -d "$1" -tAq -c "$2"; }
+          drill_dbs() { sql postgres "SELECT count(*) FROM pg_database WHERE datname = 'ideas_restore_drill'" || echo '?'; }
+          backups() { find "$W/data/backups" -mindepth 1 -maxdepth 1 -printf '%f %s\n' | LC_ALL=C sort; }
+          records() { find "$W/data/ops" -maxdepth 1 -name 'restore-drill-*.json' | LC_ALL=C sort; }
+          run_drill() {  # <log>: the drill as IT runs it, its whole output; DRILL_RC is its exit status
+            DRILL_RC=0
+            UAT_DATA_DIR="$W/data" UAT_PROJECT="$PROJECT" DRILL_WHERE="github runner" \
+              make uat-restore-drill APP_ENV_FILE="$W/app.env" DB_ENV_FILE="$W/db.env" 2>&1 | tee "$1" || DRILL_RC=$?
+            echo "drill exit status: $DRILL_RC"
+          }
+          common_after() {  # <backups/ before> <records wanted>: what every run leaves, a pass or a refusal
+            [[ ! -e "$W/data/ops/.lock" ]] && ok "the lock ops/.lock is gone" || bad "ops/.lock is still there"
+            [[ "$(find "$W/data/backups" -maxdepth 1 -name 'restore-drill-*.dump' | n)" -eq 0 ]] \
+              && ok "no restore-drill-*.dump in backups/" || bad "a restore-drill-*.dump is left in backups/"
+            if [[ "$(backups)" == "$1" ]]; then
+              ok "backups/ exactly as before the drill: $(n <<< "$1") entries, $(grep -c '^upgrade-.*\.dump ' <<< "$1" || true) upgrade dumps"
+            else
+              bad "backups/ changed"; diff <(printf '%s\n' "$1") <(backups) || true
+            fi
+            [[ "$(docker exec "$PG" sh -c 'ls /tmp/restore-drill-*.counts 2>/dev/null' | n)" -eq 0 ]] \
+              && ok "no counts file left in the postgres container" || bad "a counts file is left in the postgres container"
+            [[ "$(records | n)" -eq "$2" ]] && ok "$2 restore-drill record(s) in ops/" \
+              || bad "$(records | n) restore-drill records in ops/, $2 wanted"
+          }
+          check_pass() {  # <log> <backups/ before> <records wanted>
+            local log="$1" last re tables="" cmp catalog rec
+            echo; echo "== checks"
+            [[ "$DRILL_RC" -eq 0 ]] && ok "the drill exited 0" || bad "the drill exited $DRILL_RC"
+            last="$(tail -n 1 "$log")"
+            re='^restore drill: passed in ([0-9]+)s \(([0-9]+) tables, counts equal\)$'
+            if [[ "$last" =~ $re ]]; then
+              tables="${BASH_REMATCH[2]}"
+              ok "the last line is the pass line: ${BASH_REMATCH[1]} s, $tables tables"
+            else
+              bad "the last line is not the pass line: $last"
+            fi
+            [[ "$(grep -E '^== [1-6]/6 ' "$log" | n)" -eq 6 ]] && ok "six == n/6 lines" || bad "not six == n/6 lines"
+            cmp="$(grep -E '^compare: ' "$log" || true)"
+            re='^compare: ([0-9]+) tables, the same in both; every count equal; schema_migrations at ([0-9]+) in both$'
+            if [[ "$cmp" =~ $re && "${BASH_REMATCH[1]}" == "${tables:-x}" ]]; then
+              ok "the compare line: ${BASH_REMATCH[1]} tables, schema_migrations at ${BASH_REMATCH[2]}"
+            else
+              bad "the compare line: ${cmp:-(none)}"
+            fi
+            catalog="$(sql ideas "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')" || echo '?')"
+            [[ "$catalog" == "${tables:-x}" ]] && ok "ideas has $catalog tables in schema public (catalog), all compared" \
+              || bad "ideas has $catalog tables in schema public; the drill compared ${tables:-?}"
+            [[ "$(drill_dbs)" == "0" ]] && ok "ideas_restore_drill no longer exists" || bad "ideas_restore_drill still exists"
+            rec="$(sed -nE 's#^recorded: ([^ ]+\.json) .*#\1#p' "$log")"
+            if [[ "$rec" == "$W/data/ops/restore-drill-"*.json && -f "$rec" ]] && jq -e '(keys == ["at", "passed", "seconds", "where"]) and .passed == true and (.seconds | type) == "number" and .where == "github runner" and (.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))' "$rec" > /dev/null; then
+              ok "the record $(basename "$rec") has exactly passed, seconds, where, at; passed true: $(cat "$rec")"
+            else
+              bad "the record ${rec:-(none)}"
+            fi
+            common_after "$2" "$3"
+          }
+          check_refusal() {  # <log> <backups/ before> <records wanted>
+            local log="$1"
+            echo; echo "== checks"
+            [[ "$DRILL_RC" -ne 0 ]] && ok "the drill exited $DRILL_RC (not 0)" || bad "the drill exited 0"
+            grep -qxF -- "$HINT" "$log" && ok "it printed the DROP command:$HINT" || bad "it did not print the DROP command"
+            grep -qxF 'STOPPED: ideas_restore_drill already exists' "$log" \
+              && ok "it printed STOPPED: ideas_restore_drill already exists" || bad "no STOPPED: ideas_restore_drill already exists"
+            grep -qxF 'restore drill: FAILED (checks)' "$log" && ok "it printed restore drill: FAILED (checks)" \
+              || bad "no restore drill: FAILED (checks)"
+            ! grep -qE '^== 2/6 ' "$log" && ok "it stopped in 1/6 (no backup started)" || bad "it went past 1/6"
+            ! grep -q '^dropped ' "$log" && ok "it dropped nothing" || bad "it printed a dropped line"
+            [[ "$(drill_dbs)" == "1" ]] && ok "ideas_restore_drill still exists" || bad "ideas_restore_drill is gone"
+            common_after "$2" "$3"
+          }
+          finish() {
+            echo
+            if [[ $FAILED -eq 0 ]]; then echo "checks: all passed"; else echo "checks: FAILED"; exit 1; fi
+          }
+          SH
+          bash -n "$RUNNER_TEMP/drill-checks.sh" && echo "drill-checks.sh: $(wc -l < "$RUNNER_TEMP/drill-checks.sh") lines"
+
+
+      - name: "The restore drill against the kept r9.3 stack, and its checks"
+        if: ${{ !cancelled() && matrix.keep == 1 }}
+        run: |
+          . "$RUNNER_TEMP/drill-checks.sh"
+          before="$(backups)"
+          echo "backups/ before the drill:"; printf '%s\n' "$before"
+          run_drill "$RUNNER_TEMP/drill-1.log"
+          check_pass "$RUNNER_TEMP/drill-1.log" "$before" 1
+          finish
+
+      - name: "The assistant on, against a stand-in for the model: waiting files and texts are checked, and nothing hidden reaches it"
+        if: ${{ !cancelled() && matrix.keep == 1 }}
+        run: |
+          W="$PWD/.data-uat-upgrade-rehearsal"
+          P=kfin-ideas-uat-rehearsal
+          sql() { docker exec $P-postgres-1 psql -X -v ON_ERROR_STOP=1 -U ideas -d ideas -tAq -c "$1"; }
+          NET="$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{println $k}}{{end}}' $P-web-1 | grep -m1 .)"
+          IMG="$(docker inspect -f '{{.Config.Image}}' $P-worker-1)"
+          docker run -d --name model-stub --network "$NET" -v "$PWD/agents:/agents:ro" -v "$RUNNER_TEMP/stub.py:/stub.py:ro" \
+            --entrypoint python "$IMG" -u /stub.py > /dev/null
+          echo "the stand-in runs on $NET"
+          # docs/UAT.md, Switching to full mode, step 5: the route in the app env file, then the worker and the web app.
+          (umask 077; grep -v '^LLM_MODE=' "$W/app.env" > "$W/app-on.env"
+           printf 'LLM_MODE=anthropic\nANTHROPIC_API_KEY=rehearsal-only-not-a-key\nANTHROPIC_BASE_URL=http://model-stub:9999\n' >> "$W/app-on.env")
+          UAT_APP_ENV_FILE="$W/app-on.env" UAT_DATA_DIR="$W/data" docker compose -p $P -f infra/docker-compose.yml -f infra/uat/compose.uat.yml \
+            --project-directory . --env-file "$W/app-on.env" --env-file "$W/db.env" up -d --wait --wait-timeout 240 --no-deps --no-build \
+            --force-recreate worker web > /dev/null 2>&1 && echo "web and worker healthy with the route set" \
+            || { echo "check FAILED: not healthy with the route set"; exit 1; }
+          docker exec $P-worker-1 python -m core.killswitch set ai.all on --reason "Rehearsal 7: the assistant on, made-up data" --actor ops:rehearsal | grep -E '^ai.all'
+          rc=0
+          until_is() {  # <seconds> <wanted> <what> <sql>
+            local end=$(( SECONDS + $1 )) got=""
+            while (( SECONDS < end )); do got="$(sql "$4")"; [[ "$got" == "$2" ]] && { echo "check ok: $3: $got"; return 0; }; sleep 5; done
+            echo "check FAILED: $3: $got after $1 s, $2 wanted"; return 1
+          }
+          until_is 420 0 "files still waiting for their check" "SELECT count(*) FROM attachments WHERE file_state = 'checking'" || rc=1
+          sql "SELECT file_state, checks->>'gatekeeper', count(*) FROM attachments WHERE kind = 'file' GROUP BY 1, 2 ORDER BY 1, 2"
+          docker exec -i $P-worker-1 python - on "$IDS" < "$RUNNER_TEMP/texts.py" || rc=1
+          # The broken text can't be read by the assistant either, so it stays unchecked.
+          until_is 900 1 "texts the assistant has not checked (the broken one only)" "SELECT count(*) FROM idea_words_sealed WHERE gatekeeper_done_at IS NULL" || rc=1
+          sql "SELECT type, state, coalesce(last_error, '-'), count(*) FROM jobs WHERE type IN ('hide.recheck', 'desk.text_recheck', 'file.check') GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
+          until_is 5 0 "re-checks given up" "SELECT count(*) FROM audit_log WHERE action = 'hide.recheck_gave_up'" || rc=1
+          echo "what the stand-in got (agents and counts only):"
+          docker logs model-stub 2>&1 | grep -v '"agents"' | sort | uniq -c
+          asked="$(docker logs model-stub 2>&1 | grep -c '"planted_values_seen"' || true)"
+          seen="$(docker logs model-stub 2>&1 | grep '"planted_values_seen"' | grep -vc '"planted_values_seen": 0' || true)"
+          [[ "$asked" -ge 6 && "$seen" == 0 ]] && echo "check ok: $asked requests, none with a planted value in it" \
+            || { echo "check FAILED: $asked requests, $seen with a planted value in it"; rc=1; }
+          bash "$RUNNER_TEMP/after.sh"
+          rm -f "$W/app-on.env"
+          echo "the assistant on (kept r8 job): $([[ $rc -eq 0 ]] && echo PASS || echo FAILED)" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
+      - name: "BLD-A268: each upgrade's step 6 recreated the worker and reported its start sweep within 120 s"
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -I - "$RUNNER_TEMP/rehearsal.log" "${{ matrix.from }}" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import re, sys
+          lines = open(sys.argv[1], errors="replace").read().splitlines()
+          # Step 6 of an upgrade ("== 6/8 Restart"; the rollback's is "== 6/8 Start"), up to the next step or phase.
+          parts, cur = [], None
+          for l in lines:
+              if l.startswith("== 6/8 Restart "):
+                  cur = []; parts.append(cur); continue
+              if cur is not None and (l.startswith("== ") or l.startswith("######## ")):
+                  cur = None
+              if cur is not None:
+                  cur.append(l)
+          ok = len(parts) == 2   # the upgrade and the upgrade again
+          for name, part in zip(("upgrade", "upgrade again"), parts):
+              made = any(re.search(r"kfin-ideas-uat-rehearsal-worker-1\s+Recreated?\b", l) for l in part)
+              left = any(re.search(r"kfin-ideas-uat-rehearsal-worker-1\s+Running\b", l) for l in part)
+              sweep = [l for l in part if l.startswith("file checks: ")]
+              good = made and not left and len(sweep) == 1 and re.fullmatch(
+                  r"file checks: \d+ files back to waiting for the personal-data check \(none opened\)", sweep[0]) is not None
+              ok &= good
+              print(f"{name}, step 6: worker {'recreated' if made else 'NOT recreated'}{' (left running)' if left else ''}; "
+                    f"{sweep[0] if sweep else 'no file checks line'}: {'ok' if good else 'FAILED'}")
+          late = [l for l in lines if l.startswith("file checks: ") and ("did not report" in l or "part-way" in l)]
+          ok &= not late
+          print(f"upgrades' step 6 seen: {len(parts)} (2 wanted); a sweep not reported in time: {len(late)}")
+          print(f"BLD-A268 restarts (${{ matrix.from }}): {'PASS' if ok else 'FAILED'}\n")
+          sys.exit(0 if ok else 1)
+          PY
+
+      - name: "BLD-C271 and r9.4's finds on the held stack: r9.4's pass ran once, left both shown pieces shown, hid MORE's names, and the logs carry IDs only"
+        if: ${{ !cancelled() && matrix.from == 'launch-2026-11-20-r9.3' }}
+        run: |
+          cat "$RUNNER_TEMP/planted.txt" || true
+          ids="$(sed -nE 's/^texts: c271 ids (\{.*\})$/\1/p' "$RUNNER_TEMP/planted.txt")"
+          [[ -n "$ids" ]] || { echo "check FAILED: the C271 case was not planted"; exit 1; }
+          rc=0
+          docker exec -i kfin-ideas-uat-rehearsal-worker-1 python - c271check "$ids" < "$RUNNER_TEMP/texts.py" | tee "$RUNNER_TEMP/c271.txt" || rc=1
+          grep -q 'FAILED' "$RUNNER_TEMP/c271.txt" && rc=1
+          # Logs carry IDs only (non-negotiable 3): no word of the planted message in any worker start's log, nor in the running worker's.
+          { cat "$RUNNER_TEMP"/starts/*.log; docker logs kfin-ideas-uat-rehearsal-worker-1 2>&1; } > "$RUNNER_TEMP/worker-all.log"
+          hits="$(grep -cE 'Sunita|Joshi|1234567|to wait a week|Jamburika|Anita Desai|Subbulakshmi|asha40' "$RUNNER_TEMP/worker-all.log" || true)"
+          {
+            echo "worker log lines read: $(wc -l < "$RUNNER_TEMP/worker-all.log"), from $(ls "$RUNNER_TEMP"/starts/*.log | wc -l) starts and the running worker"
+            echo "lines with a word of the planted messages: $hits (0 wanted)"
+            grep -E 'Sunita|Joshi|1234567|to wait a week|Jamburika|Anita Desai|Subbulakshmi|asha40' "$RUNNER_TEMP/worker-all.log" | grep -oE '"event": ?"[^"]+"' | sort | uniq -c || true
+            echo "the r9.4 pass's log line: $(grep -E '"event": ?"hide.names_backfilled"' "$RUNNER_TEMP/worker-all.log" | tail -1 | jq -c 'keys' 2>/dev/null || echo none)"
+          } | tee "$RUNNER_TEMP/logs-scan.txt"
+          [[ "$hits" == 0 ]] || rc=1
+          rm -f "$RUNNER_TEMP/worker-all.log"
+          echo "BLD-C271 and r9.4's finds on r9.3 -> TO (held): $([[ $rc -eq 0 ]] && echo PASS || echo FAILED)" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
+
+      - name: "BLD-A268, the held stack: each one-time job has exactly one audit row (no restart ran either again)"
+        if: ${{ !cancelled() && matrix.hold == 1 }}
+        run: |
+          q() { docker exec kfin-ideas-uat-rehearsal-postgres-1 psql -U ideas -d ideas -tAqc "$1"; }
+          ok=1
+          for e in job:hide.names_backfill:r9.3 job:hide.names_backfill:r9.4 job:hide.rehidden_sweep; do
+            n="$(q "SELECT count(*) FROM audit_log WHERE entity = '$e'")"
+            [[ "$n" == 1 ]] || ok=0
+            echo "audit rows for $e: $n (1 wanted)"
+          done
+          echo "jobs (type, state, attempts):"; q "SELECT type, state, attempts FROM jobs WHERE type IN ('hide.names_backfill', 'hide.rehidden_sweep') ORDER BY type"
+          echo "the worker's container started at: $(docker inspect --format '{{.State.StartedAt}}' kfin-ideas-uat-rehearsal-worker-1)"
+          echo "one-time jobs on the held stack: $([[ $ok == 1 ]] && echo PASS || echo FAILED)" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ $ok == 1 ]]
+
+      - name: "The worker's start lines, for every start, and when the two one-time jobs ran"
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -I - "$RUNNER_TEMP/starts" "${{ matrix.keep }}" "${{ matrix.from }}" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, pathlib, sys
+          WANT = ["service.starting", "service.ner_ready", "service.api_listening"]
+          files = sorted(pathlib.Path(sys.argv[1]).glob("*.log"))
+          # install, upgrade, rollback, upgrade again; the kept job also: a restart, another key, its own key, the assistant on.
+          # Each one-time job is queued, and finishes, once per database that has not had it: r7's and r8's names pass on their
+          # install, TO's two jobs on each upgrade (the rollback between them restores the old database) and, in the kept job,
+          # queued again with the wrong key and finished with the right one. Never on the rollback or a plain restart.
+          kept, old = sys.argv[2] == "1", sys.argv[3] in ("launch-2026-11-20-r6.1", "launch-2026-11-20-r5")
+          first = 0 if old else 1
+          WANTED = {
+              ("service.names_backfill_queued", "the names pass queued"): [first, 1, 0, 1] + ([0, 1, 0, 0] if kept else []),
+              ("hide.names_backfilled", "the names pass finished"): [first, 1, 0, 1] + ([1, 0, 1, 0] if kept else []),  # 1: listed again
+              ("service.rehidden_sweep_queued", "the sweep queued"): [0, 1, 0, 1] + ([0, 1, 0, 0] if kept else []),
+              ("hide.rehidden_swept", "the sweep finished"): [0, 1, 0, 1] + ([0, 0, 1, 0] if kept else []),
+          }
+          if sys.argv[3] == "launch-2026-11-20-r9.3":
+              # r9.3's own install runs both jobs once on its empty database (r9.3's pass and the sweep). TO's pass is r9.4's, so each
+              # upgrade queues and finishes it once (the rollback restores r9.3's database, without r9.4's row); the sweep never again.
+              WANTED = {k: ([1, 1, 0, 1] if "names" in k[0] else [1, 0, 0, 0]) for k in WANTED}
+          STARTS = 8 if kept else 4
+          bad = 0
+          for f in files:
+              seen, roles = [], None
+              for raw in f.read_text(errors="replace").splitlines():
+                  try:
+                      line = json.loads(raw)
+                  except ValueError:
+                      continue
+                  event = line.get("event", "") if isinstance(line, dict) else ""
+                  if isinstance(event, str) and (event.startswith("service.") or event in [e for e, _ in WANTED]):
+                      seen.append(event)
+                      if event == "service.starting":
+                          roles = line.get("roles")
+              n = files.index(f)
+              ok = [e for e in seen if e in WANT] == WANT and {"api", "jobs"} <= set(roles or [])
+              for (event, what), wanted in WANTED.items():
+                  if n < STARTS and seen.count(event) != wanted[n]:
+                      ok = False
+                      seen.append(f"[{what} {seen.count(event)} times, {wanted[n]} wanted]")
+              bad += not ok
+              print(f"worker start {f.name[:2]}: {'ok' if ok else 'FAILED'}: {', '.join(seen) or 'no service lines'}")
+          print(f"worker starts followed: {len(files)} ({STARTS} wanted)")
+          ok = not bad and len(files) == STARTS
+          print(f"worker start lines (${{ matrix.from }}): {'PASS' if ok else 'FAILED'}\n")
+          sys.exit(0 if ok else 1)
+          PY
+
+      - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-results
+          name: rehearsal14-${{ matrix.from }}
           path: |
-            test-results/
-            eval/reports/*.json
-          retention-days: 30
-          if-no-files-found: warn
-
-      # BLD-A263: Playwright keeps a trace and the page's text for every try that failed, also when the retry passed and
-      # the run ends green. Nothing is uploaded when every first try passed. Made-up data only (non-negotiable 11).
-      - name: Keep the traces of browser tests that failed a try
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: e2e-failed-tries
-          path: apps/web/test-results/
-          retention-days: 7
+            ${{ runner.temp }}/rehearsal.log
+            ${{ runner.temp }}/drill-1.log
+            ${{ runner.temp }}/planted.txt
+            ${{ runner.temp }}/reads-r8.txt
+            ${{ runner.temp }}/reads-r9.txt
+            ${{ runner.temp }}/c271.txt
+            ${{ runner.temp }}/logs-scan.txt
           if-no-files-found: ignore
-
-      # IDs-only logs (non-negotiable 3, checked just above), kept for a week so a failure can be diagnosed
-      # after the run (BLD-A171). Never a log the check just refused: artifacts are readable by anyone who can
-      # read the repo.
-      - name: Keep the container logs of a failed run
-        if: failure() && steps.logcheck.outcome == 'success'
-        uses: actions/upload-artifact@v4
-        with:
-          name: container-logs
-          path: container.log
-          retention-days: 7
-          if-no-files-found: ignore
+          retention-days: 14
