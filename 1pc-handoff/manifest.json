@@ -50,7 +50,7 @@
    "id": "P-GAPS",
    "title": "Everything the canvas leaves open or does not draw",
    "file": "00-overview/GAPS.md",
-   "rev": 2,
+   "rev": 3,
    "status": "changed",
    "source": "none",
    "source_sha": null,
@@ -60,7 +60,7 @@
     "P-GAPS.notdrawn",
     "P-GAPS.open"
    ],
-   "last_delta": "D-0003"
+   "last_delta": "D-0004"
   },
   {
    "id": "P-PRODUCT",

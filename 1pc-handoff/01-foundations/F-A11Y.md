@@ -29,7 +29,7 @@ Target: WCAG 2.2 level AA on every screen, desktop and phone. SEBI's digital acc
 13. **Text.** The page works at 200% zoom and with text spacing overrides; no fixed-height text containers except where the module says a title is single-line.
 14. **Language.** `lang="en-IN"` on the document. Text entered or spoken in another language keeps its own `lang` where it is shown back.
 15. **Headings.** One `h1` per screen; headings nest without skipping levels. Landmarks: `nav` (sidebar, labelled "Main"), `main`, `aside` for side panels with a label.
-16. **Images and marks.** Decorative SVGs are `aria-hidden`. The logo is named "1% Club": decorative (`alt=""`) inside a link that already carries the name, such as the sidebar's "1% Club, Home", and `alt` "1% Club" where it is a link's only content (`F-ICONS.mark/5`). Landing's figure is named "The 1% Club mark: two crescents either side of a split slash". Avatars with initials expose the person's name.
+16. **Images and marks.** Decorative SVGs are `aria-hidden`. The logo is named "1% Club": decorative (`alt=""`) inside a link that already carries the name, such as the sidebar's "1% Club, Home", or inside a panel named by other words, such as `S-02`'s lit panel; `alt` "1% Club" where it is a link's only content or stands alone outside a link, as on the constellation (`F-ICONS.mark/5`). Landing's figure is named "The 1% Club mark: two crescents either side of a split slash". Avatars with initials expose the person's name.
 
 ## `F-A11Y.shortcuts` Keyboard shortcuts
 
